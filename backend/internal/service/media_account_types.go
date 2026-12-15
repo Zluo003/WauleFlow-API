@@ -1,0 +1,165 @@
+package service
+
+import (
+	"context"
+	"time"
+
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+)
+
+const (
+	VideoAdapterSeedanceOfficial = "seedance_official"
+	VideoAdapterMaiToken         = "maitoken"
+	VideoAdapterXingAPI          = "xingapi"
+	ImageAdapterOpenAIImages     = "openai_images"
+
+	MediaAccountStatusActive   = "active"
+	MediaAccountStatusDisabled = "disabled"
+	MediaAccountStatusError    = "error"
+)
+
+var (
+	ErrMediaAccountNotFound = infraerrors.NotFound("MEDIA_ACCOUNT_NOT_FOUND", "media account not found")
+	ErrMediaAccountInUse    = infraerrors.Conflict("MEDIA_ACCOUNT_IN_USE", "media account has active in-flight tasks")
+)
+
+// MediaAccountModelBinding 描述一个多模态供应商账号对单个逻辑模型的绑定配置。
+type MediaAccountModelBinding struct {
+	LogicalModel       string   `json:"logical_model"`
+	UpstreamModel      string   `json:"upstream_model"`
+	AllowedResolutions []string `json:"allowed_resolutions,omitempty"`
+	Enabled            bool     `json:"enabled"`
+}
+
+// MediaAccountRecord 对应 PostgreSQL media_accounts 表记录（同时复用为 Admin 列表脱敏视图）。
+type MediaAccountRecord struct {
+	ID                      int64                      `json:"id"`
+	Name                    string                     `json:"name"`
+	Modality                string                     `json:"modality"`
+	AdapterType             string                     `json:"adapter_type"`
+	BaseURL                 string                     `json:"base_url"`
+	APIKeyEncrypted         string                     `json:"-"`
+	APIKeyConfigured        bool                       `json:"api_key_configured"`
+	APIKeyMasked            string                     `json:"api_key_masked"`
+	SupportedModels         []MediaAccountModelBinding `json:"supported_models"`
+	ConcurrencyLimit        int                        `json:"concurrency_limit"`
+	ActiveTasks             int                        `json:"active_tasks"`
+	Priority                int                        `json:"priority"`
+	Weight                  int                        `json:"weight"`
+	RateMultiplier          float64                    `json:"rate_multiplier"`
+	PricingOverride         map[string]any             `json:"pricing_override"`
+	Status                  string                     `json:"status"`
+	Schedulable             bool                       `json:"schedulable"`
+	TempUnschedulableUntil  *time.Time                 `json:"temp_unschedulable_until"`
+	TempUnschedulableReason string                     `json:"temp_unschedulable_reason"`
+	LastUsedAt              *time.Time                 `json:"last_used_at"`
+	LastError               string                     `json:"last_error"`
+	Notes                   string                     `json:"notes"`
+	Extra                   map[string]any             `json:"-"`
+	CreatedAt               time.Time                  `json:"created_at"`
+	UpdatedAt               time.Time                  `json:"updated_at"`
+}
+
+// MediaAccountListFilter 描述 Admin 账号列表查询过滤条件。
+type MediaAccountListFilter struct {
+	Modality     string
+	AdapterType  string
+	LogicalModel string
+	Status       string
+	Search       string
+	Page         int
+	PageSize     int
+}
+
+// VideoModelCoverageItem 描述单个逻辑模型在当前视频账号池中的活跃供应商覆盖情况。
+type VideoModelCoverageItem struct {
+	LogicalModel   string   `json:"logical_model"`
+	Label          string   `json:"label"`
+	ActiveAccounts int      `json:"active_accounts"`
+	Adapters       []string `json:"adapters"`
+}
+
+// MediaAccountListResponse 对应 GET /api/v1/admin/media-accounts 响应 data。
+type MediaAccountListResponse struct {
+	Items         []MediaAccountRecord     `json:"items"`
+	Total         int64                    `json:"total"`
+	Page          int                      `json:"page"`
+	PageSize      int                      `json:"page_size"`
+	ModelCoverage []VideoModelCoverageItem `json:"model_coverage"`
+}
+
+// CreateMediaAccountInput 对应 POST /api/v1/admin/media-accounts 请求体。
+type CreateMediaAccountInput struct {
+	Name             string                     `json:"name"`
+	Modality         string                     `json:"modality"`
+	AdapterType      string                     `json:"adapter_type"`
+	BaseURL          string                     `json:"base_url"`
+	APIKey           string                     `json:"api_key"`
+	SupportedModels  []MediaAccountModelBinding `json:"supported_models"`
+	ConcurrencyLimit int                        `json:"concurrency_limit"`
+	Priority         int                        `json:"priority"`
+	Weight           int                        `json:"weight"`
+	RateMultiplier   float64                    `json:"rate_multiplier"`
+	PricingOverride  map[string]any             `json:"pricing_override"`
+	Status           string                     `json:"status"`
+	Schedulable      *bool                      `json:"schedulable"`
+	Notes            string                     `json:"notes"`
+}
+
+// UpdateMediaAccountInput 对应 PUT /api/v1/admin/media-accounts/:id 请求体（api_key 为空保持原密钥不变）。
+type UpdateMediaAccountInput struct {
+	Name             string                     `json:"name"`
+	Modality         string                     `json:"modality"`
+	AdapterType      string                     `json:"adapter_type"`
+	BaseURL          string                     `json:"base_url"`
+	APIKey           string                     `json:"api_key"`
+	SupportedModels  []MediaAccountModelBinding `json:"supported_models"`
+	ConcurrencyLimit int                        `json:"concurrency_limit"`
+	Priority         int                        `json:"priority"`
+	Weight           int                        `json:"weight"`
+	RateMultiplier   float64                    `json:"rate_multiplier"`
+	PricingOverride  map[string]any             `json:"pricing_override"`
+	Status           string                     `json:"status"`
+	Schedulable      *bool                      `json:"schedulable"`
+	Notes            string                     `json:"notes"`
+}
+
+// UpdateMediaAccountStatusInput 对应 PATCH /api/v1/admin/media-accounts/:id/status 请求体。
+type UpdateMediaAccountStatusInput struct {
+	Status        *string `json:"status"`
+	Schedulable   *bool   `json:"schedulable"`
+	ClearCooldown bool    `json:"clear_cooldown"`
+}
+
+// TestMediaAccountInput 对应 POST /api/v1/admin/media-accounts/test 免落库探测请求体。
+type TestMediaAccountInput struct {
+	Modality    string `json:"modality"`
+	AdapterType string `json:"adapter_type"`
+	BaseURL     string `json:"base_url"`
+	APIKey      string `json:"api_key"`
+	AccountID   int64  `json:"account_id"`
+}
+
+// MediaAccountTestResult 对应连通性测试响应 data。
+type MediaAccountTestResult struct {
+	OK             bool     `json:"ok"`
+	LatencyMS      int64    `json:"latency_ms"`
+	HTTPStatus     int      `json:"http_status"`
+	Message        string   `json:"message"`
+	DetectedModels []string `json:"detected_models"`
+}
+
+// MediaAccountRepository 封装 media_accounts 表持久化与在途任务统计。
+type MediaAccountRepository interface {
+	Create(ctx context.Context, rec *MediaAccountRecord) error
+	Update(ctx context.Context, rec *MediaAccountRecord) error
+	GetByID(ctx context.Context, id int64) (*MediaAccountRecord, error)
+	List(ctx context.Context, filter MediaAccountListFilter) ([]MediaAccountRecord, int64, error)
+	ListAllByModality(ctx context.Context, modality string) ([]MediaAccountRecord, error)
+	UpdateStatus(ctx context.Context, id int64, status *string, schedulable *bool, clearCooldown bool) (*MediaAccountRecord, error)
+	Delete(ctx context.Context, id int64) error
+	CountActiveTasksByAccountIDs(ctx context.Context, accountIDs []int64) (map[int64]int, error)
+	CountActiveTasksByAccountID(ctx context.Context, accountID int64) (int, error)
+	MarkUsed(ctx context.Context, id int64, usedAt time.Time) error
+	MarkErrorAndCooldown(ctx context.Context, id int64, errMsg string, cooldownUntil *time.Time, reason string) error
+}

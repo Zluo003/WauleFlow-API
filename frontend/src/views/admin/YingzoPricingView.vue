@@ -1,0 +1,1159 @@
+<template>
+  <AppLayout>
+    <div class="mx-auto max-w-7xl space-y-6">
+      <!-- Header & Global Actions -->
+      <div class="card p-6">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2.5">
+              <h2 class="text-lg font-semibold text-gray-900 dark:text-white">
+                WauleFlow 模型价格配置中心
+              </h2>
+              <span
+                class="inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+              >
+                统一人民币（CNY / ¥）
+              </span>
+            </div>
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+              所有等级共享 <code class="rounded bg-gray-100 px-1.5 py-0.5 text-xs dark:bg-dark-700">yingzo</code>
+              模型账号池；按优先级
+              <strong class="font-medium text-gray-700 dark:text-gray-200">SVIP &gt; VIP &gt; yingzo（默认）</strong>
+              自动匹配价目表。团队主账号与全体活跃团队成员统一按团队主账号的最高等级计费。
+              <strong class="font-medium text-gray-700 dark:text-gray-200">模型开关对全等级统一生效：关闭后客户端无法获取该模型，也无法调用。</strong>
+            </p>
+            <p v-if="updatedAtLabel" class="text-xs text-gray-400 dark:text-gray-500">
+              最近保存：{{ updatedAtLabel }}
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <router-link
+              to="/admin/users"
+              class="btn btn-secondary text-sm"
+            >
+              前往分配用户分组 / 等级
+            </router-link>
+            <router-link
+              to="/admin/channels/pricing"
+              class="btn btn-secondary text-sm"
+            >
+              前往渠道官方定价
+            </router-link>
+            <button
+              type="button"
+              class="btn btn-secondary text-sm"
+              :disabled="loading || saving"
+              @click="loadData"
+            >
+              刷新
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary text-sm"
+              :disabled="loading || saving"
+              @click="handleSave"
+            >
+              <span v-if="saving">保存中...</span>
+              <span v-else>{{ dirty ? '保存全部配置 *' : '保存全部配置' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tier Tabs & Batch Discount Fill -->
+        <div class="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-gray-100 pt-4 dark:border-dark-700">
+          <div class="inline-flex rounded-xl bg-gray-100 p-1 dark:bg-dark-700">
+            <button
+              v-for="tab in tierTabs"
+              :key="tab.value"
+              type="button"
+              :class="[
+                'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all',
+                activeTier === tab.value
+                  ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-800 dark:text-white'
+                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
+              ]"
+              @click="activeTier = tab.value"
+            >
+              <span :class="['h-2 w-2 rounded-full', tab.dotClass]"></span>
+              <span>{{ tab.label }}</span>
+              <span
+                v-if="tierGroupIdMap[tab.value]"
+                class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-500 dark:bg-dark-700 dark:text-gray-400"
+              >
+                #{{ tierGroupIdMap[tab.value] }}
+              </span>
+            </button>
+          </div>
+
+          <!-- Discount quick fill for VIP / SVIP -->
+          <div
+            v-if="activeTier !== 'yingzo'"
+            class="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs dark:border-amber-800/60 dark:bg-amber-900/20"
+          >
+            <span class="font-medium text-amber-800 dark:text-amber-200">
+              按 yingzo 默认档比例填充：
+            </span>
+            <input
+              v-model.number="discountRatio"
+              type="number"
+              min="0.01"
+              max="2"
+              step="0.05"
+              class="w-20 rounded border border-amber-300 bg-white px-2 py-1 text-center text-xs text-gray-900 focus:border-primary-500 focus:outline-none dark:border-amber-700 dark:bg-dark-800 dark:text-white"
+            />
+            <span class="text-amber-700 dark:text-amber-300">倍</span>
+            <button
+              type="button"
+              class="rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white transition-colors hover:bg-amber-700"
+              @click="applyDiscountFromDefault"
+            >
+              一键填充当前档
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Loading -->
+      <div v-if="loading" class="flex items-center justify-center py-20">
+        <div class="h-8 w-8 animate-spin rounded-full border-b-2 border-primary-600"></div>
+      </div>
+
+      <!-- Modality Sub-tabs -->
+      <div v-else class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="inline-flex rounded-xl border border-gray-200 bg-white p-1 shadow-sm dark:border-dark-700 dark:bg-dark-800">
+            <button
+              v-for="section in sectionTabs"
+              :key="section.value"
+              type="button"
+              :class="[
+                'rounded-lg px-4 py-2 text-sm font-medium transition-colors',
+                activeSection === section.value
+                  ? 'bg-primary-600 text-white'
+                  : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-dark-700 dark:hover:text-white'
+              ]"
+              @click="activeSection = section.value"
+            >
+              {{ section.label }}
+              <span
+                :class="[
+                  'ml-1.5 rounded-full px-1.5 py-0.5 text-xs',
+                  activeSection === section.value
+                    ? 'bg-white/20 text-white'
+                    : 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
+                ]"
+              >
+                {{ section.count }}
+              </span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <input
+              v-model="searchQuery"
+              type="text"
+              class="input w-64 text-sm"
+              placeholder="搜索模型 ID 或名称..."
+            />
+          </div>
+        </div>
+
+        <!-- ==================== Section 1: LLM 倍率配置 ==================== -->
+        <div v-show="activeSection === 'llm'" class="card overflow-hidden">
+          <div class="border-b border-gray-100 p-5 dark:border-dark-700">
+            <div class="flex flex-wrap items-end justify-between gap-4">
+              <div class="space-y-1">
+                <h3 class="text-base font-semibold text-gray-900 dark:text-white">
+                  LLM 倍率配置（{{ activeTierLabel }}）
+                </h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  实际扣费 = 渠道官方原价（人民币） × 模型倍率；单个模型未填独立倍率时，自动使用当前等级默认倍率。
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-3">
+                <div class="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-dark-600 dark:bg-dark-700/50">
+                  <label class="whitespace-nowrap text-xs font-medium text-gray-700 dark:text-gray-300">
+                    等级默认倍率
+                  </label>
+                  <input
+                    :value="currentTierConfig.llm.default_multiplier"
+                    type="number"
+                    min="0"
+                    step="0.05"
+                    class="w-24 rounded border border-gray-300 bg-white px-2 py-1 text-right text-sm font-medium text-gray-900 focus:border-primary-500 focus:outline-none dark:border-dark-600 dark:bg-dark-800 dark:text-white"
+                    @input="onDefaultMultiplierInput($event)"
+                  />
+                  <span class="text-xs text-gray-500 dark:text-gray-400">×</span>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <input
+                    v-model="newLLMModelId"
+                    type="text"
+                    class="input w-56 text-sm"
+                    placeholder="添加自定义 LLM 模型 ID"
+                    @keyup.enter="handleAddLLMModel"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-secondary whitespace-nowrap text-sm"
+                    @click="handleAddLLMModel"
+                  >
+                    + 添加模型
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="border-b border-gray-100 bg-gray-50 text-xs uppercase text-gray-500 dark:border-dark-700 dark:bg-dark-700/40 dark:text-gray-400">
+                <tr>
+                  <th class="px-5 py-3">模型名称 / ID</th>
+                  <th class="px-4 py-3">启用状态</th>
+                  <th class="px-4 py-3">渠道官方原价（每百万 Token）</th>
+                  <th class="px-4 py-3">独立倍率</th>
+                  <th class="px-4 py-3">实际生效单价（每百万 Token）</th>
+                  <th class="px-4 py-3 text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
+                <tr
+                  v-for="item in filteredLLMModels"
+                  :key="item.id"
+                  :class="[
+                    'hover:bg-gray-50/70 dark:hover:bg-dark-700/30 transition-opacity',
+                    !isModelEnabled('llm', item.id) ? 'bg-gray-50/60 opacity-60 dark:bg-dark-800/50' : ''
+                  ]"
+                >
+                  <td class="px-5 py-3.5">
+                    <div class="font-medium text-gray-900 dark:text-white">{{ item.label || item.id }}</div>
+                    <div class="mt-0.5 flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                      <span class="font-mono">{{ item.id }}</span>
+                      <span
+                        v-if="item.platform"
+                        class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] dark:bg-dark-700"
+                      >
+                        {{ item.platform }}
+                      </span>
+                    </div>
+                  </td>
+                  <td class="px-4 py-3.5">
+                    <div class="flex items-center gap-2 whitespace-nowrap">
+                      <Toggle
+                        :model-value="isModelEnabled('llm', item.id)"
+                        @update:model-value="setModelEnabled('llm', item.id, $event)"
+                      />
+                      <span
+                        :class="[
+                          'text-xs font-medium',
+                          isModelEnabled('llm', item.id)
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-gray-400 dark:text-gray-500'
+                        ]"
+                      >
+                        {{ isModelEnabled('llm', item.id) ? '已开启' : '已关闭' }}
+                      </span>
+                    </div>
+                  </td>
+                  <td class="px-4 py-3.5">
+                    <div v-if="item.channel_input_price_per_m !== undefined || item.channel_output_price_per_m !== undefined" class="space-y-0.5 text-xs">
+                      <div class="text-gray-700 dark:text-gray-300">
+                        输入：{{ formatCny6(item.channel_input_price_per_m) }} / 1M
+                      </div>
+                      <div class="text-gray-700 dark:text-gray-300">
+                        输出：{{ formatCny6(item.channel_output_price_per_m) }} / 1M
+                      </div>
+                      <span
+                        v-if="!item.has_explicit_channel_price"
+                        class="inline-block text-[11px] text-amber-600 dark:text-amber-400"
+                      >
+                        来源：系统内置参考价（建议在渠道定价配置官方原价）
+                      </span>
+                    </div>
+                    <div v-else class="text-xs text-amber-600 dark:text-amber-400">
+                      未配置渠道原价，
+                      <router-link to="/admin/channels/pricing" class="underline hover:text-amber-700">
+                        去配置
+                      </router-link>
+                    </div>
+                  </td>
+                  <td class="px-4 py-3.5">
+                    <div class="flex items-center gap-2">
+                      <input
+                        :value="getLLMModelMultiplierInput(item.id)"
+                        type="number"
+                        min="0"
+                        step="0.05"
+                        :placeholder="`默认 (${currentTierConfig.llm.default_multiplier})`"
+                        class="input w-32 text-right font-mono text-sm"
+                        @input="setLLMModelMultiplier(item.id, ($event.target as HTMLInputElement).value)"
+                      />
+                      <span class="text-xs text-gray-400">×</span>
+                    </div>
+                  </td>
+                  <td class="px-4 py-3.5">
+                    <div
+                      v-if="item.channel_input_price_per_m !== undefined || item.channel_output_price_per_m !== undefined"
+                      class="space-y-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400"
+                    >
+                      <div>
+                        输入：{{ formatCny6(calcEffectiveLLMPrice(item.channel_input_price_per_m, item.id)) }} / 1M
+                      </div>
+                      <div>
+                        输出：{{ formatCny6(calcEffectiveLLMPrice(item.channel_output_price_per_m, item.id)) }} / 1M
+                      </div>
+                    </div>
+                    <span v-else class="text-xs text-gray-400">
+                      倍率 {{ getEffectiveLLMMultiplier(item.id) }}×
+                    </span>
+                  </td>
+                  <td class="px-4 py-3.5 text-right">
+                    <button
+                      v-if="hasCustomLLMMultiplier(item.id)"
+                      type="button"
+                      class="text-xs text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400"
+                      @click="clearLLMModelMultiplier(item.id)"
+                    >
+                      恢复默认
+                    </button>
+                    <span v-else class="text-xs text-gray-400">跟随默认</span>
+                  </td>
+                </tr>
+                <tr v-if="filteredLLMModels.length === 0">
+                  <td colspan="6" class="px-5 py-10 text-center text-sm text-gray-400">
+                    暂无匹配的 LLM 模型，可在右上角手动添加模型 ID
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- ==================== Section 2: 图片模型定价（元/张） ==================== -->
+        <div v-show="activeSection === 'image'" class="space-y-4">
+          <div class="card p-5">
+            <div class="flex flex-wrap items-end justify-between gap-4">
+              <div class="space-y-1">
+                <h3 class="text-base font-semibold text-gray-900 dark:text-white">
+                  图片模型定价（{{ activeTierLabel }} · 元/张）
+                </h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  按分辨率档位（1K / 2K / 4K / 8K）以生成图片张数计费。Seedream 5.5 额外支持配置免费参考图数量与超额参考图单价；
+                  <strong class="text-gray-700 dark:text-gray-200">透明图层提取按实际生成图层张数计费（每层 = 1 张对应分辨率生成图）</strong>。
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  v-model="newImageModelId"
+                  type="text"
+                  class="input w-56 text-sm"
+                  placeholder="添加自定义图片模型 ID"
+                  @keyup.enter="handleAddImageModel"
+                />
+                <button
+                  type="button"
+                  class="btn btn-secondary whitespace-nowrap text-sm"
+                  @click="handleAddImageModel"
+                >
+                  + 添加图片模型
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-for="img in filteredImageModels"
+            :key="img.id"
+            class="card p-5 transition-opacity"
+            :class="!isModelEnabled('image', img.id) ? 'opacity-70' : ''"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3 dark:border-dark-700">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
+                  {{ img.label || img.id }}
+                </h4>
+                <span class="rounded bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">
+                  {{ img.id }}
+                </span>
+                <span
+                  v-if="img.supports_ref_pricing"
+                  class="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300"
+                >
+                  支持参考图张数计费
+                </span>
+                <span
+                  v-if="img.supports_layer"
+                  class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+                >
+                  图层提取按生成张数计费（每层 1 张）
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span
+                  :class="[
+                    'text-xs font-medium',
+                    isModelEnabled('image', img.id)
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-gray-400 dark:text-gray-500'
+                  ]"
+                >
+                  {{ isModelEnabled('image', img.id) ? '已开启' : '已关闭（客户端不可用）' }}
+                </span>
+                <Toggle
+                  :model-value="isModelEnabled('image', img.id)"
+                  @update:model-value="setModelEnabled('image', img.id, $event)"
+                />
+              </div>
+            </div>
+
+            <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div
+                v-for="res in img.resolutions"
+                :key="`${img.id}-${res}`"
+                class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-600 dark:bg-dark-700/40"
+              >
+                <label class="mb-1.5 flex items-center justify-between text-xs font-medium text-gray-700 dark:text-gray-300">
+                  <span>{{ img.id === 'seedream-5.5' && res === '1K' ? '1K / 1.5K 分辨率' : `${res} 分辨率` }}</span>
+                  <span class="text-gray-400">元 / 张</span>
+                </label>
+                <div class="relative">
+                  <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-gray-400">¥</span>
+                  <input
+                    :value="getImageResolutionPrice(img.id, res)"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    class="input pl-7 text-right font-mono text-sm"
+                    @input="setImageResolutionPrice(img.id, res, ($event.target as HTMLInputElement).value)"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- Seedream 5.5 Reference Image Pricing -->
+            <div
+              v-if="img.supports_ref_pricing"
+              class="mt-4 grid grid-cols-1 gap-4 rounded-lg border border-indigo-200 bg-indigo-50/50 p-4 sm:grid-cols-2 dark:border-indigo-800/60 dark:bg-indigo-900/20"
+            >
+              <div>
+                <label class="mb-1.5 flex items-center justify-between text-xs font-medium text-indigo-900 dark:text-indigo-200">
+                  <span>免费参考图数量</span>
+                  <span class="text-indigo-500 dark:text-indigo-300">张（超过此数量按张计费）</span>
+                </label>
+                <input
+                  :value="getImageFreeRefImages(img.id)"
+                  type="number"
+                  min="0"
+                  step="1"
+                  class="input text-right font-mono text-sm"
+                  @input="setImageFreeRefImages(img.id, ($event.target as HTMLInputElement).value)"
+                />
+              </div>
+              <div>
+                <label class="mb-1.5 flex items-center justify-between text-xs font-medium text-indigo-900 dark:text-indigo-200">
+                  <span>超额参考图单价</span>
+                  <span class="text-indigo-500 dark:text-indigo-300">元 / 张</span>
+                </label>
+                <div class="relative">
+                  <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-gray-400">¥</span>
+                  <input
+                    :value="getImageRefPrice(img.id)"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    class="input pl-7 text-right font-mono text-sm"
+                    @input="setImageRefPrice(img.id, ($event.target as HTMLInputElement).value)"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Fallback wildcard image pricing -->
+          <div class="card p-5">
+            <div class="mb-3 flex items-center justify-between">
+              <div>
+                <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
+                  兜底默认图片定价（*）
+                </h4>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  未单独配置价格的新增图片模型将自动按此处分辨率单价计费。
+                </p>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div
+                v-for="res in allImageResolutions"
+                :key="`wildcard-${res}`"
+                class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-600 dark:bg-dark-700/40"
+              >
+                <label class="mb-1.5 flex items-center justify-between text-xs font-medium text-gray-700 dark:text-gray-300">
+                  <span>{{ res }}</span>
+                  <span class="text-gray-400">元 / 张</span>
+                </label>
+                <div class="relative">
+                  <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-gray-400">¥</span>
+                  <input
+                    :value="getImageResolutionPrice('*', res)"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    class="input pl-7 text-right font-mono text-sm"
+                    @input="setImageResolutionPrice('*', res, ($event.target as HTMLInputElement).value)"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== Section 3: 视频模型定价（元/秒） ==================== -->
+        <div v-show="activeSection === 'video'" class="space-y-4">
+          <div class="card p-5">
+            <div class="flex flex-wrap items-end justify-between gap-4">
+              <div class="space-y-1">
+                <h3 class="text-base font-semibold text-gray-900 dark:text-white">
+                  视频模型定价（{{ activeTierLabel }} · 元/秒）
+                </h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  全系视频模型按分辨率以秒为单位计费：
+                  <strong class="text-gray-700 dark:text-gray-200">无参考视频</strong> = 输出秒数 × 无参考单价；
+                  <strong class="text-gray-700 dark:text-gray-200">有参考视频</strong> = (输出秒数 + 四舍五入输入参考视频秒数) × 有参考单价。
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  v-model="newVideoModelId"
+                  type="text"
+                  class="input w-56 text-sm"
+                  placeholder="添加自定义视频模型 ID"
+                  @keyup.enter="handleAddVideoModel"
+                />
+                <button
+                  type="button"
+                  class="btn btn-secondary whitespace-nowrap text-sm"
+                  @click="handleAddVideoModel"
+                >
+                  + 添加视频模型
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-for="vid in filteredVideoModels"
+            :key="vid.id"
+            class="card overflow-hidden transition-opacity"
+            :class="!isModelEnabled('video', vid.id) ? 'opacity-70' : ''"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-3.5 dark:border-dark-700">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
+                  {{ vid.label || vid.id }}
+                </h4>
+                <span class="rounded bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">
+                  {{ vid.id }}
+                </span>
+                <span class="text-xs text-gray-400">支持分辨率：{{ vid.resolutions.map(formatVideoResLabel).join(' / ') }}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span
+                  :class="[
+                    'text-xs font-medium',
+                    isModelEnabled('video', vid.id)
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-gray-400 dark:text-gray-500'
+                  ]"
+                >
+                  {{ isModelEnabled('video', vid.id) ? '已开启' : '已关闭（客户端不可用）' }}
+                </span>
+                <Toggle
+                  :model-value="isModelEnabled('video', vid.id)"
+                  @update:model-value="setModelEnabled('video', vid.id, $event)"
+                />
+              </div>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-gray-50 text-xs text-gray-500 dark:bg-dark-700/40 dark:text-gray-400">
+                  <tr>
+                    <th class="px-5 py-2.5">分辨率档位</th>
+                    <th class="px-4 py-2.5">无参考视频单价（元 / 秒）</th>
+                    <th class="px-4 py-2.5">有参考视频单价（元 / 秒）</th>
+                    <th class="px-4 py-2.5">示例参考（生成 5 秒）</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
+                  <tr v-for="res in vid.resolutions" :key="`${vid.id}-${res}`">
+                    <td class="px-5 py-3 font-medium text-gray-900 dark:text-white">
+                      {{ formatVideoResLabel(res) }}
+                    </td>
+                    <td class="px-4 py-3">
+                      <div class="relative max-w-[180px]">
+                        <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-gray-400">¥</span>
+                        <input
+                          :value="getVideoPrice(vid.id, res, 'without_video_ref')"
+                          type="number"
+                          min="0"
+                          step="0.05"
+                          class="input pl-7 text-right font-mono text-sm"
+                          @input="setVideoPrice(vid.id, res, 'without_video_ref', ($event.target as HTMLInputElement).value)"
+                        />
+                      </div>
+                    </td>
+                    <td class="px-4 py-3">
+                      <div class="relative max-w-[180px]">
+                        <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-gray-400">¥</span>
+                        <input
+                          :value="getVideoPrice(vid.id, res, 'with_video_ref')"
+                          type="number"
+                          min="0"
+                          step="0.05"
+                          class="input pl-7 text-right font-mono text-sm"
+                          @input="setVideoPrice(vid.id, res, 'with_video_ref', ($event.target as HTMLInputElement).value)"
+                        />
+                      </div>
+                    </td>
+                    <td class="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">
+                      无参考：¥{{ (getVideoPrice(vid.id, res, 'without_video_ref') * 5).toFixed(2) }}
+                      · 含 5s 参考：¥{{ (getVideoPrice(vid.id, res, 'with_video_ref') * 10).toFixed(2) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </AppLayout>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import AppLayout from '@/components/layout/AppLayout.vue'
+import Toggle from '@/components/common/Toggle.vue'
+import { useAppStore } from '@/stores/app'
+import {
+  adminAPI,
+  type YingzoAdminImageModelItem,
+  type YingzoAdminLLMModelItem,
+  type YingzoAdminVideoModelItem,
+  type YingzoPricingConfig,
+  type YingzoTier,
+  type YingzoTierGroupMeta,
+  type YingzoTierPricingConfig
+} from '@/api/admin'
+
+const appStore = useAppStore()
+
+const loading = ref(true)
+const saving = ref(false)
+const dirty = ref(false)
+const activeTier = ref<YingzoTier>('yingzo')
+const activeSection = ref<'llm' | 'image' | 'video'>('llm')
+const searchQuery = ref('')
+const discountRatio = ref(0.85)
+const newLLMModelId = ref('')
+const newImageModelId = ref('')
+const newVideoModelId = ref('')
+
+const allImageResolutions = ['1K', '2K', '4K', '8K']
+
+const tierTabs: Array<{ value: YingzoTier; label: string; dotClass: string }> = [
+  { value: 'yingzo', label: 'yingzo（默认）', dotClass: 'bg-emerald-500' },
+  { value: 'vip', label: 'VIP 会员', dotClass: 'bg-amber-500' },
+  { value: 'svip', label: 'SVIP 尊享', dotClass: 'bg-purple-500' }
+]
+
+const emptyTierConfig = (): YingzoTierPricingConfig => ({
+  llm: { default_multiplier: 1, model_multipliers: {} },
+  images: {},
+  videos: {}
+})
+
+const config = ref<YingzoPricingConfig>({
+  version: 1,
+  currency: 'CNY',
+  tiers: {
+    yingzo: emptyTierConfig(),
+    vip: emptyTierConfig(),
+    svip: emptyTierConfig()
+  },
+  disabled_models: {
+    llm: [],
+    images: [],
+    videos: []
+  }
+})
+
+const llmModels = ref<YingzoAdminLLMModelItem[]>([])
+const imageModels = ref<YingzoAdminImageModelItem[]>([])
+const videoModels = ref<YingzoAdminVideoModelItem[]>([])
+const tierGroups = ref<YingzoTierGroupMeta[]>([])
+
+const tierGroupIdMap = computed<Record<YingzoTier, number>>(() => {
+  const map: Record<YingzoTier, number> = { yingzo: 0, vip: 0, svip: 0 }
+  for (const g of tierGroups.value) {
+    map[g.tier] = g.group_id
+  }
+  return map
+})
+
+const activeTierLabel = computed(() => {
+  return tierTabs.find((t) => t.value === activeTier.value)?.label ?? activeTier.value
+})
+
+const updatedAtLabel = computed(() => {
+  if (!config.value.updated_at) return ''
+  const d = new Date(config.value.updated_at)
+  return Number.isNaN(d.getTime()) ? config.value.updated_at : d.toLocaleString('zh-CN')
+})
+
+const currentTierConfig = computed<YingzoTierPricingConfig>(() => {
+  if (!config.value.tiers[activeTier.value]) {
+    config.value.tiers[activeTier.value] = emptyTierConfig()
+  }
+  return config.value.tiers[activeTier.value]
+})
+
+const sectionTabs = computed(() => {
+  const llmEnabledCount = llmModels.value.filter((m) => isModelEnabled('llm', m.id)).length
+  const imgEnabledCount = imageModels.value.filter((m) => isModelEnabled('image', m.id)).length
+  const vidEnabledCount = videoModels.value.filter((m) => isModelEnabled('video', m.id)).length
+  return [
+    { value: 'llm' as const, label: 'LLM 模型倍率', count: `${llmEnabledCount}/${llmModels.value.length}` },
+    { value: 'image' as const, label: '图片模型（元/张）', count: `${imgEnabledCount}/${imageModels.value.length}` },
+    { value: 'video' as const, label: '视频模型（元/秒）', count: `${vidEnabledCount}/${videoModels.value.length}` }
+  ]
+})
+
+const normalizedSearch = computed(() => searchQuery.value.trim().toLowerCase())
+
+const filteredLLMModels = computed(() => {
+  const kw = normalizedSearch.value
+  if (!kw) return llmModels.value
+  return llmModels.value.filter(
+    (m) => m.id.toLowerCase().includes(kw) || (m.label || '').toLowerCase().includes(kw)
+  )
+})
+
+const filteredImageModels = computed(() => {
+  const kw = normalizedSearch.value
+  if (!kw) return imageModels.value
+  return imageModels.value.filter(
+    (m) => m.id.toLowerCase().includes(kw) || (m.label || '').toLowerCase().includes(kw)
+  )
+})
+
+const filteredVideoModels = computed(() => {
+  const kw = normalizedSearch.value
+  if (!kw) return videoModels.value
+  return videoModels.value.filter(
+    (m) => m.id.toLowerCase().includes(kw) || (m.label || '').toLowerCase().includes(kw)
+  )
+})
+
+function formatCny6(val: number | undefined): string {
+  if (val === undefined || !Number.isFinite(val)) return '-'
+  const rounded = Math.round(val * 1_000_000) / 1_000_000
+  const s = rounded.toFixed(6).replace(/0+$/, '')
+  const parts = s.split('.')
+  if (parts.length === 1) return `¥${parts[0]}.00`
+  if (parts[1].length === 0) return `¥${parts[0]}.00`
+  if (parts[1].length === 1) return `¥${parts[0]}.${parts[1]}0`
+  return `¥${s}`
+}
+
+function formatVideoResLabel(res: string): string {
+  return res.toLowerCase() === '4k' ? '4K' : res.toLowerCase()
+}
+
+function normalizeModelKey(id: string): string {
+  return id.trim().toLowerCase()
+}
+
+function getDisabledList(modality: 'llm' | 'image' | 'video'): string[] {
+  if (!config.value.disabled_models) {
+    config.value.disabled_models = { llm: [], images: [], videos: [] }
+  }
+  const bucket = modality === 'llm' ? 'llm' : modality === 'image' ? 'images' : 'videos'
+  if (!Array.isArray(config.value.disabled_models[bucket])) {
+    config.value.disabled_models[bucket] = []
+  }
+  return config.value.disabled_models[bucket]!
+}
+
+function isModelEnabled(modality: 'llm' | 'image' | 'video', modelId: string): boolean {
+  const key = normalizeModelKey(modelId)
+  if (!key) return true
+  return !getDisabledList(modality).includes(key)
+}
+
+function setModelEnabled(modality: 'llm' | 'image' | 'video', modelId: string, enabled: boolean) {
+  const key = normalizeModelKey(modelId)
+  if (!key) return
+  if (!config.value.disabled_models) {
+    config.value.disabled_models = { llm: [], images: [], videos: [] }
+  }
+  const bucket = modality === 'llm' ? 'llm' : modality === 'image' ? 'images' : 'videos'
+  const current = Array.isArray(config.value.disabled_models[bucket]) ? config.value.disabled_models[bucket]! : []
+  const next = enabled
+    ? current.filter((item) => item !== key)
+    : current.includes(key)
+      ? current
+      : [...current, key]
+  config.value.disabled_models[bucket] = next
+  dirty.value = true
+}
+
+function hasCustomLLMMultiplier(modelId: string): boolean {
+  const key = normalizeModelKey(modelId)
+  return Object.prototype.hasOwnProperty.call(currentTierConfig.value.llm.model_multipliers, key)
+}
+
+function getLLMModelMultiplierInput(modelId: string): string {
+  const key = normalizeModelKey(modelId)
+  const v = currentTierConfig.value.llm.model_multipliers[key]
+  return typeof v === 'number' && Number.isFinite(v) ? String(v) : ''
+}
+
+function getEffectiveLLMMultiplier(modelId: string): number {
+  const key = normalizeModelKey(modelId)
+  const custom = currentTierConfig.value.llm.model_multipliers[key]
+  if (typeof custom === 'number' && Number.isFinite(custom) && custom >= 0) {
+    return custom
+  }
+  return currentTierConfig.value.llm.default_multiplier
+}
+
+function calcEffectiveLLMPrice(channelPrice: number | undefined, modelId: string): number | undefined {
+  if (channelPrice === undefined || !Number.isFinite(channelPrice)) return undefined
+  return channelPrice * getEffectiveLLMMultiplier(modelId)
+}
+
+function onDefaultMultiplierInput(e: Event) {
+  const raw = (e.target as HTMLInputElement).value
+  const parsed = Number(raw)
+  if (Number.isFinite(parsed) && parsed >= 0) {
+    currentTierConfig.value.llm.default_multiplier = parsed
+    dirty.value = true
+  }
+}
+
+function setLLMModelMultiplier(modelId: string, raw: string) {
+  const key = normalizeModelKey(modelId)
+  const trimmed = raw.trim()
+  if (trimmed === '') {
+    delete currentTierConfig.value.llm.model_multipliers[key]
+    dirty.value = true
+    return
+  }
+  const parsed = Number(trimmed)
+  if (Number.isFinite(parsed) && parsed >= 0) {
+    currentTierConfig.value.llm.model_multipliers[key] = parsed
+    dirty.value = true
+  }
+}
+
+function clearLLMModelMultiplier(modelId: string) {
+  const key = normalizeModelKey(modelId)
+  delete currentTierConfig.value.llm.model_multipliers[key]
+  dirty.value = true
+}
+
+function ensureImageEntry(modelId: string) {
+  const key = normalizeModelKey(modelId)
+  if (!currentTierConfig.value.images[key]) {
+    currentTierConfig.value.images[key] = { resolution_prices: {} }
+  }
+  if (!currentTierConfig.value.images[key].resolution_prices) {
+    currentTierConfig.value.images[key].resolution_prices = {}
+  }
+  return currentTierConfig.value.images[key]
+}
+
+function getImageResolutionPrice(modelId: string, res: string): number {
+  const key = normalizeModelKey(modelId)
+  const cur = currentTierConfig.value.images[key]?.resolution_prices?.[res]
+  if (typeof cur === 'number' && Number.isFinite(cur)) return cur
+  const fallback = config.value.tiers.yingzo?.images?.[key]?.resolution_prices?.[res]
+  if (typeof fallback === 'number' && Number.isFinite(fallback)) return fallback
+  return 0
+}
+
+function setImageResolutionPrice(modelId: string, res: string, raw: string) {
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 0) return
+  const entry = ensureImageEntry(modelId)
+  entry.resolution_prices[res] = parsed
+  dirty.value = true
+}
+
+function getImageRefPrice(modelId: string): number {
+  const key = normalizeModelKey(modelId)
+  const cur = currentTierConfig.value.images[key]?.ref_image_price
+  if (typeof cur === 'number' && Number.isFinite(cur)) return cur
+  const fallback = config.value.tiers.yingzo?.images?.[key]?.ref_image_price
+  return typeof fallback === 'number' && Number.isFinite(fallback) ? fallback : 0.05
+}
+
+function setImageRefPrice(modelId: string, raw: string) {
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 0) return
+  const entry = ensureImageEntry(modelId)
+  entry.ref_image_price = parsed
+  dirty.value = true
+}
+
+function getImageFreeRefImages(modelId: string): number {
+  const key = normalizeModelKey(modelId)
+  const cur = currentTierConfig.value.images[key]?.free_ref_images
+  if (typeof cur === 'number' && Number.isFinite(cur)) return Math.max(0, Math.floor(cur))
+  const fallback = config.value.tiers.yingzo?.images?.[key]?.free_ref_images
+  return typeof fallback === 'number' && Number.isFinite(fallback) ? Math.max(0, Math.floor(fallback)) : 0
+}
+
+function setImageFreeRefImages(modelId: string, raw: string) {
+  const parsed = Math.floor(Number(raw))
+  if (!Number.isFinite(parsed) || parsed < 0) return
+  const entry = ensureImageEntry(modelId)
+  entry.free_ref_images = parsed
+  dirty.value = true
+}
+
+function ensureVideoEntry(modelId: string) {
+  const key = normalizeModelKey(modelId)
+  if (!currentTierConfig.value.videos[key]) {
+    currentTierConfig.value.videos[key] = { resolution_prices: {} }
+  }
+  if (!currentTierConfig.value.videos[key].resolution_prices) {
+    currentTierConfig.value.videos[key].resolution_prices = {}
+  }
+  return currentTierConfig.value.videos[key]
+}
+
+function getVideoPrice(
+  modelId: string,
+  res: string,
+  field: 'without_video_ref' | 'with_video_ref'
+): number {
+  const key = normalizeModelKey(modelId)
+  const nr = res.toLowerCase()
+  const cur = currentTierConfig.value.videos[key]?.resolution_prices?.[nr]?.[field]
+  if (typeof cur === 'number' && Number.isFinite(cur)) return cur
+  const fallback = config.value.tiers.yingzo?.videos?.[key]?.resolution_prices?.[nr]?.[field]
+  if (typeof fallback === 'number' && Number.isFinite(fallback)) return fallback
+  return field === 'with_video_ref' ? 0.7 : 1.0
+}
+
+function setVideoPrice(
+  modelId: string,
+  res: string,
+  field: 'without_video_ref' | 'with_video_ref',
+  raw: string
+) {
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 0) return
+  const nr = res.toLowerCase()
+  const entry = ensureVideoEntry(modelId)
+  if (!entry.resolution_prices[nr]) {
+    entry.resolution_prices[nr] = {
+      without_video_ref: getVideoPrice(modelId, nr, 'without_video_ref'),
+      with_video_ref: getVideoPrice(modelId, nr, 'with_video_ref')
+    }
+  }
+  entry.resolution_prices[nr][field] = parsed
+  dirty.value = true
+}
+
+function handleAddLLMModel() {
+  const id = newLLMModelId.value.trim()
+  if (!id) return
+  const lower = id.toLowerCase()
+  if (!llmModels.value.some((m) => m.id.toLowerCase() === lower)) {
+    llmModels.value.unshift({
+      id,
+      label: id,
+      has_explicit_channel_price: false
+    })
+  }
+  if (!hasCustomLLMMultiplier(id)) {
+    currentTierConfig.value.llm.model_multipliers[lower] = currentTierConfig.value.llm.default_multiplier
+  }
+  newLLMModelId.value = ''
+  dirty.value = true
+}
+
+function handleAddImageModel() {
+  const id = newImageModelId.value.trim().toLowerCase()
+  if (!id) return
+  if (!imageModels.value.some((m) => m.id.toLowerCase() === id)) {
+    imageModels.value.push({
+      id,
+      label: id,
+      resolutions: ['1K', '2K', '4K', '8K'],
+      supports_ref_pricing: false,
+      supports_layer: false
+    })
+  }
+  const entry = ensureImageEntry(id)
+  if (Object.keys(entry.resolution_prices).length === 0) {
+    entry.resolution_prices = { '1K': 0.3, '2K': 0.5, '4K': 0.9, '8K': 1.8 }
+  }
+  newImageModelId.value = ''
+  dirty.value = true
+}
+
+function handleAddVideoModel() {
+  const id = newVideoModelId.value.trim().toLowerCase()
+  if (!id) return
+  if (!videoModels.value.some((m) => m.id.toLowerCase() === id)) {
+    videoModels.value.push({
+      id,
+      label: id,
+      resolutions: ['480p', '720p', '1080p', '4k']
+    })
+  }
+  const entry = ensureVideoEntry(id)
+  if (Object.keys(entry.resolution_prices).length === 0) {
+    entry.resolution_prices = {
+      '480p': { without_video_ref: 0.7, with_video_ref: 0.5 },
+      '720p': { without_video_ref: 1.0, with_video_ref: 0.7 },
+      '1080p': { without_video_ref: 1.8, with_video_ref: 1.2 },
+      '4k': { without_video_ref: 3.2, with_video_ref: 2.2 }
+    }
+  }
+  newVideoModelId.value = ''
+  dirty.value = true
+}
+
+function roundPrice(v: number, digits = 4): number {
+  const factor = Math.pow(10, digits)
+  return Math.round(v * factor) / factor
+}
+
+function applyDiscountFromDefault() {
+  if (activeTier.value === 'yingzo') return
+  const ratio = Number(discountRatio.value)
+  if (!Number.isFinite(ratio) || ratio <= 0) {
+    appStore.showError('请输入大于 0 的比例系数')
+    return
+  }
+  const base = config.value.tiers.yingzo
+  if (!base) return
+  const target: YingzoTierPricingConfig = {
+    llm: {
+      default_multiplier: roundPrice(base.llm.default_multiplier * ratio, 4),
+      model_multipliers: {}
+    },
+    images: {},
+    videos: {}
+  }
+  for (const [k, v] of Object.entries(base.llm.model_multipliers || {})) {
+    target.llm.model_multipliers[k] = roundPrice(v * ratio, 4)
+  }
+  for (const [modelKey, img] of Object.entries(base.images || {})) {
+    const resPrices: Record<string, number> = {}
+    for (const [res, price] of Object.entries(img.resolution_prices || {})) {
+      resPrices[res] = roundPrice(price * ratio, 2)
+    }
+    target.images[modelKey] = {
+      resolution_prices: resPrices,
+      ...(img.ref_image_price !== undefined ? { ref_image_price: roundPrice(img.ref_image_price * ratio, 2) } : {}),
+      ...(img.free_ref_images !== undefined ? { free_ref_images: img.free_ref_images } : {})
+    }
+  }
+  for (const [modelKey, vid] of Object.entries(base.videos || {})) {
+    const resPrices: Record<string, { without_video_ref: number; with_video_ref: number }> = {}
+    for (const [res, p] of Object.entries(vid.resolution_prices || {})) {
+      resPrices[res] = {
+        without_video_ref: roundPrice(p.without_video_ref * ratio, 2),
+        with_video_ref: roundPrice(p.with_video_ref * ratio, 2)
+      }
+    }
+    target.videos[modelKey] = { resolution_prices: resPrices }
+  }
+  config.value.tiers[activeTier.value] = target
+  dirty.value = true
+  appStore.showSuccess(`已按 yingzo 默认档 × ${ratio} 填充 ${activeTierLabel.value}，请确认后点击「保存全部配置」`)
+}
+
+function hydrateConfig(raw: YingzoPricingConfig): YingzoPricingConfig {
+  const tiers: Record<YingzoTier, YingzoTierPricingConfig> = {
+    yingzo: emptyTierConfig(),
+    vip: emptyTierConfig(),
+    svip: emptyTierConfig()
+  }
+  for (const t of ['yingzo', 'vip', 'svip'] as YingzoTier[]) {
+    const src = raw?.tiers?.[t]
+    tiers[t] = {
+      llm: {
+        default_multiplier: typeof src?.llm?.default_multiplier === 'number' ? src.llm.default_multiplier : 1,
+        model_multipliers: { ...(src?.llm?.model_multipliers || {}) }
+      },
+      images: JSON.parse(JSON.stringify(src?.images || {})),
+      videos: JSON.parse(JSON.stringify(src?.videos || {}))
+    }
+  }
+  return {
+    version: raw?.version || 1,
+    currency: 'CNY',
+    updated_at: raw?.updated_at,
+    tiers,
+    disabled_models: {
+      llm: (raw?.disabled_models?.llm || []).map((id) => normalizeModelKey(id)).filter(Boolean),
+      images: (raw?.disabled_models?.images || []).map((id) => normalizeModelKey(id)).filter(Boolean),
+      videos: (raw?.disabled_models?.videos || []).map((id) => normalizeModelKey(id)).filter(Boolean)
+    }
+  }
+}
+
+async function loadData() {
+  loading.value = true
+  try {
+    const res = await adminAPI.yingzoPricing.getConfig()
+    config.value = hydrateConfig(res.config)
+    llmModels.value = res.llm_models || []
+    imageModels.value = res.image_models || []
+    videoModels.value = res.video_models || []
+    tierGroups.value = res.tier_groups || []
+    dirty.value = false
+  } catch (error: unknown) {
+    const msg =
+      (error as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||
+      (error as { message?: string })?.message ||
+      '加载 WauleFlow 价格配置失败'
+    appStore.showError(msg)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function handleSave() {
+  saving.value = true
+  try {
+    const saved = await adminAPI.yingzoPricing.updateConfig(config.value)
+    config.value = hydrateConfig(saved)
+    dirty.value = false
+    appStore.showSuccess('WauleFlow 模型价格配置已保存并立即生效')
+  } catch (error: unknown) {
+    const msg =
+      (error as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||
+      (error as { message?: string })?.message ||
+      '保存价格配置失败'
+    appStore.showError(msg)
+  } finally {
+    saving.value = false
+  }
+}
+
+onMounted(() => {
+  loadData()
+})
+</script>

@@ -1,0 +1,981 @@
+package service
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+)
+
+const (
+	VideoBillingModeToken     = "token"
+	VideoBillingModePerSecond = "per_second"
+
+	VideoModelSeedance20      = "doubao-seedance-2-0-260128"
+	VideoModelSeedance20Fast  = "doubao-seedance-2-0-fast-260128"
+	VideoModelSeedance20Mini  = "doubao-seedance-2-0-mini-260615"
+	VideoModelSeedance25      = "doubao-seedance-2-5-260628"
+	VideoModelSeedance25Flash = "doubao-seedance-2-5-flash-261115"
+	VideoModelHappyWan        = "happywan"
+	VideoModelHappyWanPrime   = "happywan-prime"
+	VideoModelMagi2           = "magi-2"
+)
+
+// VideoAdapterCatalogItem 描述 Admin 端可选视频上游适配器元数据。
+type VideoAdapterCatalogItem struct {
+	Type              string   `json:"type"`
+	Name              string   `json:"name"`
+	Description       string   `json:"description"`
+	DefaultBaseURL    string   `json:"default_base_url"`
+	DefaultModels     []string `json:"default_models"`
+	RecommendedModels []string `json:"recommended_models"`
+}
+
+// VideoAdminModelCatalogItem 描述 Admin 端展示的内置视频逻辑模型规格摘要。
+type VideoAdminModelCatalogItem struct {
+	ID                string   `json:"id"`
+	Label             string   `json:"label"`
+	Family            string   `json:"family"`
+	BillingMode       string   `json:"billing_mode"`
+	Currency          string   `json:"currency"`
+	MinDuration       int      `json:"min_duration"`
+	MaxDuration       int      `json:"max_duration"`
+	Resolutions       []string `json:"resolutions"`
+	Ratios            []string `json:"ratios"`
+	SupportsRetake    bool     `json:"supports_retake"`
+	SupportsAudio     bool     `json:"supports_audio"`
+	PricingSummary    string   `json:"pricing_summary"`
+	SupportedAdapters []string `json:"supported_adapters"`
+}
+
+// MediaAccountCatalogResponse 对应 GET /api/v1/admin/media-accounts/catalog?modality=video|image 响应 data。
+// 顶层 adapters / models 随 modality 切换，同时始终附带 video_* 与 image_* 全量列表便于前端弹窗瞬切模态。
+type MediaAccountCatalogResponse struct {
+	Adapters      any                          `json:"adapters"`
+	Models        any                          `json:"models"`
+	VideoAdapters []VideoAdapterCatalogItem    `json:"video_adapters"`
+	VideoModels   []VideoAdminModelCatalogItem `json:"video_models"`
+	ImageAdapters []ImageAdapterCatalogItem    `json:"image_adapters"`
+	ImageModels   []ImageAdminModelCatalogItem `json:"image_models"`
+}
+
+// VideoTokenTierPrice 记录某个分辨率下不含/含参考视频的百万 Token 基准价（CNY/M）。
+type VideoTokenTierPrice struct {
+	WithoutVideoRef float64
+	WithVideoRef    float64
+}
+
+// BuiltinVideoModelSpec 描述一个内置标准视频逻辑模型的完整能力、约束与基准定价。
+type BuiltinVideoModelSpec struct {
+	ID                     string
+	Label                  string
+	Family                 string // "seedance" | "happywan"
+	Description            string
+	BillingMode            string // "token" | "per_second"
+	Currency               string // "CNY"
+	MinDuration            int
+	MaxDuration            int
+	DefaultDuration        int
+	DefaultResolution      string
+	Resolutions            []string
+	Ratios                 []string
+	SupportsRetake         bool
+	SupportsAudio          bool
+	SupportsReferenceOrder bool
+	MaxRefImages           int
+	MaxRefVideos           int
+	MaxRefAudios           int
+	TokenPricePerMillion   map[string]VideoTokenTierPrice
+	PricePerSecond         map[string]float64
+	PricingSummary         string
+	SupportedAdapters      []string
+}
+
+var (
+	standardVideoRatios = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"}
+
+	builtinVideoAdapters = []VideoAdapterCatalogItem{
+		{
+			Type:           VideoAdapterSeedanceOfficial,
+			Name:           "Seedance 官方协议",
+			Description:    "火山方舟 / NewToken 任务协议（/api/v3/contents/generations/tasks），统一公网 URL 传输，不使用 asset://",
+			DefaultBaseURL: "https://api.newtoken.club",
+			DefaultModels: []string{
+				VideoModelSeedance20,
+				VideoModelSeedance20Fast,
+				VideoModelSeedance20Mini,
+				VideoModelSeedance25,
+				VideoModelSeedance25Flash,
+			},
+			RecommendedModels: []string{
+				VideoModelSeedance20,
+				VideoModelSeedance20Fast,
+				VideoModelSeedance20Mini,
+				VideoModelSeedance25,
+				VideoModelSeedance25Flash,
+				VideoModelMagi2,
+			},
+		},
+		{
+			Type:           VideoAdapterMaiToken,
+			Name:           "MaiToken",
+			Description:    "MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan 与 HappyWan Prime 按秒计费",
+			DefaultBaseURL: "https://api.mai-token.com",
+			DefaultModels: []string{
+				VideoModelHappyWan,
+				VideoModelHappyWanPrime,
+			},
+			RecommendedModels: []string{
+				VideoModelHappyWan,
+				VideoModelHappyWanPrime,
+				VideoModelMagi2,
+			},
+		},
+		{
+			Type:           VideoAdapterXingAPI,
+			Name:           "XingAPI",
+			Description:    "XingAPI 统一视频聚合协议（/v1/videos/generations），支持 HappyWan 及多渠道视频模型",
+			DefaultBaseURL: "https://xingapi.top/v1",
+			DefaultModels: []string{
+				VideoModelHappyWan,
+			},
+			RecommendedModels: []string{
+				VideoModelHappyWan,
+				VideoModelHappyWanPrime,
+				VideoModelMagi2,
+				VideoModelSeedance20,
+				VideoModelSeedance20Fast,
+				VideoModelSeedance20Mini,
+				VideoModelSeedance25,
+				VideoModelSeedance25Flash,
+			},
+		},
+	}
+
+	builtinVideoModelSpecs = []BuiltinVideoModelSpec{
+		{
+			ID:                     VideoModelSeedance20,
+			Label:                  "Seedance 2.0",
+			Family:                 "seedance",
+			Description:            "旗舰级多模态参考视频生成，支持 480p/720p/1080p/4K 与 4-15 秒输出",
+			BillingMode:            VideoBillingModeToken,
+			Currency:               "CNY",
+			MinDuration:            4,
+			MaxDuration:            15,
+			DefaultDuration:        5,
+			DefaultResolution:      "720p",
+			Resolutions:            []string{"480p", "720p", "1080p", "4k"},
+			Ratios:                 standardVideoRatios,
+			SupportsRetake:         false,
+			SupportsAudio:          true,
+			SupportsReferenceOrder: true,
+			MaxRefImages:           9,
+			MaxRefVideos:           3,
+			MaxRefAudios:           3,
+			TokenPricePerMillion: map[string]VideoTokenTierPrice{
+				"480p":  {WithoutVideoRef: 46, WithVideoRef: 28},
+				"720p":  {WithoutVideoRef: 46, WithVideoRef: 28},
+				"1080p": {WithoutVideoRef: 51, WithVideoRef: 31},
+				"4k":    {WithoutVideoRef: 26, WithVideoRef: 16},
+			},
+			PricingSummary:    "480p/720p: 46/28元/M · 1080p: 51/31元/M · 4K: 26/16元/M",
+			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterXingAPI},
+		},
+		{
+			ID:                     VideoModelSeedance20Fast,
+			Label:                  "Seedance 2.0 Fast",
+			Family:                 "seedance",
+			Description:            "高速版 Seedance 2.0，支持 480p/720p 与 4-15 秒输出",
+			BillingMode:            VideoBillingModeToken,
+			Currency:               "CNY",
+			MinDuration:            4,
+			MaxDuration:            15,
+			DefaultDuration:        5,
+			DefaultResolution:      "720p",
+			Resolutions:            []string{"480p", "720p"},
+			Ratios:                 standardVideoRatios,
+			SupportsRetake:         false,
+			SupportsAudio:          true,
+			SupportsReferenceOrder: true,
+			MaxRefImages:           9,
+			MaxRefVideos:           3,
+			MaxRefAudios:           3,
+			TokenPricePerMillion: map[string]VideoTokenTierPrice{
+				"480p": {WithoutVideoRef: 37, WithVideoRef: 22},
+				"720p": {WithoutVideoRef: 37, WithVideoRef: 22},
+			},
+			PricingSummary:    "480p/720p: 37/22元/M",
+			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterXingAPI},
+		},
+		{
+			ID:                     VideoModelSeedance20Mini,
+			Label:                  "Seedance 2.0 Mini",
+			Family:                 "seedance",
+			Description:            "轻量高性价比 Seedance 2.0，支持 480p/720p 与 4-15 秒输出",
+			BillingMode:            VideoBillingModeToken,
+			Currency:               "CNY",
+			MinDuration:            4,
+			MaxDuration:            15,
+			DefaultDuration:        5,
+			DefaultResolution:      "720p",
+			Resolutions:            []string{"480p", "720p"},
+			Ratios:                 standardVideoRatios,
+			SupportsRetake:         false,
+			SupportsAudio:          true,
+			SupportsReferenceOrder: true,
+			MaxRefImages:           9,
+			MaxRefVideos:           3,
+			MaxRefAudios:           3,
+			TokenPricePerMillion: map[string]VideoTokenTierPrice{
+				"480p": {WithoutVideoRef: 23, WithVideoRef: 14},
+				"720p": {WithoutVideoRef: 23, WithVideoRef: 14},
+			},
+			PricingSummary:    "480p/720p: 23/14元/M",
+			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterXingAPI},
+		},
+		{
+			ID:                     VideoModelSeedance25,
+			Label:                  "Seedance 2.5",
+			Family:                 "seedance",
+			Description:            "新一代旗舰视频模型，支持 4-30 秒、480p/720p/1080p/4K 及编辑/延长模式",
+			BillingMode:            VideoBillingModeToken,
+			Currency:               "CNY",
+			MinDuration:            4,
+			MaxDuration:            30,
+			DefaultDuration:        5,
+			DefaultResolution:      "720p",
+			Resolutions:            []string{"480p", "720p", "1080p", "4k"},
+			Ratios:                 standardVideoRatios,
+			SupportsRetake:         true,
+			SupportsAudio:          true,
+			SupportsReferenceOrder: true,
+			MaxRefImages:           9,
+			MaxRefVideos:           3,
+			MaxRefAudios:           3,
+			TokenPricePerMillion: map[string]VideoTokenTierPrice{
+				"480p":  {WithoutVideoRef: 70, WithVideoRef: 42},
+				"720p":  {WithoutVideoRef: 70, WithVideoRef: 42},
+				"1080p": {WithoutVideoRef: 77, WithVideoRef: 46},
+				"4k":    {WithoutVideoRef: 31, WithVideoRef: 19},
+			},
+			PricingSummary:    "480p/720p: 70/42元/M · 1080p: 77/46元/M · 4K: 31/19元/M",
+			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterXingAPI},
+		},
+		{
+			ID:                     VideoModelSeedance25Flash,
+			Label:                  "Seedance 2.5 Flash",
+			Family:                 "seedance",
+			Description:            "疾速版 Seedance 2.5，支持 4-30 秒、480p/720p/1080p 及编辑/延长模式",
+			BillingMode:            VideoBillingModeToken,
+			Currency:               "CNY",
+			MinDuration:            4,
+			MaxDuration:            30,
+			DefaultDuration:        5,
+			DefaultResolution:      "720p",
+			Resolutions:            []string{"480p", "720p", "1080p"},
+			Ratios:                 standardVideoRatios,
+			SupportsRetake:         true,
+			SupportsAudio:          true,
+			SupportsReferenceOrder: true,
+			MaxRefImages:           9,
+			MaxRefVideos:           3,
+			MaxRefAudios:           3,
+			TokenPricePerMillion: map[string]VideoTokenTierPrice{
+				"480p":  {WithoutVideoRef: 46, WithVideoRef: 28},
+				"720p":  {WithoutVideoRef: 46, WithVideoRef: 28},
+				"1080p": {WithoutVideoRef: 51, WithVideoRef: 31},
+			},
+			PricingSummary:    "480p/720p: 46/28元/M · 1080p: 51/31元/M",
+			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterXingAPI},
+		},
+		{
+			ID:                     VideoModelHappyWan,
+			Label:                  "HappyWan",
+			Family:                 "happywan",
+			Description:            "全能长时长视频生成，支持 4-45 秒、最多 50 图/10 视频/10 音频参考及编辑/延长",
+			BillingMode:            VideoBillingModePerSecond,
+			Currency:               "CNY",
+			MinDuration:            4,
+			MaxDuration:            45,
+			DefaultDuration:        5,
+			DefaultResolution:      "720p",
+			Resolutions:            []string{"480p", "720p", "1080p"},
+			Ratios:                 standardVideoRatios,
+			SupportsRetake:         true,
+			SupportsAudio:          true,
+			SupportsReferenceOrder: true,
+			MaxRefImages:           50,
+			MaxRefVideos:           10,
+			MaxRefAudios:           10,
+			PricePerSecond: map[string]float64{
+				"480p":  0.30,
+				"720p":  0.60,
+				"1080p": 1.00,
+			},
+			PricingSummary:    "480p: 0.30元/秒 · 720p: 0.60元/秒 · 1080p: 1.00元/秒",
+			SupportedAdapters: []string{VideoAdapterMaiToken, VideoAdapterXingAPI},
+		},
+		{
+			ID:                     VideoModelHappyWanPrime,
+			Label:                  "HappyWan Prime",
+			Family:                 "happywan",
+			Description:            "优速全能长时长视频生成，支持 4-45 秒、多模态参考及编辑/延长，按秒精准计费",
+			BillingMode:            VideoBillingModePerSecond,
+			Currency:               "CNY",
+			MinDuration:            4,
+			MaxDuration:            45,
+			DefaultDuration:        5,
+			DefaultResolution:      "720p",
+			Resolutions:            []string{"480p", "720p", "1080p"},
+			Ratios:                 standardVideoRatios,
+			SupportsRetake:         true,
+			SupportsAudio:          true,
+			SupportsReferenceOrder: true,
+			MaxRefImages:           50,
+			MaxRefVideos:           10,
+			MaxRefAudios:           10,
+			PricePerSecond: map[string]float64{
+				"480p":  0.20,
+				"720p":  0.40,
+				"1080p": 0.70,
+			},
+			PricingSummary:    "480p: 0.20元/秒 · 720p: 0.40元/秒 · 1080p: 0.70元/秒",
+			SupportedAdapters: []string{VideoAdapterMaiToken, VideoAdapterXingAPI},
+		},
+		{
+			ID:                     VideoModelMagi2,
+			Label:                  "Magi-2",
+			Family:                 "magi",
+			Description:            "新一代原生 1080p/25fps 电影级多模态视频生成，支持 4-30 秒、音画同步与多模态参考",
+			BillingMode:            VideoBillingModePerSecond,
+			Currency:               "CNY",
+			MinDuration:            4,
+			MaxDuration:            30,
+			DefaultDuration:        5,
+			DefaultResolution:      "1080p",
+			Resolutions:            []string{"1080p"},
+			Ratios:                 standardVideoRatios,
+			SupportsRetake:         false,
+			SupportsAudio:          true,
+			SupportsReferenceOrder: true,
+			MaxRefImages:           10,
+			MaxRefVideos:           5,
+			MaxRefAudios:           5,
+			PricePerSecond: map[string]float64{
+				"1080p": 0.80,
+			},
+			PricingSummary:    "1080p 原生 25fps: 0.80元/秒",
+			SupportedAdapters: []string{VideoAdapterXingAPI, VideoAdapterMaiToken, VideoAdapterSeedanceOfficial},
+		},
+	}
+
+	builtinVideoModelMap = func() map[string]BuiltinVideoModelSpec {
+		m := make(map[string]BuiltinVideoModelSpec, len(builtinVideoModelSpecs))
+		for _, spec := range builtinVideoModelSpecs {
+			m[spec.ID] = spec
+		}
+		return m
+	}()
+
+	builtinVideoAdapterMap = func() map[string]VideoAdapterCatalogItem {
+		m := make(map[string]VideoAdapterCatalogItem, len(builtinVideoAdapters))
+		for _, item := range builtinVideoAdapters {
+			m[item.Type] = item
+		}
+		return m
+	}()
+)
+
+// ListBuiltinVideoModelSpecs 返回全部内置标准视频模型规格副本。
+func ListBuiltinVideoModelSpecs() []BuiltinVideoModelSpec {
+	out := make([]BuiltinVideoModelSpec, len(builtinVideoModelSpecs))
+	copy(out, builtinVideoModelSpecs)
+	return out
+}
+
+// GetBuiltinVideoModelSpec 按逻辑模型 ID 或无日期简称别名查找内置视频模型规格（忽略大小写与首尾空白）。
+func GetBuiltinVideoModelSpec(modelID string) (BuiltinVideoModelSpec, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(modelID))
+	switch normalized {
+	case "seedance-2.0", "seedance-2-0", "doubao-seedance-2-0":
+		normalized = VideoModelSeedance20
+	case "seedance-2.0-fast", "seedance-2-0-fast", "doubao-seedance-2-0-fast":
+		normalized = VideoModelSeedance20Fast
+	case "seedance-2.0-mini", "seedance-2-0-mini", "doubao-seedance-2-0-mini":
+		normalized = VideoModelSeedance20Mini
+	case "seedance-2.5", "seedance-2-5", "doubao-seedance-2-5":
+		normalized = VideoModelSeedance25
+	case "seedance-2.5-flash", "seedance-2-5-flash", "doubao-seedance-2-5-flash":
+		normalized = VideoModelSeedance25Flash
+	case "happywan_prime":
+		normalized = VideoModelHappyWanPrime
+	case "sand-magi-2", "magi-2-video", "magi_2":
+		normalized = VideoModelMagi2
+	}
+	spec, ok := builtinVideoModelMap[normalized]
+	return spec, ok
+}
+
+// IsBuiltinVideoModel 判断逻辑模型 ID 或别名是否属于内置标准视频模型目录。
+func IsBuiltinVideoModel(modelID string) bool {
+	_, ok := GetBuiltinVideoModelSpec(modelID)
+	return ok
+}
+
+// GetVideoAdapterCatalogItem 按适配器类型返回元数据。
+func GetVideoAdapterCatalogItem(adapterType string) (VideoAdapterCatalogItem, bool) {
+	item, ok := builtinVideoAdapterMap[strings.ToLower(strings.TrimSpace(adapterType))]
+	return item, ok
+}
+
+// GetMediaAccountAdminCatalog 构建默认（视频模态）Admin 目录响应，同时附带图片目录。
+func GetMediaAccountAdminCatalog() *MediaAccountCatalogResponse {
+	return GetMediaAccountAdminCatalogByModality(MediaModalityVideo)
+}
+
+// GetMediaAccountAdminCatalogByModality 按 modality（video|image）构建 GET /api/v1/admin/media-accounts/catalog 响应体。
+func GetMediaAccountAdminCatalogByModality(modality string) *MediaAccountCatalogResponse {
+	videoAdapters := make([]VideoAdapterCatalogItem, len(builtinVideoAdapters))
+	copy(videoAdapters, builtinVideoAdapters)
+
+	videoModels := make([]VideoAdminModelCatalogItem, 0, len(builtinVideoModelSpecs))
+	for _, spec := range builtinVideoModelSpecs {
+		videoModels = append(videoModels, VideoAdminModelCatalogItem{
+			ID:                spec.ID,
+			Label:             spec.Label,
+			Family:            spec.Family,
+			BillingMode:       spec.BillingMode,
+			Currency:          spec.Currency,
+			MinDuration:       spec.MinDuration,
+			MaxDuration:       spec.MaxDuration,
+			Resolutions:       copyVideoStrings(spec.Resolutions),
+			Ratios:            copyVideoStrings(spec.Ratios),
+			SupportsRetake:    spec.SupportsRetake,
+			SupportsAudio:     spec.SupportsAudio,
+			PricingSummary:    spec.PricingSummary,
+			SupportedAdapters: copyVideoStrings(spec.SupportedAdapters),
+		})
+	}
+
+	imageAdapters, imageModels := GetImageAdminCatalogItems()
+
+	resp := &MediaAccountCatalogResponse{
+		Adapters:      videoAdapters,
+		Models:        videoModels,
+		VideoAdapters: videoAdapters,
+		VideoModels:   videoModels,
+		ImageAdapters: imageAdapters,
+		ImageModels:   imageModels,
+	}
+	if strings.EqualFold(strings.TrimSpace(modality), MediaModalityImage) {
+		resp.Adapters = imageAdapters
+		resp.Models = imageModels
+	}
+	return resp
+}
+
+// BuildCatalogMediaModel 将内置视频模型规格转换为脱敏的下游 CatalogMediaModel（受活跃账号允许分辨率并集约束）。
+func (spec BuiltinVideoModelSpec) BuildCatalogMediaModel(allowedResolutions []string) CatalogMediaModel {
+	resolutions := filterAllowedResolutions(spec.Resolutions, allowedResolutions)
+	if len(resolutions) == 0 {
+		resolutions = copyVideoStrings(spec.Resolutions)
+	}
+	durations := makeIntRange(spec.MinDuration, spec.MaxDuration)
+
+	mode := []any{
+		"text",
+		"singleImage",
+		"endFrameOptional",
+		[]string{
+			fmt.Sprintf("imageReference:%d", spec.MaxRefImages),
+			fmt.Sprintf("videoReference:%d", spec.MaxRefVideos),
+			fmt.Sprintf("audioReference:%d", spec.MaxRefAudios),
+		},
+	}
+
+	rules := make([]map[string]any, 0, 3)
+	if spec.SupportsRetake {
+		rules = append(rules, map[string]any{
+			"type":  "select",
+			"field": "task_type",
+			"title": "任务模式",
+			"value": "auto",
+			"props": map[string]any{"teleported": false},
+			"options": []map[string]any{
+				{"label": "自动识别", "value": "auto"},
+				{"label": "全能参考", "value": "reference"},
+				{"label": "视频编辑", "value": "edit"},
+				{"label": "视频延长", "value": "extend"},
+			},
+		})
+	}
+	if spec.Family == "seedance" {
+		rules = append(rules, map[string]any{
+			"type":  "switch",
+			"field": "camera_fixed",
+			"title": "固定镜头",
+			"value": false,
+		})
+	}
+	rules = append(rules, map[string]any{
+		"type":  "inputNumber",
+		"field": "seed",
+		"title": "随机种子 (-1为随机)",
+		"value": -1,
+		"props": map[string]any{
+			"min":          -1,
+			"step":         1,
+			"stepStrictly": true,
+		},
+	})
+
+	var audio any
+	if spec.SupportsAudio {
+		audio = "optional"
+	}
+
+	return CatalogMediaModel{
+		ID:                     spec.ID,
+		Label:                  spec.Label,
+		Modality:               MediaModalityVideo,
+		SupportsPrice:          true,
+		SupportsReferenceOrder: spec.SupportsReferenceOrder,
+		SupportsRetake:         spec.SupportsRetake,
+		DurationResolutionMap: []VideoDurationResolutionRule{
+			{
+				Duration:   durations,
+				Resolution: resolutions,
+				Ratio:      copyVideoStrings(spec.Ratios),
+			},
+		},
+		Mode:        mode,
+		Audio:       audio,
+		Rules:       rules,
+		Description: spec.Description,
+	}
+}
+
+// NormalizeResolution 将分辨率规范为小写（如 "720P" -> "720p"、"4K" -> "4k"）。
+func NormalizeVideoResolution(raw, fallback string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return strings.ToLower(strings.TrimSpace(fallback))
+	}
+	return v
+}
+
+// EstimateSeedanceTokens 使用火山方舟像素帧经验公式估算视频 Token 用量（上游未返回 usage.total_tokens 时的兜底及报价估算）。
+func EstimateSeedanceTokens(resolution string, totalSeconds float64) int64 {
+	if totalSeconds <= 0 {
+		totalSeconds = 5
+	}
+	res := strings.ToLower(strings.TrimSpace(resolution))
+	var width, height float64
+	switch res {
+	case "480p":
+		width, height = 854, 480
+	case "1080p":
+		width, height = 1920, 1080
+	case "4k":
+		width, height = 3840, 2160
+	default:
+		// 720p 官方实测 6s ≈ 93,366 tokens (~15,561/s)，对应 1088x608 有效编码面
+		width, height = 1088, 608
+	}
+	const fps = 24.0
+	tokens := width * height * fps * totalSeconds / 1024.0
+	if tokens < 1 {
+		return 1
+	}
+	return int64(math.Round(tokens))
+}
+
+// CalculateBuiltinVideoQuote 依据 7 模型精准定价矩阵计算预估费用与预冻结额度。
+func CalculateBuiltinVideoQuote(
+	spec BuiltinVideoModelSpec,
+	resolution string,
+	duration int,
+	hasRefVideo bool,
+	inputVideoDurations []float64,
+	rateMultiplier float64,
+	pricingOverride map[string]any,
+) (*MediaQuoteResponse, MediaTaskUsage) {
+	if rateMultiplier <= 0 {
+		rateMultiplier = 1.0
+	}
+	res := NormalizeVideoResolution(resolution, spec.DefaultResolution)
+	if !videoStringsContainsIgnoreCase(spec.Resolutions, res) {
+		res = spec.DefaultResolution
+	}
+	if duration <= 0 {
+		duration = spec.DefaultDuration
+	}
+	if duration < spec.MinDuration {
+		duration = spec.MinDuration
+	}
+	if duration > spec.MaxDuration {
+		duration = spec.MaxDuration
+	}
+
+	inputVideoSum := 0.0
+	for _, d := range inputVideoDurations {
+		if d > 0 && !math.IsNaN(d) && !math.IsInf(d, 0) {
+			inputVideoSum += d
+		}
+	}
+	if inputVideoSum > 0 {
+		hasRefVideo = true
+	}
+
+	usage := MediaTaskUsage{
+		BillingMode:       spec.BillingMode,
+		DurationSeconds:   duration,
+		InputVideoSeconds: math.Round(inputVideoSum*100) / 100,
+		Currency:          spec.Currency,
+	}
+
+	var estimated float64
+	var rule string
+	resLabel := formatVideoResolutionLabel(res)
+	switch spec.BillingMode {
+	case VideoBillingModePerSecond:
+		refRounded := int(math.Round(inputVideoSum))
+		billingSec := duration + refRounded
+		if billingSec < 1 {
+			billingSec = duration
+		}
+		usage.BillingSeconds = billingSec
+		unitPrice := resolvePerSecondUnitPrice(spec, res, pricingOverride)
+		effectiveUnit := unitPrice * rateMultiplier
+		estimated = QuantizeUsageBillingAmount(float64(billingSec) * effectiveUnit)
+		if refRounded > 0 {
+			rule = fmt.Sprintf("按秒计费（%s）：输出 %d 秒 + 参考视频 %d 秒，¥%.2f/秒", resLabel, duration, refRounded, effectiveUnit)
+		} else {
+			rule = fmt.Sprintf("按秒计费（%s）：输出 %d 秒 × ¥%.2f/秒", resLabel, duration, effectiveUnit)
+		}
+	default:
+		totalSec := float64(duration) + inputVideoSum
+		estTokens := EstimateSeedanceTokens(res, totalSec)
+		usage.TotalTokens = estTokens
+		unitPerM := resolveTokenPricePerMillion(spec, res, hasRefVideo, pricingOverride)
+		effectivePerM := unitPerM * rateMultiplier
+		estimated = QuantizeUsageBillingAmount(float64(estTokens) / 1_000_000.0 * effectivePerM)
+		refLabel := "无参考视频"
+		if hasRefVideo {
+			refLabel = "含参考视频"
+		}
+		rule = fmt.Sprintf("按量预估（%s，%s）：约 %.1f 万 Token，¥%.2f/百万 Token", resLabel, refLabel, float64(estTokens)/10000.0, effectivePerM)
+	}
+
+	hold := QuantizeUsageBillingAmount(estimated)
+	if hold < estimated {
+		hold = estimated
+	}
+	return &MediaQuoteResponse{
+		Currency:      spec.Currency,
+		EstimatedCost: estimated,
+		HoldAmount:    hold,
+		PricingRule:   rule,
+	}, usage
+}
+
+// CalculateBuiltinVideoActualCost 任务成功后根据真实上游用量（total_tokens 或 billing_seconds）精准结算。
+func CalculateBuiltinVideoActualCost(
+	spec BuiltinVideoModelSpec,
+	resolution string,
+	duration int,
+	hasRefVideo bool,
+	inputVideoSeconds float64,
+	usage *MediaTaskUsage,
+	rateMultiplier float64,
+	pricingOverride map[string]any,
+) (float64, MediaTaskUsage) {
+	if rateMultiplier <= 0 {
+		rateMultiplier = 1.0
+	}
+	res := NormalizeVideoResolution(resolution, spec.DefaultResolution)
+	if !videoStringsContainsIgnoreCase(spec.Resolutions, res) {
+		res = spec.DefaultResolution
+	}
+	if duration <= 0 {
+		duration = spec.DefaultDuration
+	}
+
+	outUsage := MediaTaskUsage{
+		BillingMode:       spec.BillingMode,
+		DurationSeconds:   duration,
+		InputVideoSeconds: math.Round(inputVideoSeconds*100) / 100,
+		Currency:          spec.Currency,
+	}
+	if usage != nil {
+		if usage.DurationSeconds > 0 {
+			outUsage.DurationSeconds = usage.DurationSeconds
+		}
+		if usage.InputVideoSeconds > 0 {
+			outUsage.InputVideoSeconds = usage.InputVideoSeconds
+			hasRefVideo = true
+		}
+		if usage.BillingSeconds > 0 {
+			outUsage.BillingSeconds = usage.BillingSeconds
+		}
+		if usage.TotalTokens > 0 {
+			outUsage.TotalTokens = usage.TotalTokens
+		}
+	}
+
+	switch spec.BillingMode {
+	case VideoBillingModePerSecond:
+		billingSec := outUsage.BillingSeconds
+		if billingSec <= 0 {
+			billingSec = outUsage.DurationSeconds + int(math.Round(outUsage.InputVideoSeconds))
+		}
+		if billingSec < 1 {
+			billingSec = duration
+		}
+		outUsage.BillingSeconds = billingSec
+		unitPrice := resolvePerSecondUnitPrice(spec, res, pricingOverride)
+		cost := QuantizeUsageBillingAmount(float64(billingSec) * unitPrice * rateMultiplier)
+		return cost, outUsage
+	default:
+		tokens := outUsage.TotalTokens
+		if tokens <= 0 {
+			tokens = EstimateSeedanceTokens(res, float64(outUsage.DurationSeconds)+outUsage.InputVideoSeconds)
+			outUsage.TotalTokens = tokens
+		}
+		unitPerM := resolveTokenPricePerMillion(spec, res, hasRefVideo, pricingOverride)
+		cost := QuantizeUsageBillingAmount(float64(tokens) / 1_000_000.0 * unitPerM * rateMultiplier)
+		return cost, outUsage
+	}
+}
+
+func resolvePerSecondUnitPrice(spec BuiltinVideoModelSpec, res string, override map[string]any) float64 {
+	if v, ok := lookupPricingOverrideFloat(override, spec.ID, res, "per_second"); ok && v > 0 {
+		return v
+	}
+	if p, ok := spec.PricePerSecond[res]; ok && p > 0 {
+		return p
+	}
+	if p, ok := spec.PricePerSecond[spec.DefaultResolution]; ok && p > 0 {
+		return p
+	}
+	return 0.60
+}
+
+func resolveTokenPricePerMillion(spec BuiltinVideoModelSpec, res string, hasRefVideo bool, override map[string]any) float64 {
+	field := "without_video_ref"
+	if hasRefVideo {
+		field = "with_video_ref"
+	}
+	if v, ok := lookupPricingOverrideFloat(override, spec.ID, res, field); ok && v > 0 {
+		return v
+	}
+	tier, ok := spec.TokenPricePerMillion[res]
+	if !ok {
+		tier = spec.TokenPricePerMillion[spec.DefaultResolution]
+	}
+	if hasRefVideo && tier.WithVideoRef > 0 {
+		return tier.WithVideoRef
+	}
+	if tier.WithoutVideoRef > 0 {
+		return tier.WithoutVideoRef
+	}
+	return 46.0
+}
+
+func lookupPricingOverrideFloat(override map[string]any, modelID, res, field string) (float64, bool) {
+	if len(override) == 0 {
+		return 0, false
+	}
+	// 支持 {"happywan": {"720p": 0.5}} 或 {"happywan": {"720p": {"per_second": 0.5}}} 或 {"720p": 0.5}
+	candidates := []map[string]any{override}
+	if sub, ok := override[modelID].(map[string]any); ok {
+		candidates = append([]map[string]any{sub}, candidates...)
+	}
+	for _, m := range candidates {
+		val, exists := m[res]
+		if !exists {
+			continue
+		}
+		if f, ok := toFloat64(val); ok && f > 0 {
+			return f, true
+		}
+		if nested, ok := val.(map[string]any); ok {
+			if f, ok := toFloat64(nested[field]); ok && f > 0 {
+				return f, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func toFloat64(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	default:
+		return 0, false
+	}
+}
+
+func formatVideoResolutionLabel(res string) string {
+	switch strings.ToLower(strings.TrimSpace(res)) {
+	case "4k":
+		return "4K"
+	case "2k":
+		return "2K"
+	case "":
+		return "720p"
+	default:
+		return strings.ToLower(strings.TrimSpace(res))
+	}
+}
+
+func makeIntRange(minVal, maxVal int) []int {
+	if maxVal < minVal {
+		return []int{}
+	}
+	out := make([]int, 0, maxVal-minVal+1)
+	for i := minVal; i <= maxVal; i++ {
+		out = append(out, i)
+	}
+	return out
+}
+
+func copyVideoStrings(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
+}
+
+func videoStringsContainsIgnoreCase(list []string, target string) bool {
+	for _, item := range list {
+		if strings.EqualFold(item, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func filterAllowedResolutions(modelResolutions, allowed []string) []string {
+	if len(allowed) == 0 {
+		return copyVideoStrings(modelResolutions)
+	}
+	allowedSet := make(map[string]struct{}, len(allowed))
+	for _, r := range allowed {
+		n := strings.ToLower(strings.TrimSpace(r))
+		if n != "" {
+			allowedSet[n] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(modelResolutions))
+	for _, r := range modelResolutions {
+		if _, ok := allowedSet[strings.ToLower(r)]; ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// AggregateActiveVideoCatalogModels 根据活跃可调度视频账号列表，动态计算对外脱敏的 VideoModels 与分辨率并集。
+func AggregateActiveVideoCatalogModels(accounts []MediaAccountRecord) []CatalogMediaModel {
+	if len(accounts) == 0 {
+		return []CatalogMediaModel{}
+	}
+	resUnionByModel := make(map[string]map[string]struct{})
+	customOrder := make([]string, 0)
+
+	for _, acc := range accounts {
+		if acc.Status != MediaAccountStatusActive || !acc.Schedulable {
+			continue
+		}
+		for _, binding := range acc.SupportedModels {
+			if !binding.Enabled {
+				continue
+			}
+			logical := strings.ToLower(strings.TrimSpace(binding.LogicalModel))
+			if logical == "" {
+				continue
+			}
+			spec, isBuiltin := GetBuiltinVideoModelSpec(logical)
+			key := logical
+			if isBuiltin {
+				key = spec.ID
+			}
+			set, exists := resUnionByModel[key]
+			if !exists {
+				set = make(map[string]struct{})
+				resUnionByModel[key] = set
+				if !isBuiltin {
+					customOrder = append(customOrder, logical)
+				}
+			}
+			if len(binding.AllowedResolutions) == 0 {
+				if isBuiltin {
+					for _, r := range spec.Resolutions {
+						set[r] = struct{}{}
+					}
+				}
+			} else {
+				for _, r := range binding.AllowedResolutions {
+					rn := strings.ToLower(strings.TrimSpace(r))
+					if rn != "" {
+						set[rn] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+
+	out := make([]CatalogMediaModel, 0, len(resUnionByModel))
+	// 先按 7 个内置标准模型顺序输出
+	for _, spec := range builtinVideoModelSpecs {
+		resSet, ok := resUnionByModel[spec.ID]
+		if !ok {
+			continue
+		}
+		allowed := make([]string, 0, len(resSet))
+		for r := range resSet {
+			allowed = append(allowed, r)
+		}
+		out = append(out, spec.BuildCatalogMediaModel(allowed))
+	}
+	// 再按字母顺序输出任何自定义扩展视频模型
+	sort.Strings(customOrder)
+	for _, logical := range customOrder {
+		resSet := resUnionByModel[logical]
+		allowed := make([]string, 0, len(resSet))
+		for r := range resSet {
+			allowed = append(allowed, r)
+		}
+		sort.Strings(allowed)
+		if len(allowed) == 0 {
+			allowed = []string{"720p"}
+		}
+		out = append(out, CatalogMediaModel{
+			ID:                     logical,
+			Label:                  logical,
+			Modality:               MediaModalityVideo,
+			SupportsPrice:          true,
+			SupportsReferenceOrder: true,
+			DurationResolutionMap: []VideoDurationResolutionRule{
+				{
+					Duration:   makeIntRange(4, 15),
+					Resolution: allowed,
+					Ratio:      copyVideoStrings(standardVideoRatios),
+				},
+			},
+			Mode:  []any{"text", "singleImage", "endFrameOptional", []string{"imageReference:9", "videoReference:3", "audioReference:3"}},
+			Audio: "optional",
+		})
+	}
+	return out
+}

@@ -1,0 +1,22 @@
+[Unit]
+Description=WauleFlow-API Data Management Daemon
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=wauleflow
+Group=wauleflow
+WorkingDirectory=/opt/wauleflow-api
+ExecStart=/opt/wauleflow-api/datamanagementd \
+  -socket-path /tmp/wauleflow-api-datamanagement.sock \
+  -sqlite-path /var/lib/wauleflow-api/datamanagement/datamanagementd.db \
+  -version 1.0.0
+Restart=always
+RestartSec=5s
+LimitNOFILE=100000
+NoNewPrivileges=true
+PrivateTmp=false
+
+[Install]
+WantedBy=multi-user.target

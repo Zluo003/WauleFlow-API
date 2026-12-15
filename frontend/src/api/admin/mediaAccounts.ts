@@ -1,0 +1,522 @@
+/**
+ * Admin Media (Video / Image) Accounts API endpoints
+ * Manages unified upstream video & image provider accounts, model bindings, status and connectivity tests.
+ */
+
+import { apiClient } from '../client'
+
+export type MediaModality = 'video' | 'image'
+export type MediaAdapterType = 'seedance_official' | 'maitoken' | 'xingapi'
+export type MediaAccountStatus = 'active' | 'disabled'
+
+export interface MediaAdapterMeta {
+  type: MediaAdapterType
+  modality?: MediaModality
+  name: string
+  description: string
+  default_base_url: string
+  default_models: string[]
+  recommended_models: string[]
+}
+
+export interface MediaAdminModelCatalogItem {
+  id: string
+  label: string
+  modality?: MediaModality
+  family: string
+  billing_mode: 'token' | 'per_second' | 'per_image_pixel_tier' | string
+  currency: string
+  min_duration?: number
+  max_duration?: number
+  resolutions: string[]
+  ratios: string[]
+  supports_retake?: boolean
+  supports_audio?: boolean
+  max_ref_images?: number
+  supports_layer?: boolean
+  layer_max_count_min?: number
+  layer_max_count_max?: number
+  pricing_summary: string
+  supported_adapters: MediaAdapterType[]
+}
+
+export type MediaLogicalModelSpec = MediaAdminModelCatalogItem
+
+export interface ImageAdminModelCatalogItem extends MediaAdminModelCatalogItem {
+  modality: 'image'
+  max_ref_images: number
+  supports_layer: boolean
+  layer_max_count_min: number
+  layer_max_count_max: number
+}
+
+export interface MediaAccountsCatalogResponse {
+  adapters: MediaAdapterMeta[]
+  models: MediaAdminModelCatalogItem[]
+  video_adapters: MediaAdapterMeta[]
+  video_models: MediaAdminModelCatalogItem[]
+  image_adapters: MediaAdapterMeta[]
+  image_models: MediaAdminModelCatalogItem[]
+}
+
+export interface MediaAccountSupportedModel {
+  logical_model: string
+  upstream_model: string
+  allowed_resolutions: string[]
+  enabled: boolean
+}
+
+export interface MediaAccount {
+  id: number
+  name: string
+  modality: MediaModality | string
+  adapter_type: MediaAdapterType
+  base_url: string
+  api_key_configured: boolean
+  api_key_masked: string
+  supported_models: MediaAccountSupportedModel[]
+  concurrency_limit: number
+  active_tasks: number
+  priority: number
+  weight: number
+  rate_multiplier: number
+  pricing_override: Record<string, unknown>
+  status: MediaAccountStatus
+  schedulable: boolean
+  temp_unschedulable_until: string | null
+  temp_unschedulable_reason: string
+  last_used_at: string | null
+  last_error: string
+  notes: string
+  created_at: string
+  updated_at: string
+}
+
+export interface MediaModelCoverageItem {
+  logical_model: string
+  label: string
+  active_accounts: number
+  adapters: MediaAdapterType[]
+}
+
+export interface ListMediaAccountsParams {
+  modality?: MediaModality
+  adapter_type?: string
+  logical_model?: string
+  status?: string
+  search?: string
+  page?: number
+  page_size?: number
+}
+
+export interface ListMediaAccountsResponse {
+  items: MediaAccount[]
+  total: number
+  page: number
+  page_size: number
+  model_coverage: MediaModelCoverageItem[]
+}
+
+export interface CreateMediaAccountRequest {
+  name: string
+  modality?: MediaModality
+  adapter_type: MediaAdapterType
+  base_url: string
+  api_key: string
+  supported_models: MediaAccountSupportedModel[]
+  concurrency_limit: number
+  priority: number
+  weight: number
+  rate_multiplier: number
+  pricing_override?: Record<string, unknown>
+  status?: MediaAccountStatus
+  schedulable?: boolean
+  notes?: string
+}
+
+export interface UpdateMediaAccountRequest {
+  name: string
+  modality?: MediaModality
+  adapter_type: MediaAdapterType
+  base_url: string
+  api_key?: string
+  supported_models: MediaAccountSupportedModel[]
+  concurrency_limit: number
+  priority: number
+  weight: number
+  rate_multiplier: number
+  pricing_override?: Record<string, unknown>
+  status?: MediaAccountStatus
+  schedulable?: boolean
+  notes?: string
+}
+
+export interface UpdateMediaAccountStatusRequest {
+  status?: MediaAccountStatus
+  schedulable?: boolean
+  clear_cooldown?: boolean
+}
+
+export interface TestMediaAccountDraftRequest {
+  modality?: MediaModality
+  adapter_type: MediaAdapterType
+  base_url: string
+  api_key?: string
+  account_id?: number
+}
+
+export interface TestMediaAccountResponse {
+  ok: boolean
+  latency_ms: number
+  http_status: number
+  message: string
+  detected_models?: string[]
+}
+
+export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
+  {
+    type: 'seedance_official',
+    modality: 'video',
+    name: 'Seedance 官方协议',
+    description:
+      '火山方舟 / NewToken 任务协议（/api/v3/contents/generations/tasks），统一公网 URL 传输',
+    default_base_url: 'https://api.newtoken.club',
+    default_models: [
+      'doubao-seedance-2-0-260128',
+      'doubao-seedance-2-0-fast-260128',
+      'doubao-seedance-2-0-mini-260615',
+      'doubao-seedance-2-5-260628',
+      'doubao-seedance-2-5-flash-261115'
+    ],
+    recommended_models: [
+      'doubao-seedance-2-0-260128',
+      'doubao-seedance-2-0-fast-260128',
+      'doubao-seedance-2-0-mini-260615',
+      'doubao-seedance-2-5-260628',
+      'doubao-seedance-2-5-flash-261115'
+    ]
+  },
+  {
+    type: 'maitoken',
+    modality: 'video',
+    name: 'MaiToken',
+    description: 'MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan 与 HappyWan Prime 按秒计费',
+    default_base_url: 'https://api.mai-token.com',
+    default_models: ['happywan', 'happywan-prime'],
+    recommended_models: ['happywan', 'happywan-prime']
+  },
+  {
+    type: 'xingapi',
+    modality: 'video',
+    name: 'XingAPI',
+    description: 'XingAPI 统一视频聚合协议（/v1/videos/generations），支持 HappyWan 及多渠道视频模型',
+    default_base_url: 'https://xingapi.top/v1',
+    default_models: ['happywan'],
+    recommended_models: [
+      'happywan',
+      'happywan-prime',
+      'doubao-seedance-2-0-260128',
+      'doubao-seedance-2-0-fast-260128',
+      'doubao-seedance-2-0-mini-260615',
+      'doubao-seedance-2-5-260628',
+      'doubao-seedance-2-5-flash-261115'
+    ]
+  }
+]
+
+export const DEFAULT_IMAGE_ADAPTERS: MediaAdapterMeta[] = [
+  {
+    type: 'maitoken',
+    modality: 'image',
+    name: 'MaiToken（Seedream 官方生图协议）',
+    description:
+      'MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持文生图、最多 14 张参考图编辑与透明图层拆解',
+    default_base_url: 'https://api.mai-token.com',
+    default_models: ['seedream-5.5'],
+    recommended_models: ['seedream-5.5']
+  }
+]
+
+export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
+  {
+    id: 'doubao-seedance-2-0-260128',
+    label: 'Seedance 2.0',
+    modality: 'video',
+    family: 'seedance',
+    billing_mode: 'token',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 15,
+    resolutions: ['480p', '720p', '1080p', '4k'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: false,
+    supports_audio: true,
+    pricing_summary: '480p/720p: 46/28元/M · 1080p: 51/31元/M · 4K: 26/16元/M',
+    supported_adapters: ['seedance_official', 'xingapi']
+  },
+  {
+    id: 'doubao-seedance-2-0-fast-260128',
+    label: 'Seedance 2.0 Fast',
+    modality: 'video',
+    family: 'seedance',
+    billing_mode: 'token',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 15,
+    resolutions: ['480p', '720p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: false,
+    supports_audio: true,
+    pricing_summary: '480p/720p: 37/22元/M',
+    supported_adapters: ['seedance_official', 'xingapi']
+  },
+  {
+    id: 'doubao-seedance-2-0-mini-260615',
+    label: 'Seedance 2.0 Mini',
+    modality: 'video',
+    family: 'seedance',
+    billing_mode: 'token',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 15,
+    resolutions: ['480p', '720p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: false,
+    supports_audio: true,
+    pricing_summary: '480p/720p: 23/14元/M',
+    supported_adapters: ['seedance_official', 'xingapi']
+  },
+  {
+    id: 'doubao-seedance-2-5-260628',
+    label: 'Seedance 2.5',
+    modality: 'video',
+    family: 'seedance',
+    billing_mode: 'token',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 30,
+    resolutions: ['480p', '720p', '1080p', '4k'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: true,
+    supports_audio: true,
+    pricing_summary: '480p/720p: 70/42元/M · 1080p: 77/46元/M · 4K: 31/19元/M',
+    supported_adapters: ['seedance_official', 'xingapi']
+  },
+  {
+    id: 'doubao-seedance-2-5-flash-261115',
+    label: 'Seedance 2.5 Flash',
+    modality: 'video',
+    family: 'seedance',
+    billing_mode: 'token',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 30,
+    resolutions: ['480p', '720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: true,
+    supports_audio: true,
+    pricing_summary: '480p/720p: 46/28元/M · 1080p: 51/31元/M',
+    supported_adapters: ['seedance_official', 'xingapi']
+  },
+  {
+    id: 'happywan',
+    label: 'HappyWan',
+    modality: 'video',
+    family: 'happywan',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 45,
+    resolutions: ['480p', '720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: true,
+    supports_audio: true,
+    pricing_summary: '480p: 0.30元/秒 · 720p: 0.60元/秒 · 1080p: 1.00元/秒',
+    supported_adapters: ['maitoken', 'xingapi']
+  },
+  {
+    id: 'happywan-prime',
+    label: 'HappyWan Prime',
+    modality: 'video',
+    family: 'happywan',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 45,
+    resolutions: ['480p', '720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: true,
+    supports_audio: true,
+    pricing_summary: '480p: 0.20元/秒 · 720p: 0.40元/秒 · 1080p: 0.70元/秒',
+    supported_adapters: ['maitoken', 'xingapi']
+  }
+]
+
+export const DEFAULT_IMAGE_MODELS: ImageAdminModelCatalogItem[] = [
+  {
+    id: 'seedream-5.5',
+    label: 'Seedream 5.5',
+    modality: 'image',
+    family: 'seedream',
+    billing_mode: 'per_image_pixel_tier',
+    currency: 'CNY',
+    resolutions: ['1K', '1.5K', '2K'],
+    ratios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'],
+    max_ref_images: 14,
+    supports_layer: true,
+    layer_max_count_min: 2,
+    layer_max_count_max: 30,
+    pricing_summary: '1K/1.5K(≤2.6M px): 0.25元/张 · 2K(≤4.62M px): 0.45元/张 · 参考图: 0.05元/张',
+    supported_adapters: ['maitoken']
+  }
+]
+
+export function defaultCatalogForModality(modality: MediaModality = 'video'): MediaAccountsCatalogResponse {
+  return {
+    adapters: modality === 'image' ? DEFAULT_IMAGE_ADAPTERS : DEFAULT_MEDIA_ADAPTERS,
+    models: modality === 'image' ? DEFAULT_IMAGE_MODELS : DEFAULT_VIDEO_MODELS,
+    video_adapters: DEFAULT_MEDIA_ADAPTERS,
+    video_models: DEFAULT_VIDEO_MODELS,
+    image_adapters: DEFAULT_IMAGE_ADAPTERS,
+    image_models: DEFAULT_IMAGE_MODELS
+  }
+}
+
+export async function getCatalog(
+  modality: MediaModality = 'video'
+): Promise<MediaAccountsCatalogResponse> {
+  const { data } = await apiClient.get<Partial<MediaAccountsCatalogResponse>>(
+    '/admin/media-accounts/catalog',
+    {
+      params: { modality }
+    }
+  )
+
+  const videoAdapters =
+    Array.isArray(data?.video_adapters) && data.video_adapters.length > 0
+      ? data.video_adapters
+      : modality === 'video' && Array.isArray(data?.adapters) && data.adapters.length > 0
+        ? data.adapters
+        : DEFAULT_MEDIA_ADAPTERS
+
+  const videoModels =
+    Array.isArray(data?.video_models) && data.video_models.length > 0
+      ? data.video_models
+      : modality === 'video' && Array.isArray(data?.models) && data.models.length > 0
+        ? data.models
+        : DEFAULT_VIDEO_MODELS
+
+  const imageAdapters =
+    Array.isArray(data?.image_adapters) && data.image_adapters.length > 0
+      ? data.image_adapters
+      : modality === 'image' && Array.isArray(data?.adapters) && data.adapters.length > 0
+        ? data.adapters
+        : DEFAULT_IMAGE_ADAPTERS
+
+  const imageModels =
+    Array.isArray(data?.image_models) && data.image_models.length > 0
+      ? data.image_models
+      : modality === 'image' && Array.isArray(data?.models) && data.models.length > 0
+        ? data.models
+        : DEFAULT_IMAGE_MODELS
+
+  return {
+    adapters: modality === 'image' ? imageAdapters : videoAdapters,
+    models: modality === 'image' ? imageModels : videoModels,
+    video_adapters: videoAdapters,
+    video_models: videoModels,
+    image_adapters: imageAdapters,
+    image_models: imageModels
+  }
+}
+
+export async function list(
+  params: ListMediaAccountsParams = {}
+): Promise<ListMediaAccountsResponse> {
+  const modality: MediaModality = params.modality === 'image' ? 'image' : 'video'
+  const query: Record<string, string | number> = {
+    modality,
+    page: params.page ?? 1,
+    page_size: params.page_size ?? 20
+  }
+  if (params.adapter_type) query.adapter_type = params.adapter_type
+  if (params.logical_model) query.logical_model = params.logical_model
+  if (params.status) query.status = params.status
+  if (params.search?.trim()) query.search = params.search.trim()
+
+  const { data } = await apiClient.get<ListMediaAccountsResponse>('/admin/media-accounts', {
+    params: query
+  })
+  return {
+    items: Array.isArray(data?.items) ? data.items : [],
+    total: typeof data?.total === 'number' ? data.total : 0,
+    page: typeof data?.page === 'number' ? data.page : (query.page as number),
+    page_size: typeof data?.page_size === 'number' ? data.page_size : (query.page_size as number),
+    model_coverage: Array.isArray(data?.model_coverage) ? data.model_coverage : []
+  }
+}
+
+export async function create(payload: CreateMediaAccountRequest): Promise<MediaAccount> {
+  const { data } = await apiClient.post<MediaAccount>('/admin/media-accounts', {
+    ...payload,
+    modality: payload.modality || 'video'
+  })
+  return data
+}
+
+export async function update(
+  id: number,
+  payload: UpdateMediaAccountRequest
+): Promise<MediaAccount> {
+  const { data } = await apiClient.put<MediaAccount>(`/admin/media-accounts/${id}`, {
+    ...payload,
+    modality: payload.modality || 'video'
+  })
+  return data
+}
+
+export async function updateStatus(
+  id: number,
+  payload: UpdateMediaAccountStatusRequest
+): Promise<MediaAccount> {
+  const { data } = await apiClient.patch<MediaAccount>(
+    `/admin/media-accounts/${id}/status`,
+    payload
+  )
+  return data
+}
+
+export async function remove(id: number): Promise<{ deleted: boolean }> {
+  const { data } = await apiClient.delete<{ deleted: boolean }>(`/admin/media-accounts/${id}`)
+  return data
+}
+
+export async function testDraft(
+  payload: TestMediaAccountDraftRequest
+): Promise<TestMediaAccountResponse> {
+  const { data } = await apiClient.post<TestMediaAccountResponse>('/admin/media-accounts/test', {
+    ...payload,
+    modality: payload.modality || 'video'
+  })
+  return data
+}
+
+export async function testById(id: number): Promise<TestMediaAccountResponse> {
+  const { data } = await apiClient.post<TestMediaAccountResponse>(
+    `/admin/media-accounts/${id}/test`
+  )
+  return data
+}
+
+export const mediaAccountsAPI = {
+  getCatalog,
+  list,
+  create,
+  update,
+  updateStatus,
+  remove,
+  testDraft,
+  testById
+}
+
+export default mediaAccountsAPI

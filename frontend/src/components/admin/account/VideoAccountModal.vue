@@ -1,0 +1,1147 @@
+<template>
+  <BaseDialog
+    :show="show"
+    :title="dialogTitle"
+    width="wide"
+    @close="handleClose"
+  >
+    <form id="video-account-form" class="space-y-5" @submit.prevent="handleSubmit">
+      <!-- Modality Switcher (Create mode) / Read-only Modality Badge (Edit mode) -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div
+          v-if="!isEdit"
+          class="inline-flex items-center rounded-xl border border-gray-200/80 bg-gray-100/90 p-1 dark:border-dark-700 dark:bg-dark-900/60"
+          role="tablist"
+        >
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="form.modality === 'video'"
+            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all"
+            :class="
+              form.modality === 'video'
+                ? 'bg-white text-primary-600 shadow-sm dark:bg-dark-700 dark:text-primary-400'
+                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
+            "
+            @click="switchModality('video')"
+          >
+            <Icon name="play" size="xs" />
+            <span>{{ t('admin.videoAccounts.switcher.videoAccounts') }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="form.modality === 'image'"
+            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all"
+            :class="
+              form.modality === 'image'
+                ? 'bg-white text-primary-600 shadow-sm dark:bg-dark-700 dark:text-primary-400'
+                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
+            "
+            @click="switchModality('image')"
+          >
+            <Icon name="sparkles" size="xs" />
+            <span>{{ t('admin.videoAccounts.switcher.imageAccounts') }}</span>
+          </button>
+        </div>
+
+        <div
+          v-else
+          class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-700 dark:border-dark-700 dark:bg-dark-900/60 dark:text-gray-300"
+        >
+          <Icon :name="form.modality === 'image' ? 'sparkles' : 'play'" size="xs" class="text-primary-500" />
+          <span>
+            {{
+              form.modality === 'image'
+                ? t('admin.videoAccounts.switcher.imageAccounts')
+                : t('admin.videoAccounts.switcher.videoAccounts')
+            }}
+          </span>
+          <span class="text-gray-400 dark:text-gray-500">·</span>
+          <span class="text-[11px] text-gray-400 dark:text-gray-500">
+            {{ t('admin.videoAccounts.modal.modalityLockedHint') }}
+          </span>
+        </div>
+
+        <span class="inline-flex items-center gap-1.5 text-[11px] text-sky-700 dark:text-sky-300">
+          <Icon name="infoCircle" size="xs" class="shrink-0" />
+          <span>{{ t('admin.videoAccounts.poolNotice.compact') }}</span>
+        </span>
+      </div>
+
+      <!-- Section 1: Upstream Adapter Selection -->
+      <div>
+        <div class="mb-2.5 flex items-center justify-between gap-2">
+          <label class="text-sm font-semibold text-gray-900 dark:text-white">
+            {{ t('admin.videoAccounts.modal.sections.adapter') }}
+          </label>
+          <span class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.videoAccounts.modal.sections.adapterHint') }}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-3" :class="adapterGridColsClass">
+          <button
+            v-for="adapter in adapters"
+            :key="`${form.modality}-${adapter.type}`"
+            type="button"
+            class="group relative flex flex-col rounded-xl border p-3.5 text-left transition-all"
+            :class="adapterCardClass(adapter.type)"
+            @click="selectAdapter(adapter.type)"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span
+                  class="inline-flex h-2.5 w-2.5 shrink-0 rounded-full"
+                  :class="adapterDotClass(adapter.type)"
+                ></span>
+                <span class="text-sm font-semibold text-gray-900 dark:text-white">
+                  {{ adapterDisplayName(adapter) }}
+                </span>
+              </div>
+              <span
+                v-if="form.adapter_type === adapter.type"
+                class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                :class="adapterCheckClass(adapter.type)"
+              >
+                <Icon name="check" size="xs" />
+              </span>
+            </div>
+
+            <p class="mt-2 line-clamp-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+              {{ adapterDescription(adapter) }}
+            </p>
+
+            <div class="mt-3 flex items-center justify-between gap-2 border-t border-gray-100 pt-2 dark:border-dark-700/70">
+              <span class="truncate font-mono text-[11px] text-gray-400 dark:text-gray-500">
+                {{ formatHost(adapter.default_base_url) }}
+              </span>
+              <span
+                class="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium"
+                :class="adapterBadgeClass(adapter.type)"
+              >
+                {{
+                  t('admin.videoAccounts.modal.recommendedCount', {
+                    count: adapter.recommended_models.length
+                  })
+                }}
+              </span>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Section 2: Credentials -->
+      <div class="rounded-xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-dark-700 dark:bg-dark-900/40">
+        <div class="mb-3 text-sm font-semibold text-gray-900 dark:text-white">
+          {{ t('admin.videoAccounts.modal.sections.credentials') }}
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
+              {{ t('admin.videoAccounts.fields.name') }} <span class="text-red-500">*</span>
+            </label>
+            <input
+              v-model="form.name"
+              type="text"
+              class="input text-sm"
+              :placeholder="
+                form.modality === 'image'
+                  ? t('admin.videoAccounts.placeholders.imageName')
+                  : t('admin.videoAccounts.placeholders.name')
+              "
+              required
+            />
+          </div>
+
+          <div>
+            <label class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
+              {{ t('admin.videoAccounts.fields.baseUrl') }} <span class="text-red-500">*</span>
+            </label>
+            <input
+              v-model="form.base_url"
+              type="url"
+              class="input font-mono text-sm"
+              :placeholder="currentAdapter?.default_base_url || 'https://api.example.com'"
+              required
+            />
+          </div>
+
+          <div class="md:col-span-2">
+            <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <label class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                {{ t('admin.videoAccounts.fields.apiKey') }}
+                <span v-if="!isEdit" class="text-red-500">*</span>
+              </label>
+              <span
+                v-if="isEdit && account?.api_key_configured"
+                class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+              >
+                <Icon name="lock" size="xs" />
+                {{ account.api_key_masked || t('admin.videoAccounts.modal.apiKeyConfigured') }}
+              </span>
+            </div>
+            <div class="relative">
+              <input
+                v-model="form.api_key"
+                :type="showApiKey ? 'text' : 'password'"
+                autocomplete="new-password"
+                class="input pr-10 font-mono text-sm"
+                :placeholder="
+                  isEdit
+                    ? t('admin.videoAccounts.placeholders.apiKeyKeep')
+                    : t('admin.videoAccounts.placeholders.apiKey')
+                "
+                :required="!isEdit"
+              />
+              <button
+                type="button"
+                class="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-gray-200"
+                @click="showApiKey = !showApiKey"
+              >
+                <Icon :name="showApiKey ? 'eyeOff' : 'eye'" size="sm" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Section 3: Bound Models & Scheduling -->
+      <div class="space-y-4">
+        <div>
+          <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <label class="text-sm font-semibold text-gray-900 dark:text-white">
+                {{
+                  form.modality === 'image'
+                    ? t('admin.videoAccounts.modal.sections.imageModels')
+                    : t('admin.videoAccounts.modal.sections.models')
+                }}
+                <span class="text-red-500">*</span>
+              </label>
+              <span class="ml-2 text-xs text-gray-500 dark:text-gray-400">
+                {{ t('admin.videoAccounts.modal.selectedModelsCount', { count: selectedModelIds.length }) }}
+              </span>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                class="rounded-md px-2 py-1 font-medium text-primary-600 hover:bg-primary-50 dark:text-primary-400 dark:hover:bg-primary-900/20"
+                @click="applyRecommendedModels"
+              >
+                {{ t('admin.videoAccounts.modal.selectRecommended') }}
+              </button>
+              <button
+                v-if="selectableModels.length > 1"
+                type="button"
+                class="rounded-md px-2 py-1 font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
+                @click="selectAllAvailableModels"
+              >
+                {{ t('admin.videoAccounts.modal.selectAll') }}
+              </button>
+              <button
+                type="button"
+                class="rounded-md px-2 py-1 font-medium text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-dark-700"
+                @click="clearSelectedModels"
+              >
+                {{ t('admin.videoAccounts.modal.clearModels') }}
+              </button>
+            </div>
+          </div>
+
+          <div
+            class="grid grid-cols-1 gap-2"
+            :class="selectableModels.length > 1 ? 'sm:grid-cols-2' : ''"
+          >
+            <label
+              v-for="model in selectableModels"
+              :key="model.id"
+              class="flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 transition-all"
+              :class="
+                isModelSelected(model.id)
+                  ? 'border-primary-500 bg-primary-50/60 dark:border-primary-500/70 dark:bg-primary-900/20'
+                  : 'border-gray-200 bg-white hover:border-gray-300 dark:border-dark-700 dark:bg-dark-800 dark:hover:border-dark-600'
+              "
+            >
+              <input
+                type="checkbox"
+                class="mt-0.5 h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-700"
+                :checked="isModelSelected(model.id)"
+                @change="toggleModel(model)"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="truncate text-sm font-medium text-gray-900 dark:text-white">
+                    {{ model.label }}
+                  </span>
+                  <div class="flex shrink-0 flex-wrap items-center gap-1">
+                    <!-- Video model feature badges -->
+                    <span
+                      v-if="form.modality === 'video' && model.min_duration && model.max_duration"
+                      class="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                    >
+                      {{ model.min_duration }}-{{ model.max_duration }}s
+                    </span>
+
+                    <!-- Image model feature badges -->
+                    <span
+                      v-if="form.modality === 'image' && model.resolutions.length > 0"
+                      class="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-700 dark:bg-dark-700 dark:text-gray-200"
+                    >
+                      {{ imageResolutionRangeBadge(model.resolutions) }}
+                    </span>
+                    <span
+                      v-if="form.modality === 'image' && model.supports_layer"
+                      class="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:bg-violet-900/30 dark:text-violet-300"
+                    >
+                      {{ t('admin.videoAccounts.imageFeatures.supportsLayer') }}
+                    </span>
+
+                    <!-- Billing mode badge -->
+                    <span
+                      class="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                      :class="billingModeBadgeClass(model.billing_mode)"
+                    >
+                      {{ billingModeLabel(model.billing_mode) }}
+                    </span>
+                  </div>
+                </div>
+                <div class="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-gray-400 dark:text-gray-500">
+                  <span class="truncate font-mono">{{ model.id }}</span>
+                  <span v-if="form.modality === 'image' && model.max_ref_images">
+                    · {{ t('admin.videoAccounts.imageFeatures.maxRefImages', { count: model.max_ref_images }) }}
+                  </span>
+                </div>
+                <div
+                  v-if="form.modality === 'image' && model.pricing_summary"
+                  class="mt-1 text-[11px] text-gray-500 dark:text-gray-400"
+                >
+                  {{ model.pricing_summary }}
+                </div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Collapsible Advanced Mapping & Resolution Limits -->
+        <div
+          v-if="selectedModelRows.length > 0"
+          class="overflow-hidden rounded-xl border border-gray-200 dark:border-dark-700"
+        >
+          <button
+            type="button"
+            class="flex w-full items-center justify-between bg-gray-50/80 px-4 py-2.5 text-left text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100/80 dark:bg-dark-900/50 dark:text-gray-300 dark:hover:bg-dark-800"
+            @click="advancedExpanded = !advancedExpanded"
+          >
+            <div class="flex items-center gap-2">
+              <Icon
+                name="chevronRight"
+                size="xs"
+                class="text-gray-400 transition-transform duration-200"
+                :class="advancedExpanded ? 'rotate-90' : ''"
+              />
+              <span>{{ t('admin.videoAccounts.modal.advancedMappingTitle') }}</span>
+              <span
+                v-if="customizedAdvancedCount > 0"
+                class="rounded-full bg-primary-100 px-2 py-0.5 text-[11px] font-semibold text-primary-700 dark:bg-primary-900/40 dark:text-primary-300"
+              >
+                {{
+                  t('admin.videoAccounts.modal.customizedCount', {
+                    count: customizedAdvancedCount
+                  })
+                }}
+              </span>
+            </div>
+            <span class="text-[11px] text-gray-400 dark:text-gray-500">
+              {{
+                advancedExpanded
+                  ? t('admin.videoAccounts.modal.collapse')
+                  : t('admin.videoAccounts.modal.expandOptional')
+              }}
+            </span>
+          </button>
+
+          <div
+            v-if="advancedExpanded"
+            class="divide-y divide-gray-100 bg-white dark:divide-dark-700/70 dark:bg-dark-800"
+          >
+            <div
+              v-for="row in selectedModelRows"
+              :key="row.spec.id"
+              class="grid grid-cols-1 gap-3 px-4 py-3 md:grid-cols-12 md:items-center"
+            >
+              <div class="md:col-span-4">
+                <div class="text-xs font-medium text-gray-900 dark:text-white">
+                  {{ row.spec.label }}
+                </div>
+                <div class="truncate font-mono text-[11px] text-gray-400 dark:text-gray-500">
+                  {{ row.spec.id }}
+                </div>
+              </div>
+
+              <div class="md:col-span-4">
+                <input
+                  v-model="row.binding.upstream_model"
+                  type="text"
+                  class="input py-1.5 font-mono text-xs"
+                  :placeholder="row.spec.id"
+                  :aria-label="t('admin.videoAccounts.modal.upstreamModelPlaceholder')"
+                />
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 md:col-span-4 md:justify-end">
+                <button
+                  v-for="res in row.spec.resolutions"
+                  :key="res"
+                  type="button"
+                  class="rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors"
+                  :class="
+                    row.binding.allowed_resolutions.includes(res)
+                      ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-500/70 dark:bg-primary-900/30 dark:text-primary-300'
+                      : 'border-gray-200 bg-gray-50 text-gray-400 hover:border-gray-300 dark:border-dark-600 dark:bg-dark-900/60 dark:text-gray-500'
+                  "
+                  @click="toggleModelResolution(row.spec, res)"
+                >
+                  {{ formatResolutionChip(res) }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Scheduling Parameters -->
+        <div class="rounded-xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-dark-700 dark:bg-dark-900/40">
+          <div class="mb-3 flex items-center justify-between">
+            <span class="text-sm font-semibold text-gray-900 dark:text-white">
+              {{ t('admin.videoAccounts.modal.sections.scheduling') }}
+            </span>
+            <div class="flex items-center gap-3 text-xs">
+              <label class="inline-flex cursor-pointer items-center gap-2 text-gray-700 dark:text-gray-300">
+                <span>{{ t('admin.videoAccounts.fields.schedulable') }}</span>
+                <Toggle v-model="form.schedulable" />
+              </label>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div>
+              <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                {{ t('admin.videoAccounts.fields.concurrencyLimit') }}
+              </label>
+              <input
+                v-model.number="form.concurrency_limit"
+                type="number"
+                min="1"
+                step="1"
+                class="input py-1.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                {{ t('admin.videoAccounts.fields.priority') }}
+              </label>
+              <input
+                v-model.number="form.priority"
+                type="number"
+                min="1"
+                step="1"
+                class="input py-1.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                {{ t('admin.videoAccounts.fields.weight') }}
+              </label>
+              <input
+                v-model.number="form.weight"
+                type="number"
+                min="1"
+                step="1"
+                class="input py-1.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                {{ t('admin.videoAccounts.fields.rateMultiplier') }}
+              </label>
+              <input
+                v-model.number="form.rate_multiplier"
+                type="number"
+                min="0.001"
+                step="0.001"
+                class="input py-1.5 text-sm"
+              />
+            </div>
+          </div>
+
+          <div class="mt-3">
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+              {{ t('admin.videoAccounts.fields.notes') }}
+            </label>
+            <input
+              v-model="form.notes"
+              type="text"
+              class="input py-1.5 text-sm"
+              :placeholder="t('admin.videoAccounts.placeholders.notes')"
+            />
+          </div>
+        </div>
+      </div>
+
+      <!-- Inline Connectivity Test Feedback -->
+      <div
+        v-if="testResult"
+        class="flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs"
+        :class="
+          testResult.ok
+            ? 'border-emerald-200 bg-emerald-50/80 text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-900/20 dark:text-emerald-200'
+            : 'border-red-200 bg-red-50/80 text-red-800 dark:border-red-800/60 dark:bg-red-900/20 dark:text-red-200'
+        "
+      >
+        <div class="flex items-start gap-2.5">
+          <Icon
+            :name="testResult.ok ? 'checkCircle' : 'exclamationCircle'"
+            size="sm"
+            class="mt-0.5 shrink-0"
+          />
+          <div>
+            <div class="font-semibold">
+              {{
+                testResult.ok
+                  ? t('admin.videoAccounts.test.passed')
+                  : t('admin.videoAccounts.test.failed')
+              }}
+              <span v-if="testResult.http_status" class="ml-1.5 font-mono font-normal opacity-80">
+                HTTP {{ testResult.http_status }}
+              </span>
+            </div>
+            <div class="mt-0.5 opacity-90">{{ testResult.message }}</div>
+            <div
+              v-if="testResult.detected_models && testResult.detected_models.length > 0"
+              class="mt-1 font-mono text-[11px] opacity-80"
+            >
+              {{ t('admin.videoAccounts.test.detectedModels') }}:
+              {{ testResult.detected_models.slice(0, 5).join(', ') }}
+              <span v-if="testResult.detected_models.length > 5">
+                +{{ testResult.detected_models.length - 5 }}
+              </span>
+            </div>
+          </div>
+        </div>
+        <span
+          v-if="typeof testResult.latency_ms === 'number'"
+          class="shrink-0 rounded-md bg-white/70 px-2 py-0.5 font-mono text-[11px] font-medium dark:bg-dark-900/60"
+        >
+          {{ testResult.latency_ms }} ms
+        </span>
+      </div>
+    </form>
+
+    <template #footer>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          class="btn btn-secondary inline-flex items-center gap-1.5"
+          :disabled="testing || saving"
+          @click="handleTestConnection"
+        >
+          <span
+            v-if="testing"
+            class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+          ></span>
+          <Icon v-else name="bolt" size="sm" />
+          <span>
+            {{ testing ? t('admin.videoAccounts.test.testing') : t('admin.videoAccounts.actions.testConnection') }}
+          </span>
+        </button>
+
+        <div class="flex items-center gap-2.5">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="saving"
+            @click="handleClose"
+          >
+            {{ t('common.cancel') }}
+          </button>
+          <button
+            type="submit"
+            form="video-account-form"
+            class="btn btn-primary inline-flex items-center gap-1.5"
+            :disabled="saving"
+          >
+            <span
+              v-if="saving"
+              class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent"
+            ></span>
+            <span>{{ saving ? t('common.saving') : t('common.save') }}</span>
+          </button>
+        </div>
+      </div>
+    </template>
+  </BaseDialog>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import Toggle from '@/components/common/Toggle.vue'
+import Icon from '@/components/icons/Icon.vue'
+import { useAppStore } from '@/stores/app'
+import {
+  DEFAULT_IMAGE_ADAPTERS,
+  DEFAULT_IMAGE_MODELS,
+  DEFAULT_MEDIA_ADAPTERS,
+  DEFAULT_VIDEO_MODELS,
+  mediaAccountsAPI,
+  type MediaAccount,
+  type MediaAccountSupportedModel,
+  type MediaAccountsCatalogResponse,
+  type MediaAdapterMeta,
+  type MediaAdapterType,
+  type MediaAdminModelCatalogItem,
+  type MediaModality,
+  type TestMediaAccountResponse
+} from '@/api/admin/mediaAccounts'
+import { extractApiErrorMessage } from '@/utils/apiError'
+
+interface Props {
+  show: boolean
+  account?: MediaAccount | null
+  catalog?: MediaAccountsCatalogResponse | null
+  defaultModality?: MediaModality
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  account: null,
+  catalog: null,
+  defaultModality: 'video'
+})
+
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'saved', account: MediaAccount): void
+}>()
+
+const { t } = useI18n()
+const appStore = useAppStore()
+
+const localCatalog = ref<MediaAccountsCatalogResponse | null>(null)
+const showApiKey = ref(false)
+const advancedExpanded = ref(false)
+const saving = ref(false)
+const testing = ref(false)
+const testResult = ref<TestMediaAccountResponse | null>(null)
+
+const isEdit = computed(() => Boolean(props.account?.id))
+
+const form = reactive({
+  modality: 'video' as MediaModality,
+  name: '',
+  adapter_type: 'seedance_official' as MediaAdapterType,
+  base_url: 'https://api.newtoken.club',
+  api_key: '',
+  concurrency_limit: 5,
+  priority: 50,
+  weight: 100,
+  rate_multiplier: 1.0,
+  status: 'active' as 'active' | 'disabled',
+  schedulable: true,
+  notes: ''
+})
+
+const dialogTitle = computed(() => {
+  if (form.modality === 'image') {
+    return isEdit.value
+      ? t('admin.videoAccounts.modal.editImageTitle')
+      : t('admin.videoAccounts.modal.createImageTitle')
+  }
+  return isEdit.value
+    ? t('admin.videoAccounts.modal.editTitle')
+    : t('admin.videoAccounts.modal.createTitle')
+})
+
+const mergedCatalog = computed<MediaAccountsCatalogResponse>(() => {
+  const src = props.catalog || localCatalog.value
+  return {
+    adapters: src?.adapters ?? DEFAULT_MEDIA_ADAPTERS,
+    models: src?.models ?? DEFAULT_VIDEO_MODELS,
+    video_adapters: src?.video_adapters?.length ? src.video_adapters : DEFAULT_MEDIA_ADAPTERS,
+    video_models: src?.video_models?.length ? src.video_models : DEFAULT_VIDEO_MODELS,
+    image_adapters: src?.image_adapters?.length ? src.image_adapters : DEFAULT_IMAGE_ADAPTERS,
+    image_models: src?.image_models?.length ? src.image_models : DEFAULT_IMAGE_MODELS
+  }
+})
+
+const adapters = computed<MediaAdapterMeta[]>(() =>
+  form.modality === 'image' ? mergedCatalog.value.image_adapters : mergedCatalog.value.video_adapters
+)
+
+const allModels = computed<MediaAdminModelCatalogItem[]>(() =>
+  form.modality === 'image' ? mergedCatalog.value.image_models : mergedCatalog.value.video_models
+)
+
+const adapterGridColsClass = computed(() => {
+  if (adapters.value.length <= 1) return 'grid-cols-1'
+  if (adapters.value.length === 2) return 'md:grid-cols-2'
+  return 'md:grid-cols-3'
+})
+
+const modelMap = computed(() => new Map(allModels.value.map((m) => [m.id, m])))
+
+// Logical model ID -> binding configuration (only present when selected)
+const modelBindings = reactive<Record<string, MediaAccountSupportedModel>>({})
+
+const currentAdapter = computed(
+  () => adapters.value.find((a) => a.type === form.adapter_type) || adapters.value[0]
+)
+
+const selectableModels = computed<MediaAdminModelCatalogItem[]>(() => {
+  const adapterType = form.adapter_type
+  const recommended = new Set(currentAdapter.value?.recommended_models ?? [])
+  return allModels.value.filter(
+    (m) =>
+      m.supported_adapters.includes(adapterType) ||
+      recommended.has(m.id) ||
+      Boolean(modelBindings[m.id])
+  )
+})
+
+const selectedModelIds = computed(() =>
+  Object.keys(modelBindings).filter((id) => modelBindings[id]?.enabled !== false)
+)
+
+const selectedModelRows = computed(() =>
+  allModels.value
+    .filter((spec) => Boolean(modelBindings[spec.id]))
+    .map((spec) => ({
+      spec,
+      binding: modelBindings[spec.id]
+    }))
+)
+
+const customizedAdvancedCount = computed(() => {
+  let count = 0
+  for (const row of selectedModelRows.value) {
+    const customName =
+      row.binding.upstream_model.trim() !== '' && row.binding.upstream_model.trim() !== row.spec.id
+    const restrictedRes =
+      row.binding.allowed_resolutions.length > 0 &&
+      row.binding.allowed_resolutions.length < row.spec.resolutions.length
+    if (customName || restrictedRes) {
+      count++
+    }
+  }
+  return count
+})
+
+function clearBindings() {
+  for (const key of Object.keys(modelBindings)) {
+    delete modelBindings[key]
+  }
+}
+
+function setModelSelection(modelIds: string[], specs?: MediaAdminModelCatalogItem[]) {
+  clearBindings()
+  const lookup = specs ? new Map(specs.map((m) => [m.id, m])) : modelMap.value
+  for (const id of modelIds) {
+    const spec = lookup.get(id)
+    if (!spec) continue
+    modelBindings[id] = {
+      logical_model: id,
+      upstream_model: '',
+      allowed_resolutions: [...spec.resolutions],
+      enabled: true
+    }
+  }
+}
+
+function switchModality(nextModality: MediaModality) {
+  if (isEdit.value || form.modality === nextModality) return
+  form.modality = nextModality
+  advancedExpanded.value = false
+  testResult.value = null
+
+  const nextAdapters =
+    nextModality === 'image'
+      ? mergedCatalog.value.image_adapters
+      : mergedCatalog.value.video_adapters
+  const nextModels =
+    nextModality === 'image' ? mergedCatalog.value.image_models : mergedCatalog.value.video_models
+  const firstAdapter =
+    nextAdapters[0] ||
+    (nextModality === 'image' ? DEFAULT_IMAGE_ADAPTERS[0] : DEFAULT_MEDIA_ADAPTERS[0])
+
+  form.adapter_type = firstAdapter.type
+  form.base_url = firstAdapter.default_base_url
+  setModelSelection(firstAdapter.default_models, nextModels)
+}
+
+function selectAdapter(type: MediaAdapterType) {
+  if (form.adapter_type === type && isEdit.value) return
+  form.adapter_type = type
+  testResult.value = null
+  const meta = adapters.value.find((a) => a.type === type)
+  if (!meta) return
+  if (!isEdit.value) {
+    form.base_url = meta.default_base_url
+    setModelSelection(meta.default_models)
+  } else if (!form.base_url.trim()) {
+    form.base_url = meta.default_base_url
+  }
+}
+
+function isModelSelected(modelId: string): boolean {
+  return Boolean(modelBindings[modelId])
+}
+
+function toggleModel(spec: MediaAdminModelCatalogItem) {
+  if (modelBindings[spec.id]) {
+    delete modelBindings[spec.id]
+  } else {
+    modelBindings[spec.id] = {
+      logical_model: spec.id,
+      upstream_model: '',
+      allowed_resolutions: [...spec.resolutions],
+      enabled: true
+    }
+  }
+}
+
+function applyRecommendedModels() {
+  const defaults = currentAdapter.value?.default_models ?? []
+  setModelSelection(defaults)
+}
+
+function selectAllAvailableModels() {
+  setModelSelection(selectableModels.value.map((m) => m.id))
+}
+
+function clearSelectedModels() {
+  clearBindings()
+}
+
+function toggleModelResolution(spec: MediaAdminModelCatalogItem, resolution: string) {
+  const binding = modelBindings[spec.id]
+  if (!binding) return
+  const idx = binding.allowed_resolutions.indexOf(resolution)
+  if (idx >= 0) {
+    if (binding.allowed_resolutions.length <= 1) return
+    binding.allowed_resolutions.splice(idx, 1)
+  } else {
+    binding.allowed_resolutions.push(resolution)
+    binding.allowed_resolutions.sort(
+      (a, b) => spec.resolutions.indexOf(a) - spec.resolutions.indexOf(b)
+    )
+  }
+}
+
+function initForm() {
+  showApiKey.value = false
+  advancedExpanded.value = false
+  testResult.value = null
+
+  if (props.account) {
+    const acc = props.account
+    const accModality: MediaModality = acc.modality === 'image' ? 'image' : 'video'
+    form.modality = accModality
+    form.name = acc.name || ''
+    form.adapter_type = acc.adapter_type || (accModality === 'image' ? 'maitoken' : 'seedance_official')
+    form.base_url = acc.base_url || ''
+    form.api_key = ''
+    form.concurrency_limit = acc.concurrency_limit || 5
+    form.priority = acc.priority ?? 50
+    form.weight = acc.weight ?? 100
+    form.rate_multiplier = acc.rate_multiplier || 1.0
+    form.status = acc.status || 'active'
+    form.schedulable = acc.schedulable ?? true
+    form.notes = acc.notes || ''
+
+    const targetModels =
+      accModality === 'image' ? mergedCatalog.value.image_models : mergedCatalog.value.video_models
+    const lookup = new Map(targetModels.map((m) => [m.id, m]))
+
+    clearBindings()
+    for (const item of acc.supported_models ?? []) {
+      if (item.enabled === false) continue
+      const spec = lookup.get(item.logical_model)
+      const resolutions =
+        Array.isArray(item.allowed_resolutions) && item.allowed_resolutions.length > 0
+          ? [...item.allowed_resolutions]
+          : spec
+            ? [...spec.resolutions]
+            : []
+      modelBindings[item.logical_model] = {
+        logical_model: item.logical_model,
+        upstream_model:
+          item.upstream_model && item.upstream_model !== item.logical_model
+            ? item.upstream_model
+            : '',
+        allowed_resolutions: resolutions,
+        enabled: true
+      }
+    }
+  } else {
+    const initModality: MediaModality = props.defaultModality === 'image' ? 'image' : 'video'
+    form.modality = initModality
+    const targetAdapters =
+      initModality === 'image'
+        ? mergedCatalog.value.image_adapters
+        : mergedCatalog.value.video_adapters
+    const targetModels =
+      initModality === 'image' ? mergedCatalog.value.image_models : mergedCatalog.value.video_models
+    const firstAdapter =
+      targetAdapters[0] ||
+      (initModality === 'image' ? DEFAULT_IMAGE_ADAPTERS[0] : DEFAULT_MEDIA_ADAPTERS[0])
+
+    form.name = ''
+    form.adapter_type = firstAdapter.type
+    form.base_url = firstAdapter.default_base_url
+    form.api_key = ''
+    form.concurrency_limit = 5
+    form.priority = 50
+    form.weight = 100
+    form.rate_multiplier = 1.0
+    form.status = 'active'
+    form.schedulable = true
+    form.notes = ''
+    setModelSelection(firstAdapter.default_models, targetModels)
+  }
+}
+
+async function ensureCatalogLoaded() {
+  if (props.catalog?.video_adapters?.length && props.catalog?.image_adapters?.length) return
+  if (localCatalog.value?.video_adapters?.length && localCatalog.value?.image_adapters?.length) return
+  try {
+    localCatalog.value = await mediaAccountsAPI.getCatalog(props.defaultModality)
+  } catch {
+    // Fallback to built-in catalog defaults silently
+  }
+}
+
+watch(
+  () => props.show,
+  async (visible) => {
+    if (!visible) return
+    await ensureCatalogLoaded()
+    initForm()
+  },
+  { immediate: true }
+)
+
+function buildSupportedModelsPayload(): MediaAccountSupportedModel[] {
+  return selectedModelRows.value.map(({ spec, binding }) => ({
+    logical_model: spec.id,
+    upstream_model: binding.upstream_model.trim(),
+    allowed_resolutions:
+      binding.allowed_resolutions.length > 0
+        ? [...binding.allowed_resolutions]
+        : [...spec.resolutions],
+    enabled: true
+  }))
+}
+
+async function handleTestConnection() {
+  if (!form.base_url.trim()) {
+    appStore.showWarning(t('admin.videoAccounts.validation.baseUrlRequired'))
+    return
+  }
+  if (!isEdit.value && !form.api_key.trim()) {
+    appStore.showWarning(t('admin.videoAccounts.validation.apiKeyRequired'))
+    return
+  }
+  testing.value = true
+  testResult.value = null
+  try {
+    const res = await mediaAccountsAPI.testDraft({
+      modality: form.modality,
+      adapter_type: form.adapter_type,
+      base_url: form.base_url.trim(),
+      api_key: form.api_key.trim() || undefined,
+      account_id: isEdit.value && !form.api_key.trim() ? props.account?.id : undefined
+    })
+    testResult.value = res
+    if (res.ok) {
+      appStore.showSuccess(
+        t('admin.videoAccounts.test.passedToast', { latency: res.latency_ms ?? 0 })
+      )
+    } else {
+      appStore.showWarning(res.message || t('admin.videoAccounts.test.failed'))
+    }
+  } catch (error) {
+    const msg = extractApiErrorMessage(error, t('admin.videoAccounts.test.failed'))
+    testResult.value = {
+      ok: false,
+      latency_ms: 0,
+      http_status: 0,
+      message: msg
+    }
+    appStore.showError(msg)
+  } finally {
+    testing.value = false
+  }
+}
+
+async function handleSubmit() {
+  if (!form.name.trim()) {
+    appStore.showWarning(t('admin.videoAccounts.validation.nameRequired'))
+    return
+  }
+  if (!form.base_url.trim()) {
+    appStore.showWarning(t('admin.videoAccounts.validation.baseUrlRequired'))
+    return
+  }
+  if (!isEdit.value && !form.api_key.trim()) {
+    appStore.showWarning(t('admin.videoAccounts.validation.apiKeyRequired'))
+    return
+  }
+  const supportedModels = buildSupportedModelsPayload()
+  if (supportedModels.length === 0) {
+    appStore.showWarning(t('admin.videoAccounts.validation.modelsRequired'))
+    return
+  }
+
+  saving.value = true
+  try {
+    const commonPayload = {
+      name: form.name.trim(),
+      modality: form.modality,
+      adapter_type: form.adapter_type,
+      base_url: form.base_url.trim(),
+      supported_models: supportedModels,
+      concurrency_limit: Math.max(1, Math.floor(Number(form.concurrency_limit) || 5)),
+      priority: Math.max(1, Math.floor(Number(form.priority) || 50)),
+      weight: Math.max(1, Math.floor(Number(form.weight) || 100)),
+      rate_multiplier: Math.max(0.001, Number(form.rate_multiplier) || 1.0),
+      status: form.status,
+      schedulable: form.schedulable,
+      notes: form.notes.trim()
+    }
+
+    let saved: MediaAccount
+    if (isEdit.value && props.account) {
+      saved = await mediaAccountsAPI.update(props.account.id, {
+        ...commonPayload,
+        api_key: form.api_key.trim() || undefined
+      })
+    } else {
+      saved = await mediaAccountsAPI.create({
+        ...commonPayload,
+        api_key: form.api_key.trim()
+      })
+    }
+
+    emit('saved', saved)
+    emit('close')
+  } catch (error) {
+    appStore.showError(
+      extractApiErrorMessage(
+        error,
+        isEdit.value
+          ? t('admin.videoAccounts.messages.updateFailed')
+          : t('admin.videoAccounts.messages.createFailed')
+      )
+    )
+  } finally {
+    saving.value = false
+  }
+}
+
+function handleClose() {
+  if (saving.value) return
+  emit('close')
+}
+
+function formatHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+function imageResolutionRangeBadge(resolutions: string[]): string {
+  if (resolutions.length === 0) return ''
+  if (resolutions.length === 1) return resolutions[0]
+  return `${resolutions[0]}–${resolutions[resolutions.length - 1]}`
+}
+
+function formatResolutionChip(res: string): string {
+  return res.endsWith('p') ? res : res.toUpperCase()
+}
+
+function billingModeLabel(mode: string): string {
+  if (mode === 'per_second') return t('admin.videoAccounts.billingMode.perSecond')
+  if (mode === 'per_image_pixel_tier') return t('admin.videoAccounts.billingMode.perImagePixelTier')
+  return t('admin.videoAccounts.billingMode.token')
+}
+
+function billingModeBadgeClass(mode: string): string {
+  if (mode === 'per_second') {
+    return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+  }
+  if (mode === 'per_image_pixel_tier') {
+    return 'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300'
+  }
+  return 'bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300'
+}
+
+function adapterDisplayName(adapter: MediaAdapterMeta): string {
+  if (form.modality === 'image' && adapter.type === 'maitoken') {
+    return t('admin.videoAccounts.imageAdapters.maitoken.name')
+  }
+  const key = `admin.videoAccounts.adapters.${adapter.type}.name`
+  const translated = t(key)
+  return translated !== key ? translated : adapter.name
+}
+
+function adapterDescription(adapter: MediaAdapterMeta): string {
+  if (form.modality === 'image' && adapter.type === 'maitoken') {
+    return t('admin.videoAccounts.imageAdapters.maitoken.description')
+  }
+  const key = `admin.videoAccounts.adapters.${adapter.type}.description`
+  const translated = t(key)
+  return translated !== key ? translated : adapter.description
+}
+
+function adapterCardClass(type: MediaAdapterType): string {
+  const selected = form.adapter_type === type
+  if (!selected) {
+    return 'border-gray-200 bg-white hover:border-gray-300 dark:border-dark-700 dark:bg-dark-800 dark:hover:border-dark-600'
+  }
+  if (type === 'seedance_official') {
+    return 'border-indigo-500 bg-indigo-50/50 ring-1 ring-indigo-500/30 dark:border-indigo-400 dark:bg-indigo-950/30'
+  }
+  if (type === 'maitoken') {
+    return 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500/30 dark:border-emerald-400 dark:bg-emerald-950/30'
+  }
+  return 'border-amber-500 bg-amber-50/50 ring-1 ring-amber-500/30 dark:border-amber-400 dark:bg-amber-950/30'
+}
+
+function adapterDotClass(type: MediaAdapterType): string {
+  if (type === 'seedance_official') return 'bg-indigo-500'
+  if (type === 'maitoken') return 'bg-emerald-500'
+  return 'bg-amber-500'
+}
+
+function adapterCheckClass(type: MediaAdapterType): string {
+  if (type === 'seedance_official') return 'bg-indigo-600 text-white'
+  if (type === 'maitoken') return 'bg-emerald-600 text-white'
+  return 'bg-amber-500 text-white'
+}
+
+function adapterBadgeClass(type: MediaAdapterType): string {
+  if (type === 'seedance_official') {
+    return 'bg-indigo-100/80 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
+  }
+  if (type === 'maitoken') {
+    return 'bg-emerald-100/80 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+  }
+  return 'bg-amber-100/80 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+}
+</script>

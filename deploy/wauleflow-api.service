@@ -1,0 +1,32 @@
+[Unit]
+Description=WauleFlow-API - AI API Gateway Platform
+Documentation=https://github.com/Zluo003/WauleFlow-API
+After=network.target postgresql.service redis.service
+Wants=postgresql.service redis.service
+
+[Service]
+Type=simple
+User=wauleflow
+Group=wauleflow
+WorkingDirectory=/opt/wauleflow-api
+ExecStart=/opt/wauleflow-api/wauleflow-api
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=wauleflow-api
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/wauleflow-api
+
+# Environment - Server configuration
+Environment=GIN_MODE=release
+Environment=SERVER_HOST=0.0.0.0
+Environment=SERVER_PORT=8080
+
+[Install]
+WantedBy=multi-user.target
