@@ -227,10 +227,10 @@ export default {
     welcomeBack: '欢迎回来',
     signInToAccount: '登录您的账户以继续',
     adminPortalOnlySubtitle: '管理员控制台登录入口',
-    webPortalDisabledNotice: '当前站点已关闭网页端用户中心，普通用户请下载并使用 NewYingzoApp 登录。',
+    webPortalDisabledNotice: '当前站点已关闭网页端用户中心，普通用户请下载并使用 WauleFlow 客户端登录。',
     appCaptcha: {
       title: '安全人机验证',
-      description: '请完成下方验证后自动返回 NewYingzoApp 客户端',
+      description: '请完成下方验证后自动返回 WauleFlow 客户端',
       verifiedHint: '验证已通过，正在同步回客户端...',
       notRequired: '当前无需额外人机验证，可返回客户端继续操作。',
     },

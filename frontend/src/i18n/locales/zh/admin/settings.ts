@@ -669,10 +669,10 @@ export default {
           '禁用用户注册、公开页面和自助服务功能。仅管理员可以登录和管理平台。',
         clientPortalSectionTitle: '桌面客户端门户与密钥收口',
         clientPortalSectionDescription:
-          '用于将普通用户完全引导至 NewYingzoApp，保留服务端认证与支付能力，请勿替代为 Backend 模式。',
+          '用于将普通用户完全引导至 WauleFlow 客户端，保留服务端认证与支付能力，请勿替代为 Backend 模式。',
         webUserPortalDisabled: '关闭 Web 端 C 端用户门户',
         webUserPortalDisabledDescription:
-          '开启后拦截所有普通用户网页路由，仅保留管理员登录/后台、协议、支付结果与验证码桥接页，普通用户登录将被提示下载 NewYingzoApp。',
+          '开启后拦截所有普通用户网页路由，仅保留管理员登录/后台、协议、支付结果与验证码桥接页，普通用户登录将被提示下载 WauleFlow 客户端。',
         disableUserSelfServiceApiKeys: '禁止普通用户自助创建 API Key',
         disableUserSelfServiceApiKeysDescription:
           '开启后封禁普通用户创建、轮换与查看自助 API Key 接口，所有调用统一经桌面端 JWT 鉴权转发。',
@@ -685,7 +685,7 @@ export default {
         teamMaxMembersDefaultHint: '新建或审批通过团队时的默认成员名额上限（默认 20 人）。',
         siteName: '站点名称',
         siteNameHint: '显示在邮件和页面标题中',
-        siteNamePlaceholder: 'Sub2API',
+        siteNamePlaceholder: 'WauleFlow-API',
         siteSubtitle: '站点副标题',
         siteSubtitleHint: '显示在登录和注册页面',
         siteSubtitlePlaceholder: '订阅转 API 转换平台',

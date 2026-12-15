@@ -36,7 +36,7 @@ export default {
       },
       placeholders: {
         region: 'e.g. oss-cn-hangzhou',
-        bucket: 'e.g. yingzo-media-transit',
+        bucket: 'e.g. wauleflow-media-transit',
         accessKeyId: 'LTAI5t...',
         accessKeySecret: 'Enter AccessKey Secret',
         accessKeySecretKeep: 'Secret already saved; leave empty to keep unchanged',
@@ -87,7 +87,7 @@ export default {
         description: 'Apply the following CORS and Bucket Lifecycle rules in the Aliyun OSS Console.',
         zeroDeleteTitle: 'Safety Policy: Zero Business-Code Object Deletion',
         zeroDeleteBody:
-          'NewYingzoApi never calls DeleteObject/DeleteMultipleObjects in application code. All transit objects live exclusively under transit/inputs/, transit/outputs/, and transit/relay/ and expire automatically via OSS Console Bucket Lifecycle rules.',
+          'WauleFlow-API never calls DeleteObject/DeleteMultipleObjects in application code. All transit objects live exclusively under transit/inputs/, transit/outputs/, and transit/relay/ and expire automatically via OSS Console Bucket Lifecycle rules.',
         corsTitle: 'Bucket CORS Policy',
         corsHint: 'Allows client direct PUT/POST uploads and exposes ETag headers',
         lifecycleTitle: 'Bucket Lifecycle Policy',

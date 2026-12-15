@@ -14,6 +14,10 @@ ARG POSTGRES_IMAGE=postgres:18-alpine
 ARG GOPROXY=https://proxy.golang.org,direct
 ARG GOSUMDB=sum.golang.org
 ARG NPM_CONFIG_REGISTRY=
+ARG NODE_MAX_OLD_SPACE_SIZE=1280
+ARG GO_BUILD_PARALLEL=2
+ARG GOGC=50
+ARG GOMEMLIMIT=1536MiB
 
 # -----------------------------------------------------------------------------
 # Stage 1: Frontend Builder
@@ -22,8 +26,10 @@ ARG NPM_CONFIG_REGISTRY=
 # it on the native host arch instead of under QEMU emulation for the target.
 FROM --platform=${BUILDPLATFORM} ${NODE_IMAGE} AS frontend-builder
 ARG NPM_CONFIG_REGISTRY
+ARG NODE_MAX_OLD_SPACE_SIZE
 
 WORKDIR /app/frontend
+ENV NODE_OPTIONS=--max-old-space-size=${NODE_MAX_OLD_SPACE_SIZE}
 
 # Install pnpm (pinned to v9 to match CI and keep builds reproducible)
 RUN corepack enable && corepack prepare pnpm@9 --activate
@@ -32,7 +38,7 @@ RUN corepack enable && corepack prepare pnpm@9 --activate
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN --mount=type=cache,id=wauleflow-api-pnpm-store,target=/root/.local/share/pnpm/store \
     if [ -n "${NPM_CONFIG_REGISTRY}" ]; then pnpm config set registry "${NPM_CONFIG_REGISTRY}"; fi && \
-    pnpm install --frozen-lockfile --prefer-offline
+    pnpm install --frozen-lockfile --prefer-offline --child-concurrency=2
 
 # Copy frontend source and build.
 # LegalDocumentView.vue (admin-compliance gate) build-time imports
@@ -41,7 +47,8 @@ RUN --mount=type=cache,id=wauleflow-api-pnpm-store,target=/root/.local/share/pnp
 # Copy only that subtree to keep the build dependency minimal.
 COPY frontend/ ./
 COPY docs/legal/ /app/docs/legal/
-RUN pnpm run build
+# Docker 构建仅执行 vite 打包，跳过容器内重复 vitest / vue-tsc，显著降低 4C4G VPS 内存峰值
+RUN pnpm run build:docker
 
 # -----------------------------------------------------------------------------
 # Stage 2: Backend Builder
@@ -58,6 +65,9 @@ ARG COMMIT=docker
 ARG DATE
 ARG GOPROXY
 ARG GOSUMDB
+ARG GO_BUILD_PARALLEL
+ARG GOGC
+ARG GOMEMLIMIT
 # Populated by buildx from the --platform target (e.g. linux/amd64).
 ARG TARGETOS
 ARG TARGETARCH
@@ -90,7 +100,10 @@ RUN --mount=type=cache,id=wauleflow-api-gomod,target=/go/pkg/mod \
     VERSION_VALUE="${VERSION}" && \
     if [ -z "${VERSION_VALUE}" ]; then VERSION_VALUE="$(./scripts/resolve-version.sh)"; fi && \
     DATE_VALUE="${DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" && \
-    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
+    GOMAXPROCS=${GO_BUILD_PARALLEL} GOGC=${GOGC} GOMEMLIMIT=${GOMEMLIMIT} \
+    go build \
+    -p ${GO_BUILD_PARALLEL} \
     -tags embed \
     -ldflags="-s -w -X main.Version=${VERSION_VALUE} -X main.Commit=${COMMIT} -X main.Date=${DATE_VALUE} -X main.BuildType=release" \
     -trimpath \

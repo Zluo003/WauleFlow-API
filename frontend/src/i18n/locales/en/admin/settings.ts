@@ -676,7 +676,7 @@ export default {
           'Disables user registration, public site, and self-service features. Only admin can log in and manage the platform.',
         clientPortalSectionTitle: 'Desktop Client Portal & Key Governance',
         clientPortalSectionDescription:
-          'Directs end users to NewYingzoApp while keeping client auth and payment endpoints active. Do not use Backend Mode instead.',
+          'Directs end users to WauleFlow while keeping client auth and payment endpoints active. Do not use Backend Mode instead.',
         webUserPortalDisabled: 'Disable Web User Portal',
         webUserPortalDisabledDescription:
           'Blocks all end-user web pages while keeping Admin console, login, legal docs, payment result, and captcha bridge accessible.',
@@ -691,7 +691,7 @@ export default {
         teamMaxMembersDefault: 'Default Max Team Members',
         teamMaxMembersDefaultHint: 'Default member seat cap when provisioning a new team (default: 20).',
         siteName: 'Site Name',
-        siteNamePlaceholder: 'Sub2API',
+        siteNamePlaceholder: 'WauleFlow-API',
         siteNameHint: 'Displayed in emails and page titles',
         siteSubtitle: 'Site Subtitle',
         siteSubtitlePlaceholder: 'Subscription to API Conversion Platform',

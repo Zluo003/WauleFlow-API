@@ -227,10 +227,10 @@ export default {
     welcomeBack: 'Welcome Back',
     signInToAccount: 'Sign in to your account to continue',
     adminPortalOnlySubtitle: 'Administrator console sign-in',
-    webPortalDisabledNotice: 'The web user portal is disabled. Please download and sign in using NewYingzoApp.',
+    webPortalDisabledNotice: 'The web user portal is disabled. Please download and sign in using WauleFlow.',
     appCaptcha: {
       title: 'Security Verification',
-      description: 'Complete verification below to return to NewYingzoApp automatically',
+      description: 'Complete verification below to return to WauleFlow automatically',
       verifiedHint: 'Verification succeeded, syncing back to desktop app...',
       notRequired: 'No additional verification is required. You may return to the app.',
     },

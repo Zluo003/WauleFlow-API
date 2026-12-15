@@ -28,8 +28,9 @@ var (
 )
 
 const (
-	updateCacheKey = "update_check_cache"
-	updateCacheTTL = 1200 // 20 minutes
+	defaultUpdateGitHubRepo = "Zluo003/WauleFlow-API"
+	updateCacheKey          = "update_check_cache"
+	updateCacheTTL          = 1200 // 20 minutes
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
@@ -69,10 +70,20 @@ type UpdateService struct {
 
 // NewUpdateService creates a new UpdateService
 func NewUpdateService(cache UpdateCache, githubClient GitHubReleaseClient, version, buildType string) *UpdateService {
+	githubRepo := defaultUpdateGitHubRepo
+	if rawRepo, exists := os.LookupEnv("UPDATE_GITHUB_REPO"); exists {
+		trimmed := strings.TrimSpace(rawRepo)
+		switch strings.ToLower(trimmed) {
+		case "", "none", "disabled", "false", "off":
+			githubRepo = ""
+		default:
+			githubRepo = trimmed
+		}
+	}
 	return &UpdateService{
 		cache:          cache,
 		githubClient:   githubClient,
-		githubRepo:     strings.TrimSpace(os.Getenv("UPDATE_GITHUB_REPO")),
+		githubRepo:     githubRepo,
 		currentVersion: version,
 		buildType:      buildType,
 	}
@@ -231,7 +242,7 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 
 	// Create temp directory in the SAME directory as executable
 	// This ensures os.Rename is atomic (same filesystem)
-	tempDir, err := os.MkdirTemp(exeDir, ".sub2api-update-*")
+	tempDir, err := os.MkdirTemp(exeDir, ".wauleflow-api-update-*")
 	if err != nil {
 		return fmt.Errorf("failed to create temp dir: %w", err)
 	}
@@ -251,7 +262,7 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 	}
 
 	// Extract binary from archive
-	newBinaryPath := filepath.Join(tempDir, "sub2api")
+	newBinaryPath := filepath.Join(tempDir, "wauleflow-api")
 	if err := s.extractBinary(archivePath, newBinaryPath); err != nil {
 		return fmt.Errorf("extraction failed: %w", err)
 	}
@@ -572,8 +583,8 @@ func (s *UpdateService) extractBinary(archivePath, destPath string) error {
 				continue // Skip directories and special files
 			}
 
-			// Only extract the specific binary we need
-			if baseName == "sub2api" || baseName == "sub2api.exe" {
+			// Only extract the specific binary we need (support current and legacy binary names)
+			if baseName == "wauleflow-api" || baseName == "wauleflow-api.exe" || baseName == "sub2api" || baseName == "sub2api.exe" {
 				// Additional security: limit file size (max 500MB)
 				const maxBinarySize = 500 * 1024 * 1024
 				if hdr.Size > maxBinarySize {

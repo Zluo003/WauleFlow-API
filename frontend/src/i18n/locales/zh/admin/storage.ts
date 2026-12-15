@@ -33,7 +33,7 @@ export default {
       },
       placeholders: {
         region: '例如 oss-cn-hangzhou',
-        bucket: '例如 yingzo-media-transit',
+        bucket: '例如 wauleflow-media-transit',
         accessKeyId: 'LTAI5t...',
         accessKeySecret: '请输入 AccessKey Secret',
         accessKeySecretKeep: '已保存密钥，留空则保持不变',
@@ -82,7 +82,7 @@ export default {
         description: '请在阿里云 OSS 控制台手动应用以下 CORS 与 Lifecycle 生命周期规则。',
         zeroDeleteTitle: '安全红线：零业务代码删对象原则',
         zeroDeleteBody:
-          'NewYingzoApi 业务代码禁止调用 DeleteObject / DeleteMultipleObjects 删除线上 OSS 文件。全部中转素材仅写入 transit/inputs/、transit/outputs/、transit/relay/ 前缀，统一交由阿里云 OSS 控制台 Bucket Lifecycle 规则按天自动过期清理，严禁误删其他业务路径。',
+          'WauleFlow-API 业务代码禁止调用 DeleteObject / DeleteMultipleObjects 删除线上 OSS 文件。全部中转素材仅写入 transit/inputs/、transit/outputs/、transit/relay/ 前缀，统一交由阿里云 OSS 控制台 Bucket Lifecycle 规则按天自动过期清理，严禁误删其他业务路径。',
         corsTitle: 'Bucket CORS 跨域规则',
         corsHint: '允许客户端直传 PUT/POST 与读取 ETag 响应头',
         lifecycleTitle: 'Bucket Lifecycle 生命周期规则',

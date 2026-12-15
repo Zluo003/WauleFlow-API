@@ -27,6 +27,7 @@ ReadWritePaths=/opt/wauleflow-api
 Environment=GIN_MODE=release
 Environment=SERVER_HOST=0.0.0.0
 Environment=SERVER_PORT=8080
+Environment=UPDATE_GITHUB_REPO=Zluo003/WauleFlow-API
 
 [Install]
 WantedBy=multi-user.target

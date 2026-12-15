@@ -116,6 +116,10 @@
       </div>
     </main>
 
+    <footer class="loginCopyright">
+      © {{ new Date().getFullYear() }} WauleFlow · 保留所有权利。
+    </footer>
+
     <TotpLoginModal
       v-if="show2FAModal"
       ref="totpModalRef"
@@ -703,6 +707,13 @@ function handle2FACancel(): void {
 
 .cardFooter a:hover {
   text-decoration: underline;
+}
+
+.loginCopyright {
+  padding: 0 20px 28px;
+  text-align: center;
+  font-size: 12px;
+  color: #8b94a3;
 }
 
 @media (max-width: 520px) {

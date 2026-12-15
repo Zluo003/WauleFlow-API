@@ -83,3 +83,11 @@ deploy/redis_data/
 .claude/
 issues/
 CLAUDE.md
+
+# Non-runtime repository directories (reduce Docker build context transfer)
+assets/
+openspec/
+skills/
+tools/
+backend/dev-docs/
+deploy/tests/
