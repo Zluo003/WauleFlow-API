@@ -1,7 +1,7 @@
 export function resolveCompletedSetupRedirectPath(isAuthenticated: boolean, isAdmin: boolean): string {
-  if (!isAuthenticated) {
-    return '/login'
+  if (isAuthenticated && isAdmin) {
+    return '/admin/dashboard'
   }
 
-  return isAdmin ? '/admin/dashboard' : '/dashboard'
+  return '/admin/login'
 }

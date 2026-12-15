@@ -665,9 +665,9 @@ async function waitForServiceRestart() {
         // If needs_setup is false, service has restarted in normal mode
         if (data.data && !data.data.needs_setup) {
           serviceReady.value = true
-          // Redirect to login page after a short delay
+          // Redirect to admin login page after a short delay
           setTimeout(() => {
-            window.location.href = '/login'
+            window.location.href = '/admin/login'
           }, 1500)
           return
         }

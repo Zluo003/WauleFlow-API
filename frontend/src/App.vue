@@ -92,32 +92,23 @@ watch(subscriptionFeatureEnabled, (enabled) => {
 watch(
   () => authStore.isAuthenticated,
   (isAuthenticated, oldValue) => {
-    if (isAuthenticated) {
-      if (authStore.isAdmin) {
-        adminComplianceStore.fetchStatus().catch((error) => {
-          console.error('Failed to fetch admin compliance status:', error)
-        })
-      }
+    if (isAuthenticated && authStore.isAdmin) {
+      adminComplianceStore.fetchStatus().catch((error) => {
+        console.error('Failed to fetch admin compliance status:', error)
+      })
 
-      // User logged in: preload subscriptions and start polling (skipped when the
-      // subscription feature is switched off; see the flag watcher below)
       if (subscriptionFeatureEnabled.value) {
         startSubscriptionSync()
       }
 
-      // Announcements: new login vs page refresh restore
       if (oldValue === false) {
-        // New login: delay 3s then force fetch
         setTimeout(() => announcementStore.fetchAnnouncements(true), 3000)
       } else {
-        // Page refresh restore (oldValue was undefined)
         announcementStore.fetchAnnouncements()
       }
 
-      // Register visibility change listener
       document.addEventListener('visibilitychange', onVisibilityChange)
     } else {
-      // User logged out: clear data and stop polling
       subscriptionStore.clear()
       announcementStore.reset()
       adminComplianceStore.reset()
@@ -128,8 +119,8 @@ watch(
 )
 
 // Route change trigger (throttled by store)
-router.afterEach(() => {
-  if (authStore.isAuthenticated) {
+router.afterEach((to) => {
+  if (authStore.isAuthenticated && authStore.isAdmin && to.path.startsWith('/admin')) {
     announcementStore.fetchAnnouncements()
   }
 })
@@ -142,7 +133,7 @@ onBeforeUnmount(() => {
 onMounted(async () => {
   window.addEventListener('admin-compliance-required', onAdminComplianceRequired)
 
-  // WauleFlow design routes render as a standalone, static product showcase.
+  // 公开产品官网与下载页独立渲染，不触发后台初始化与公告同步。
   if (['/', '/home', '/download'].includes(route.path)) return
 
   // Check if setup is needed

@@ -92,19 +92,19 @@
         </div>
         <!-- Actions -->
         <div class="space-y-3">
-          <div v-if="!webUserPortalDisabled" class="flex gap-3">
-            <button class="btn btn-secondary flex-1" @click="router.push('/purchase')">{{ t('payment.result.backToRecharge') }}</button>
-            <button class="btn btn-primary flex-1" @click="router.push('/orders')">{{ t('payment.result.viewOrders') }}</button>
-          </div>
           <a
             :href="appReturnUrl"
-            :class="[
-              'btn w-full justify-center',
-              webUserPortalDisabled ? 'btn-primary' : 'btn-secondary'
-            ]"
+            class="btn btn-primary w-full justify-center"
           >
             {{ t('payment.result.returnToApp') }}
           </a>
+          <button
+            type="button"
+            class="btn btn-secondary w-full justify-center"
+            @click="router.push('/')"
+          >
+            返回首页
+          </button>
         </div>
       </template>
     </div>
@@ -113,7 +113,6 @@
 
 <script setup lang="ts">
 import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
-import { getActivePinia } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
@@ -124,7 +123,6 @@ import {
 } from '@/components/payment/paymentFlow'
 import { usePaymentStore } from '@/stores/payment'
 import { useAuthStore } from '@/stores/auth'
-import { useAppStore } from '@/stores/app'
 import { paymentAPI } from '@/api/payment'
 import type { PublicOrderVerifyResult } from '@/api/payment'
 import type { OrderStatus, PaymentOrder } from '@/types/payment'
@@ -137,8 +135,6 @@ const route = useRoute()
 const router = useRouter()
 const paymentStore = usePaymentStore()
 const authStore = useAuthStore()
-const appStore = getActivePinia() ? useAppStore() : null
-const webUserPortalDisabled = computed(() => appStore?.webUserPortalDisabled ?? false)
 
 type ResolvedOrder = PaymentOrder | PublicOrderVerifyResult
 

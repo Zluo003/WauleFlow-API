@@ -68,12 +68,16 @@ export function resolveRouteDocumentTitle(
   customMenuItems: CustomMenuItem[] = [],
   options: RouteTitleOptions = {},
 ): string {
-  if (route.name === 'Home' || route.name === 'WauleFlowShowcase') {
-    return 'WauleFlow'
+  if (route.name === 'WauleFlowHome') {
+    return 'WauleFlow — AI 影像创作工作台'
   }
 
   if (route.name === 'WauleFlowDownload') {
-    return 'WauleFlow Download'
+    return '下载客户端 - WauleFlow'
+  }
+
+  if (route.name === 'AdminLogin') {
+    return '管理员登录 - WauleFlow'
   }
 
   const id = typeof route.params.id === 'string' ? route.params.id : ''
