@@ -46,7 +46,7 @@ var (
 	accountImageSizes  = []string{"1024x1024", "1536x1024", "1024x1536"}
 	accountImageRatios = []string{"1:1", "3:2", "2:3"}
 
-	gptImage25Sizes = []string{"1K", "2K", "4K"}
+	gptImage25Sizes  = []string{"1K", "2K", "4K"}
 	gptImage25Ratios = []string{
 		"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3",
 		"4:5", "5:4", "21:9", "2:1", "1:2", "3:1", "1:3",
@@ -56,8 +56,8 @@ var (
 		"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3",
 		"4:5", "5:4", "21:9", "4:1", "1:4", "8:1", "1:8",
 	}
-	googleImage3ProSizes   = []string{"1K", "2K", "4K"}
-	nanoBanana3ImageSizes  = []string{"1K", "2K", "4K", "8K"}
+	googleImage3ProSizes  = []string{"1K", "2K", "4K"}
+	nanoBanana3ImageSizes = []string{"1K", "2K", "4K", "8K"}
 
 	// OpenAI / GPT-Image 2.5 & 2.6 精确 (1K/2K/4K + 14 比例) -> WxH 像素映射表：
 	// 全表两边均为 16 的整数倍、单边 <= 3840、总像素 <= 8,294,400，且严格落入 ClassifyImageBillingTier：
@@ -267,11 +267,7 @@ func buildGPTImageRules(includeComplexity bool) []map[string]any {
 	return rules
 }
 
-// buildAccountImageCatalogModel 为 accounts 承载的图片模型构造脱敏 CatalogMediaModel（严格符合 @form-create/element-ui 规范）。
-func buildAccountImageCatalogModel(modelID string) CatalogMediaModel {
-	return buildAccountImageCatalogModelWithTiers(modelID, nil)
-}
-
+// buildAccountImageCatalogModelWithTiers 为 accounts 承载的图片模型构造脱敏 CatalogMediaModel（严格符合 @form-create/element-ui 规范）。
 func buildAccountImageCatalogModelWithTiers(modelID string, allowedTiers []string) CatalogMediaModel {
 	id := strings.TrimSpace(modelID)
 
@@ -483,7 +479,7 @@ func extractCatalogModelIDsForAccount(acc *Account) []string {
 	}
 
 	mapping := acc.GetModelMapping()
-	useMapping := len(mapping) > 0 && !(acc.IsOpenAIPassthroughEnabled() && !acc.IsOpenAIPassthroughModelFilterEnabled())
+	useMapping := len(mapping) > 0 && (!acc.IsOpenAIPassthroughEnabled() || acc.IsOpenAIPassthroughModelFilterEnabled())
 	if useMapping {
 		seen := make(map[string]struct{}, len(mapping))
 		out := make([]string, 0, len(mapping))
@@ -611,7 +607,7 @@ func accountSupportsCatalogModel(acc *Account, requestedModel string) bool {
 	}
 	// 先精确检查 model_mapping 声明的公开模型键名（避免被 OAuth/通用分支误判）
 	mapping := acc.GetModelMapping()
-	useMapping := len(mapping) > 0 && !(acc.IsOpenAIPassthroughEnabled() && !acc.IsOpenAIPassthroughModelFilterEnabled())
+	useMapping := len(mapping) > 0 && (!acc.IsOpenAIPassthroughEnabled() || acc.IsOpenAIPassthroughModelFilterEnabled())
 	if useMapping {
 		for k := range mapping {
 			tk := strings.TrimSpace(k)
@@ -677,9 +673,10 @@ func resolveOpenAIImageDimensions(sizeOrTier, ratio string) (width int, height i
 	}
 	aspect := rw / rh
 	maxEdgeCap := 1024
-	if tier == ImageBillingSize2K {
+	switch tier {
+	case ImageBillingSize2K:
 		maxEdgeCap = 2048
-	} else if tier == ImageBillingSize4K {
+	case ImageBillingSize4K:
 		maxEdgeCap = openAIImageMaxEdgePixels
 	}
 

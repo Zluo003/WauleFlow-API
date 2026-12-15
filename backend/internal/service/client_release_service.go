@@ -26,15 +26,15 @@ const (
 	ClientTargetWinX64     = "win-x64"
 	ClientTargetMacOSArm64 = "macos-arm64"
 
-	clientReleaseIdentifier             = "com.wauleflow.desktop"
-	clientReleaseChannel                = "stable"
-	defaultClientReleaseObjectPrefix    = "client-releases"
-	defaultClientReleasePutExpirySec    = 1800
-	defaultClientReleaseGetExpirySec    = 3600
-	defaultClientReleaseMultipartBytes  = int64(16 * 1024 * 1024) // 16 MB
-	clientReleasePartBytes              = int64(8 * 1024 * 1024)  // 8 MB（兼顾直传与网关中继低内存）
-	maxClientReleaseRelayPartBytes      = int64(32 * 1024 * 1024) // 32 MB 单片硬上限
-	clientReleaseSessionTTL             = 2 * time.Hour
+	clientReleaseIdentifier            = "com.wauleflow.desktop"
+	clientReleaseChannel               = "stable"
+	defaultClientReleaseObjectPrefix   = "client-releases"
+	defaultClientReleasePutExpirySec   = 1800
+	defaultClientReleaseGetExpirySec   = 3600
+	defaultClientReleaseMultipartBytes = int64(16 * 1024 * 1024) // 16 MB
+	clientReleasePartBytes             = int64(8 * 1024 * 1024)  // 8 MB（兼顾直传与网关中继低内存）
+	maxClientReleaseRelayPartBytes     = int64(32 * 1024 * 1024) // 32 MB 单片硬上限
+	clientReleaseSessionTTL            = 2 * time.Hour
 )
 
 var (
@@ -1212,7 +1212,8 @@ func (s *ClientReleaseService) PublishRelease(ctx context.Context, input Publish
 			},
 		}
 		if verifiedInstaller != nil && spec.Target == ClientTargetMacOSArm64 {
-			if verifiedInstaller.Kind == "pkg" {
+			switch verifiedInstaller.Kind {
+			case "pkg":
 				expectedPkg := fmt.Sprintf("wauleflow-%s-macos-%s.pkg", version, spec.Arch)
 				if verifiedInstaller.Filename == expectedPkg {
 					manifestObj["pkg"] = map[string]any{
@@ -1221,7 +1222,7 @@ func (s *ClientReleaseService) PublishRelease(ctx context.Context, input Publish
 						"sha256": verifiedInstaller.SHA256,
 					}
 				}
-			} else if verifiedInstaller.Kind == "dmg" {
+			case "dmg":
 				manifestObj["dmg"] = map[string]any{
 					"file":   verifiedInstaller.Filename,
 					"size":   verifiedInstaller.SizeBytes,

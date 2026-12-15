@@ -129,7 +129,7 @@ func TestClientReleaseServiceDedicatedOSSAndEndToEndFlow(t *testing.T) {
 				partsMap := multipartUploads[uid]
 				var combined bytes.Buffer
 				for i := 1; i <= len(partsMap); i++ {
-					combined.Write(partsMap[i])
+					_, _ = combined.Write(partsMap[i])
 				}
 				objects[r.URL.Path] = combined.Bytes()
 				w.Header().Set("Content-Type", "application/xml")

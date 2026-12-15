@@ -4652,7 +4652,7 @@ func (h *OpenAIGatewayHandler) blockedYingzoDisabledCandidate(ctx context.Contex
 	if h == nil || h.yingzoPricingSvc == nil || apiKey == nil {
 		return ""
 	}
-	if !((apiKey.Group == nil && apiKey.GroupID == nil) || h.yingzoPricingSvc.IsYingzoManagedGroup(apiKey.Group)) {
+	if (apiKey.Group != nil || apiKey.GroupID != nil) && !h.yingzoPricingSvc.IsYingzoManagedGroup(apiKey.Group) {
 		return ""
 	}
 	for _, candidate := range candidates {

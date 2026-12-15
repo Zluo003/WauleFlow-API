@@ -64,7 +64,11 @@ func (s *BillingCacheService) GetTeamMemberBalance(ctx context.Context, teamMemb
 	if err != nil {
 		return 0, err
 	}
-	return val.(float64), nil
+	bal, ok := val.(float64)
+	if !ok {
+		return 0, fmt.Errorf("unexpected team balance type %T", val)
+	}
+	return bal, nil
 }
 
 func (s *BillingCacheService) DeductTeamMemberBalanceCache(ctx context.Context, teamMemberID int64, amount float64) error {

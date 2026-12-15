@@ -30,7 +30,7 @@ const (
 )
 
 type storedEd25519SigningKey struct {
-	Kid          string `json:"kid"`
+	Kid           string `json:"kid"`
 	SeedEncrypted string `json:"seed_encrypted"`
 }
 
@@ -120,11 +120,12 @@ func (s *CollabService) ensureSigningKey(ctx context.Context) (string, ed25519.P
 				if seedHex, decErr := s.encryptor.Decrypt(stored.SeedEncrypted); decErr == nil {
 					if seed, hexErr := hex.DecodeString(strings.TrimSpace(seedHex)); hexErr == nil && len(seed) == ed25519.SeedSize {
 						priv := ed25519.NewKeyFromSeed(seed)
-						pub := priv.Public().(ed25519.PublicKey)
-						s.keyID = stored.Kid
-						s.privKey = priv
-						s.pubKey = pub
-						return s.keyID, s.privKey, s.pubKey, nil
+						if pub, ok := priv.Public().(ed25519.PublicKey); ok {
+							s.keyID = stored.Kid
+							s.privKey = priv
+							s.pubKey = pub
+							return s.keyID, s.privKey, s.pubKey, nil
+						}
 					}
 				}
 			}
@@ -136,7 +137,10 @@ func (s *CollabService) ensureSigningKey(ctx context.Context) (string, ed25519.P
 		return "", nil, nil, err
 	}
 	priv := ed25519.NewKeyFromSeed(seed)
-	pub := priv.Public().(ed25519.PublicKey)
+	pub, ok := priv.Public().(ed25519.PublicKey)
+	if !ok {
+		return "", nil, nil, fmt.Errorf("unexpected ed25519 public key type")
+	}
 	pubSum := sha256.Sum256(pub)
 	kid := "ed25519-" + hex.EncodeToString(pubSum[:8])
 
@@ -1104,7 +1108,8 @@ func (s *CollabService) RespondLibraryGrant(ctx context.Context, userID, library
 	if grant == nil {
 		return nil, ErrSharedGrantNotFound
 	}
-	if grant.GranteeType == SharedGrantTypeUser {
+	switch grant.GranteeType {
+	case SharedGrantTypeUser:
 		if grant.GranteeUserID == nil || *grant.GranteeUserID != userID {
 			return nil, ErrCollabForbidden
 		}
@@ -1113,7 +1118,7 @@ func (s *CollabService) RespondLibraryGrant(ctx context.Context, userID, library
 				return nil, err
 			}
 		}
-	} else if grant.GranteeType == SharedGrantTypeTeam {
+	case SharedGrantTypeTeam:
 		if s.teamRepo == nil || grant.GranteeTeamID == nil {
 			return nil, ErrCollabForbidden
 		}
@@ -1636,8 +1641,8 @@ func (s *CollabService) FetchOrigin(ctx context.Context, userID, libraryID int64
 
 	// 3. Redis 单飞锁防止多消费方并发请求重复触发源设备多次上传同一文件
 	acquired := true
-	activeReqID := requestID
 	if s.broker != nil {
+		var activeReqID string
 		var sfErr error
 		acquired, activeReqID, sfErr = s.broker.AcquireRelaySingleFlight(ctx, libraryID, item.SHA256, requestID, relaySingleFlightTTL)
 		if sfErr == nil && activeReqID != "" {

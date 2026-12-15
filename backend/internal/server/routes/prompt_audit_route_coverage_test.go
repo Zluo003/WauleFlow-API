@@ -56,16 +56,16 @@ func TestEveryGatewayPOSTRouteIsClassifiedForPromptAuditCoverage(t *testing.T) {
 		"/audio/speech":             {"media_gateway_handler.go"},
 	}
 	excluded := map[string]string{
-		"/messages/count_tokens":     "tokenization only; it does not execute a model request",
-		"/images/batches/:id/cancel": "control-plane cancellation with no user prompt",
-		"/stt":                       "speech transcription is not a text-generation prompt",
-		"/custom-voices":             "voice profile management has no model prompt",
-		"/media/quote":                 "pricing quote estimation only; does not execute a model request",
-		"/media/tasks/:task_id/cancel": "control-plane task cancellation with no user prompt",
-		"/audio/transcriptions":        "speech transcription via OSS object_key is not a text-generation prompt",
-		"/videos/quote":                "video pricing quote estimation only; does not execute a model request",
-		"/videos/:request_id/cancel":   "control-plane video task cancellation with no user prompt",
-		"/images/quote":                "image pricing quote estimation only; does not execute a model request",
+		"/messages/count_tokens":        "tokenization only; it does not execute a model request",
+		"/images/batches/:id/cancel":    "control-plane cancellation with no user prompt",
+		"/stt":                          "speech transcription is not a text-generation prompt",
+		"/custom-voices":                "voice profile management has no model prompt",
+		"/media/quote":                  "pricing quote estimation only; does not execute a model request",
+		"/media/tasks/:task_id/cancel":  "control-plane task cancellation with no user prompt",
+		"/audio/transcriptions":         "speech transcription via OSS object_key is not a text-generation prompt",
+		"/videos/quote":                 "video pricing quote estimation only; does not execute a model request",
+		"/videos/:request_id/cancel":    "control-plane video task cancellation with no user prompt",
+		"/images/quote":                 "image pricing quote estimation only; does not execute a model request",
 		"/images/tasks/:task_id/cancel": "control-plane image task cancellation with no user prompt",
 	}
 

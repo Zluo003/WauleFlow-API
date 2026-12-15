@@ -19,7 +19,7 @@ import (
 
 func TestWave14_CatalogAndAll8ModelSeries(t *testing.T) {
 	// 1. GPT Image 2.5（1K/2K/4K, 14 比例, 4 条规则，不含 complexity）
-	m25 := buildAccountImageCatalogModel("gpt-image-2.5-flare")
+	m25 := buildAccountImageCatalogModelWithTiers("gpt-image-2.5-flare", nil)
 	require.Equal(t, "GPT Image 2.5 Flare", m25.Label)
 	require.Equal(t, []string{"1K", "2K", "4K"}, m25.ImageSizes)
 	require.Len(t, m25.ImageRatios, 14)
@@ -35,7 +35,7 @@ func TestWave14_CatalogAndAll8ModelSeries(t *testing.T) {
 	}
 
 	// 2. GPT Image 2.6（额外第 5 条 complexity）
-	m26 := buildAccountImageCatalogModel("gpt-image-2.6-blaze")
+	m26 := buildAccountImageCatalogModelWithTiers("gpt-image-2.6-blaze", nil)
 	require.Equal(t, "GPT Image 2.6 Blaze", m26.Label)
 	require.Equal(t, []string{"1K", "2K", "4K"}, m26.ImageSizes)
 	require.Len(t, m26.ImageRatios, 14)
@@ -45,7 +45,7 @@ func TestWave14_CatalogAndAll8ModelSeries(t *testing.T) {
 
 	// 3. Gemini 3 Pro Image / Nano Banana 2.1 / Gemini 3.1 Flash Image（1K/2K/4K + Google 官方 14 比例）
 	for _, id := range []string{"gemini-3-pro-image-preview", "nano-banana-2.1", "gemini-3.1-flash-image-preview"} {
-		m := buildAccountImageCatalogModel(id)
+		m := buildAccountImageCatalogModelWithTiers(id, nil)
 		require.Equal(t, []string{"1K", "2K", "4K"}, m.ImageSizes, "model=%s", id)
 		require.Len(t, m.ImageRatios, 14, "model=%s", id)
 		require.Contains(t, m.ImageRatios, "4:1", "model=%s", id)
@@ -55,7 +55,7 @@ func TestWave14_CatalogAndAll8ModelSeries(t *testing.T) {
 	}
 
 	// 4. Nano Banana 3（原生 1K/2K/4K/8K + Google 官方 14 比例）
-	nb3 := buildAccountImageCatalogModel("nano-banana-3")
+	nb3 := buildAccountImageCatalogModelWithTiers("nano-banana-3", nil)
 	require.Equal(t, "Nano Banana 3", nb3.Label)
 	require.Equal(t, []string{"1K", "2K", "4K", "8K"}, nb3.ImageSizes)
 	require.Len(t, nb3.ImageRatios, 14)
@@ -65,7 +65,7 @@ func TestWave14_CatalogAndAll8ModelSeries(t *testing.T) {
 	srSpec, ok := GetBuiltinImageModelSpec("doubao-seedream-5-5")
 	require.True(t, ok)
 	require.Equal(t, ImageModelSeedream55, srSpec.ID)
-	srFromAccount := buildAccountImageCatalogModel("doubao-seedream-5-5")
+	srFromAccount := buildAccountImageCatalogModelWithTiers("doubao-seedream-5-5", nil)
 	require.Equal(t, "doubao-seedream-5-5", srFromAccount.ID)
 	require.Equal(t, []string{"1K", "1.5K", "2K"}, srFromAccount.ImageSizes)
 	require.Len(t, srFromAccount.ImageRatios, 14)
@@ -121,18 +121,18 @@ func TestWave14_CatalogAndAll8ModelSeries(t *testing.T) {
 
 	// 7. 视频模型别名解析、magi-2 规格、Rules（task_type / camera_fixed / seed）及别名归并
 	aliasCases := map[string]string{
-		"seedance-2.0":            VideoModelSeedance20,
-		"doubao-seedance-2-0":     VideoModelSeedance20,
-		"seedance-2.0-fast":       VideoModelSeedance20Fast,
-		"seedance-2.0-mini":       VideoModelSeedance20Mini,
-		"seedance-2.5":            VideoModelSeedance25,
-		"doubao-seedance-2-5":     VideoModelSeedance25,
-		"seedance-2.5-flash":      VideoModelSeedance25Flash,
-		"happywan_prime":          VideoModelHappyWanPrime,
-		"magi-2":                  VideoModelMagi2,
-		"sand-magi-2":             VideoModelMagi2,
-		"magi-2-video":            VideoModelMagi2,
-		"magi_2":                  VideoModelMagi2,
+		"seedance-2.0":        VideoModelSeedance20,
+		"doubao-seedance-2-0": VideoModelSeedance20,
+		"seedance-2.0-fast":   VideoModelSeedance20Fast,
+		"seedance-2.0-mini":   VideoModelSeedance20Mini,
+		"seedance-2.5":        VideoModelSeedance25,
+		"doubao-seedance-2-5": VideoModelSeedance25,
+		"seedance-2.5-flash":  VideoModelSeedance25Flash,
+		"happywan_prime":      VideoModelHappyWanPrime,
+		"magi-2":              VideoModelMagi2,
+		"sand-magi-2":         VideoModelMagi2,
+		"magi-2-video":        VideoModelMagi2,
+		"magi_2":              VideoModelMagi2,
 	}
 	for alias, wantID := range aliasCases {
 		spec, found := GetBuiltinVideoModelSpec(alias)
@@ -306,7 +306,7 @@ func TestWave14_OpenAIParamsTransparentCorrectionAndGeminiMutex(t *testing.T) {
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			capturedGenBodies = append(capturedGenBodies, body)
 		case "/v1/images/edits":
-			require.NoError(t, r.ParseMultipartForm(4 << 20))
+			require.NoError(t, r.ParseMultipartForm(4<<20))
 			capturedEditFidelity = r.FormValue("input_fidelity")
 			capturedEditOutputFmt = r.FormValue("output_format")
 		default:
@@ -568,7 +568,7 @@ func TestWave14_ChinesePricingRulesAndOpenAIImagesAdapter(t *testing.T) {
 		Params:   map[string]any{"size": "4K", "quality": "xhigh", "n": 1},
 	})
 	require.NoError(t, err)
-	require.Equal(t, "USD", q25.Currency)
+	require.Equal(t, "CNY", q25.Currency)
 	require.InDelta(t, 0.18, q25.EstimatedCost, 1e-6) // 4K default 0.12 * xhigh 1.5 = 0.18
 	require.Contains(t, q25.PricingRule, "4K")
 	require.Contains(t, q25.PricingRule, "超高画质")

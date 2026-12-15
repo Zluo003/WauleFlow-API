@@ -55,12 +55,12 @@ type PresignedRequest struct {
 
 // HeadObjectResult 描述服务端 HeadObject 核验结果。
 type HeadObjectResult struct {
-	Exists        bool
-	SizeBytes     int64
-	ETag          string
-	ContentType   string
-	LastModified  string
-	StatusCode    int
+	Exists       bool
+	SizeBytes    int64
+	ETag         string
+	ContentType  string
+	LastModified string
+	StatusCode   int
 }
 
 // CompletedPart 描述分片上传完成时提交的分片序号与 ETag。
@@ -242,7 +242,7 @@ func ossURLEncode(s string) string {
 			(ch >= 'a' && ch <= 'z') ||
 			(ch >= '0' && ch <= '9') ||
 			ch == '-' || ch == '_' || ch == '.' || ch == '~' {
-			b.WriteByte(ch)
+			_ = b.WriteByte(ch)
 		} else {
 			fmt.Fprintf(&b, "%%%02X", ch)
 		}
@@ -302,10 +302,10 @@ func buildCanonicalAndAdditionalHeaders(lowerHeaders map[string]string) (canonic
 	var canonicalBuilder strings.Builder
 	additionalNames := make([]string, 0, len(headerKeys))
 	for _, k := range headerKeys {
-		canonicalBuilder.WriteString(k)
-		canonicalBuilder.WriteByte(':')
-		canonicalBuilder.WriteString(lowerHeaders[k])
-		canonicalBuilder.WriteByte('\n')
+		_, _ = canonicalBuilder.WriteString(k)
+		_ = canonicalBuilder.WriteByte(':')
+		_, _ = canonicalBuilder.WriteString(lowerHeaders[k])
+		_ = canonicalBuilder.WriteByte('\n')
 		if !isDefaultOSSV4SignedHeader(k) {
 			additionalNames = append(additionalNames, k)
 		}

@@ -609,17 +609,6 @@ func (s *MediaTaskService) ListImageModelsForAPIKey(ctx context.Context, apiKey 
 	return cat.ImageModels, nil
 }
 
-func inferCatalogProtocolForPlatform(platform string) string {
-	switch strings.ToLower(strings.TrimSpace(platform)) {
-	case PlatformAnthropic:
-		return "anthropic-messages"
-	case PlatformOpenAI:
-		return "openai-responses"
-	default:
-		return "openai-completions"
-	}
-}
-
 func defaultModelsForPlatform(platform string) []CatalogTextModel {
 	switch strings.ToLower(strings.TrimSpace(platform)) {
 	case PlatformAnthropic:
@@ -920,7 +909,8 @@ func (s *MediaTaskService) CreateTask(
 	for k, v := range req.Params {
 		normParams[k] = v
 	}
-	if modality == MediaModalityVideo {
+	switch modality {
+	case MediaModalityVideo:
 		normParams["task_type"] = taskType
 		if res := NormalizeVideoResolution(stringFromParams(normParams, "resolution"), ""); res != "" {
 			normParams["resolution"] = res
@@ -928,7 +918,7 @@ func (s *MediaTaskService) CreateTask(
 		if len(req.InputMeta) > 0 {
 			normParams["_input_meta"] = req.InputMeta
 		}
-	} else if modality == MediaModalityImage {
+	case MediaModalityImage:
 		if req.InputMeta == nil {
 			req.InputMeta = map[string]any{}
 		}

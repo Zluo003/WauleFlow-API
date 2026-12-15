@@ -2479,10 +2479,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 
 		AffiliateEnabled: updatedSettings.AffiliateEnabled,
 
-		RiskControlEnabled:          updatedSettings.RiskControlEnabled,
-		CyberSessionBlockEnabled:    updatedSettings.CyberSessionBlockEnabled,
-		CyberPolicyUserAllowlist:    updatedSettings.CyberPolicyUserAllowlist,
-		CyberSessionBlockTTLSeconds: updatedSettings.CyberSessionBlockTTLSeconds,
+		RiskControlEnabled:            updatedSettings.RiskControlEnabled,
+		CyberSessionBlockEnabled:      updatedSettings.CyberSessionBlockEnabled,
+		CyberPolicyUserAllowlist:      updatedSettings.CyberPolicyUserAllowlist,
+		CyberSessionBlockTTLSeconds:   updatedSettings.CyberSessionBlockTTLSeconds,
 		AccountSchedulingThresholds:   updatedSettings.AccountSchedulingThresholds,
 		AllowUserViewErrorRequests:    updatedSettings.AllowUserViewErrorRequests,
 		DisableUserSelfServiceAPIKeys: updatedSettings.DisableUserSelfServiceAPIKeys,

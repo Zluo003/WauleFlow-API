@@ -609,7 +609,7 @@ func TestYingzoCatalogAndAccountImageBridge_RealMappingProtocolAndEndToEnd(t *te
 		Params:   map[string]any{"n": 2, "size": "1024x1024"},
 	})
 	require.NoError(t, err)
-	require.Equal(t, "USD", quote.Currency)
+	require.Equal(t, "CNY", quote.Currency)
 	require.InDelta(t, 0.12, quote.EstimatedCost, 1e-6)
 
 	// 3. 端到端异步生图桥接（无参考图 -> /v1/images/generations + b64_json + OSS 转存 + Hold 结算；high 画质系数 1.25 -> 0.04 * 1.25 * 1.5 = 0.075）

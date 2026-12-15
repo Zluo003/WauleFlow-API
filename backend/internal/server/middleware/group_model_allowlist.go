@@ -116,7 +116,7 @@ func YingzoModelEnabledGuard(pricingSvc *service.YingzoPricingService) gin.Handl
 			c.Next()
 			return
 		}
-		if !((apiKey.Group == nil && apiKey.GroupID == nil) || pricingSvc.IsYingzoManagedGroup(apiKey.Group)) {
+		if (apiKey.Group != nil || apiKey.GroupID != nil) && !pricingSvc.IsYingzoManagedGroup(apiKey.Group) {
 			c.Next()
 			return
 		}

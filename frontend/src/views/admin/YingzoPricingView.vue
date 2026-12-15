@@ -716,10 +716,7 @@ const updatedAtLabel = computed(() => {
 })
 
 const currentTierConfig = computed<YingzoTierPricingConfig>(() => {
-  if (!config.value.tiers[activeTier.value]) {
-    config.value.tiers[activeTier.value] = emptyTierConfig()
-  }
-  return config.value.tiers[activeTier.value]
+  return config.value.tiers[activeTier.value] ?? emptyTierConfig()
 })
 
 const sectionTabs = computed(() => {
