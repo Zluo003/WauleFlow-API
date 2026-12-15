@@ -32,11 +32,11 @@ const (
 	defaultPresignPutExpirySeconds      = 900
 	defaultPresignGetExpirySeconds      = 3600
 	defaultRelayPresignGetExpirySeconds = 600
-	defaultMaxUploadBytes               = int64(0) // 0 表示不限制单文件大小
+	defaultMaxUploadBytes               = int64(0)                              // 0 表示不限制单文件大小
 	ossProtocolMaxObjectBytes           = int64(48) * 1024 * 1024 * 1024 * 1024 // 48 TB（阿里云 OSS Multipart 单对象协议物理上限兜底）
-	defaultMultipartThresholdBytes      = int64(20971520)  // 20 MB
-	minMultipartPartBytes               = int64(8 * 1024 * 1024) // 8 MB
-	maxMultipartParts                   = 10000 // 阿里云 OSS 官方最大分片数
+	defaultMultipartThresholdBytes      = int64(20971520)                       // 20 MB
+	minMultipartPartBytes               = int64(8 * 1024 * 1024)                // 8 MB
+	maxMultipartParts                   = 10000                                 // 阿里云 OSS 官方最大分片数
 )
 
 var (
@@ -585,7 +585,7 @@ func sanitizeUploadExtension(filename string) string {
 	}
 	for i := 1; i < len(ext); i++ {
 		ch := ext[i]
-		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+		if (ch < 'a' || ch > 'z') && (ch < '0' || ch > '9') {
 			return ""
 		}
 	}

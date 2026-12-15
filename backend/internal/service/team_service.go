@@ -282,11 +282,11 @@ func (s *TeamService) RejectInvitation(ctx context.Context, invitationID, invite
 	}
 	if inv != nil && inv.InviterUserID > 0 {
 		s.publishSignal(ctx, inv.InviterUserID, "team.invitation_rejected", map[string]any{
-			"invitation_id":  inv.ID,
-			"team_id":        inv.TeamID,
-			"team_name":      inv.TeamName,
+			"invitation_id":   inv.ID,
+			"team_id":         inv.TeamID,
+			"team_name":       inv.TeamName,
 			"invitee_user_id": inviteeUserID,
-			"invitee_email":  inv.InviteeEmail,
+			"invitee_email":   inv.InviteeEmail,
 		})
 	}
 	return nil

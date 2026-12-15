@@ -378,38 +378,38 @@ func TestOSSStorageServiceUnlimitedMaxUploadBytesAndLargeMultipart(t *testing.T)
 
 	// 4. 管理员可配置大于 1 GB 的自定义上限（不再被硬编码截断为 1 GB），负数归零为无限制
 	saved3G, err := svc.UpdateAdminConfig(context.Background(), UpdateOSSStorageConfigInput{
-		Enabled:         true,
-		Region:          "oss-cn-hangzhou",
-		Bucket:          "unit-bucket",
-		AccessKeyID:     "LTAI5tKey",
-		Endpoint:        ossSrv.URL,
+		Enabled:          true,
+		Region:           "oss-cn-hangzhou",
+		Bucket:           "unit-bucket",
+		AccessKeyID:      "LTAI5tKey",
+		Endpoint:         ossSrv.URL,
 		InternalEndpoint: ossSrv.URL,
-		MaxUploadBytes:  3 * 1024 * 1024 * 1024,
+		MaxUploadBytes:   3 * 1024 * 1024 * 1024,
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(3*1024*1024*1024), saved3G.MaxUploadBytes)
 
 	savedNeg, err := svc.UpdateAdminConfig(context.Background(), UpdateOSSStorageConfigInput{
-		Enabled:         true,
-		Region:          "oss-cn-hangzhou",
-		Bucket:          "unit-bucket",
-		AccessKeyID:     "LTAI5tKey",
-		Endpoint:        ossSrv.URL,
+		Enabled:          true,
+		Region:           "oss-cn-hangzhou",
+		Bucket:           "unit-bucket",
+		AccessKeyID:      "LTAI5tKey",
+		Endpoint:         ossSrv.URL,
 		InternalEndpoint: ossSrv.URL,
-		MaxUploadBytes:  -100,
+		MaxUploadBytes:   -100,
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(0), savedNeg.MaxUploadBytes)
 
 	// 5. 显式设置正上限 100 MB 时，超出 100 MB 仍拦截
 	saved100M, err := svc.UpdateAdminConfig(context.Background(), UpdateOSSStorageConfigInput{
-		Enabled:         true,
-		Region:          "oss-cn-hangzhou",
-		Bucket:          "unit-bucket",
-		AccessKeyID:     "LTAI5tKey",
-		Endpoint:        ossSrv.URL,
+		Enabled:          true,
+		Region:           "oss-cn-hangzhou",
+		Bucket:           "unit-bucket",
+		AccessKeyID:      "LTAI5tKey",
+		Endpoint:         ossSrv.URL,
 		InternalEndpoint: ossSrv.URL,
-		MaxUploadBytes:  100 * 1024 * 1024,
+		MaxUploadBytes:   100 * 1024 * 1024,
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(100*1024*1024), saved100M.MaxUploadBytes)

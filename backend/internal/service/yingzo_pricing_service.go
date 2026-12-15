@@ -95,15 +95,15 @@ type YingzoPricingConfig struct {
 
 // YingzoAdminLLMModelItem 为管理端 LLM 倍率表格提供渠道官方原价预览。
 type YingzoAdminLLMModelItem struct {
-	ID                       string   `json:"id"`
-	Label                    string   `json:"label"`
-	Platform                 string   `json:"platform,omitempty"`
-	ChannelInputPricePerM    *float64 `json:"channel_input_price_per_m,omitempty"`
-	ChannelOutputPricePerM   *float64 `json:"channel_output_price_per_m,omitempty"`
-	ChannelCacheReadPerM     *float64 `json:"channel_cache_read_per_m,omitempty"`
-	ChannelCacheWritePerM    *float64 `json:"channel_cache_write_per_m,omitempty"`
-	PricingSource            string   `json:"pricing_source,omitempty"`
-	HasExplicitChannelPrice  bool     `json:"has_explicit_channel_price"`
+	ID                      string   `json:"id"`
+	Label                   string   `json:"label"`
+	Platform                string   `json:"platform,omitempty"`
+	ChannelInputPricePerM   *float64 `json:"channel_input_price_per_m,omitempty"`
+	ChannelOutputPricePerM  *float64 `json:"channel_output_price_per_m,omitempty"`
+	ChannelCacheReadPerM    *float64 `json:"channel_cache_read_per_m,omitempty"`
+	ChannelCacheWritePerM   *float64 `json:"channel_cache_write_per_m,omitempty"`
+	PricingSource           string   `json:"pricing_source,omitempty"`
+	HasExplicitChannelPrice bool     `json:"has_explicit_channel_price"`
 }
 
 // YingzoAdminImageModelItem 为管理端图片定价表提供模型支持的分辨率与 Seedream 特性标志。
@@ -131,11 +131,11 @@ type YingzoTierGroupMeta struct {
 
 // YingzoAdminPricingResponse 是 GET /api/v1/admin/yingzo-pricing 响应体。
 type YingzoAdminPricingResponse struct {
-	Config     YingzoPricingConfig         `json:"config"`
-	LLMModels  []YingzoAdminLLMModelItem   `json:"llm_models"`
+	Config      YingzoPricingConfig         `json:"config"`
+	LLMModels   []YingzoAdminLLMModelItem   `json:"llm_models"`
 	ImageModels []YingzoAdminImageModelItem `json:"image_models"`
 	VideoModels []YingzoAdminVideoModelItem `json:"video_models"`
-	TierGroups []YingzoTierGroupMeta       `json:"tier_groups"`
+	TierGroups  []YingzoTierGroupMeta       `json:"tier_groups"`
 }
 
 type cachedTierGroupIDs struct {

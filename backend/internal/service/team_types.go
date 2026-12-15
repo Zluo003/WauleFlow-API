@@ -189,16 +189,16 @@ type TeamOverview struct {
 }
 
 type TeamQuotaAdjustResult struct {
-	TeamID                  int64   `json:"team_id"`
-	TeamMemberID            int64   `json:"team_member_id"`
-	MemberUserID            int64   `json:"member_user_id"`
-	Action                  string  `json:"action"`
-	Amount                  float64 `json:"amount"`
-	OwnerAvailableBalance   float64 `json:"owner_available_balance"`
-	AvailableBalance        float64 `json:"available_balance"`
-	FrozenBalance           float64 `json:"frozen_balance"`
-	TotalAllocatedBalance   float64 `json:"total_allocated_balance"`
-	IdempotentReplay        bool    `json:"idempotent_replay,omitempty"`
+	TeamID                int64   `json:"team_id"`
+	TeamMemberID          int64   `json:"team_member_id"`
+	MemberUserID          int64   `json:"member_user_id"`
+	Action                string  `json:"action"`
+	Amount                float64 `json:"amount"`
+	OwnerAvailableBalance float64 `json:"owner_available_balance"`
+	AvailableBalance      float64 `json:"available_balance"`
+	FrozenBalance         float64 `json:"frozen_balance"`
+	TotalAllocatedBalance float64 `json:"total_allocated_balance"`
+	IdempotentReplay      bool    `json:"idempotent_replay,omitempty"`
 }
 
 type TeamLeaveResult struct {
@@ -271,12 +271,12 @@ type TeamUsageRecord struct {
 }
 
 type TeamUsageStats struct {
-	TotalRequests int64                  `json:"total_requests"`
-	TotalCost     float64                `json:"total_cost"`
-	ActualCost    float64                `json:"actual_cost"`
-	TotalTokens   int64                  `json:"total_tokens"`
-	ByModel       []TeamUsageModelStat   `json:"by_model"`
-	DailyTrend    []TeamUsageDailyPoint  `json:"daily_trend"`
+	TotalRequests int64                 `json:"total_requests"`
+	TotalCost     float64               `json:"total_cost"`
+	ActualCost    float64               `json:"actual_cost"`
+	TotalTokens   int64                 `json:"total_tokens"`
+	ByModel       []TeamUsageModelStat  `json:"by_model"`
+	DailyTrend    []TeamUsageDailyPoint `json:"daily_trend"`
 }
 
 type TeamUsageModelStat struct {
@@ -308,12 +308,12 @@ type TeamMemberUsageSummary struct {
 
 // TeamBalanceHoldSettlement 描述 Wave 2 多模态 balance_holds 在团队成员账本上结算/释放后的结果。
 type TeamBalanceHoldSettlement struct {
-	TeamMemberStatus      string
-	NewAvailableBalance   float64
-	NewFrozenBalance      float64
-	OwnerRefundAmount     float64
+	TeamMemberStatus       string
+	NewAvailableBalance    float64
+	NewFrozenBalance       float64
+	OwnerRefundAmount      float64
 	OwnerAbsorbedOverdraft float64
-	FinalizedLeave        bool
+	FinalizedLeave         bool
 }
 
 // TeamBalanceHoldHook 暴露给 Wave 2 多模态异步任务预冻结/结算/释放直接复用的事务级钩子。

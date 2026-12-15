@@ -80,7 +80,9 @@ func (r *stubCollabRepo) ListUsersSummaryByIDs(_ context.Context, userIDs []int6
 func (r *stubCollabRepo) ListAuthorizedPeerUserIDs(_ context.Context, _ int64) ([]int64, []int64, error) {
 	return []int64{2}, nil, nil
 }
-func (r *stubCollabRepo) CreateInboxItem(_ context.Context, _ *CollabInboxItemRecord) error { return nil }
+func (r *stubCollabRepo) CreateInboxItem(_ context.Context, _ *CollabInboxItemRecord) error {
+	return nil
+}
 func (r *stubCollabRepo) ListInboxItems(_ context.Context, _ int64, _ string, _ int) ([]CollabInboxItemRecord, error) {
 	return nil, nil
 }
@@ -784,8 +786,8 @@ func TestTeamServicePublishesRealtimeSignals(t *testing.T) {
 
 func TestCollabUnshareLibraryAndContacts(t *testing.T) {
 	repo := &stubCollabRepo{
-		ownerUserID:  1,
-		grantVersion: 3,
+		ownerUserID:   1,
+		grantVersion:  3,
 		onlineDevices: map[int64][]UserDeviceRecord{
 			// 仅用户 2 离线，模拟离线联系人也出现在 contacts 中
 		},

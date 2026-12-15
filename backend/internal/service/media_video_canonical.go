@@ -29,59 +29,59 @@ var refPlaceholderRegex = regexp.MustCompile(`\{\{\s*ref\s+(\d+)\s*\}\}`)
 // UnifiedVideoRequest 描述 POST /v1/videos 与 POST /v1/videos/generations 的扁平下游标准请求体，
 // 同时兼容部分嵌套字段与常见别名以便外部调用方与桌面端统一接入。
 type UnifiedVideoRequest struct {
-	Model          string         `json:"model"`
-	ClientTaskID   string         `json:"client_task_id,omitempty"`
-	TaskType       string         `json:"task_type,omitempty"`
-	Action         string         `json:"action,omitempty"`
-	Prompt         string         `json:"prompt"`
-	NegativePrompt string         `json:"negative_prompt,omitempty"`
-	Resolution     string         `json:"resolution,omitempty"`
-	Ratio          string         `json:"ratio,omitempty"`
-	AspectRatio    string         `json:"aspect_ratio,omitempty"`
-	Duration       *int           `json:"duration,omitempty"`
-	Seconds        *int           `json:"seconds,omitempty"`
-	GenerateAudio  *bool          `json:"generate_audio,omitempty"`
-	Audio          *bool          `json:"audio,omitempty"`
-	CameraFixed    *bool          `json:"camera_fixed,omitempty"`
-	Seed           *int64         `json:"seed,omitempty"`
-	Watermark      *bool          `json:"watermark,omitempty"`
-	FirstFrame     string         `json:"first_frame,omitempty"`
-	LastFrame      string         `json:"last_frame,omitempty"`
-	Images         []string       `json:"images,omitempty"`
-	Videos         []string       `json:"videos,omitempty"`
-	Audios         []string       `json:"audios,omitempty"`
-	ReferenceOrder []any          `json:"reference_order,omitempty"`
-	InputMeta      map[string]any `json:"input_meta,omitempty"`
-	Params         map[string]any `json:"params,omitempty"`
+	Model          string          `json:"model"`
+	ClientTaskID   string          `json:"client_task_id,omitempty"`
+	TaskType       string          `json:"task_type,omitempty"`
+	Action         string          `json:"action,omitempty"`
+	Prompt         string          `json:"prompt"`
+	NegativePrompt string          `json:"negative_prompt,omitempty"`
+	Resolution     string          `json:"resolution,omitempty"`
+	Ratio          string          `json:"ratio,omitempty"`
+	AspectRatio    string          `json:"aspect_ratio,omitempty"`
+	Duration       *int            `json:"duration,omitempty"`
+	Seconds        *int            `json:"seconds,omitempty"`
+	GenerateAudio  *bool           `json:"generate_audio,omitempty"`
+	Audio          *bool           `json:"audio,omitempty"`
+	CameraFixed    *bool           `json:"camera_fixed,omitempty"`
+	Seed           *int64          `json:"seed,omitempty"`
+	Watermark      *bool           `json:"watermark,omitempty"`
+	FirstFrame     string          `json:"first_frame,omitempty"`
+	LastFrame      string          `json:"last_frame,omitempty"`
+	Images         []string        `json:"images,omitempty"`
+	Videos         []string        `json:"videos,omitempty"`
+	Audios         []string        `json:"audios,omitempty"`
+	ReferenceOrder []any           `json:"reference_order,omitempty"`
+	InputMeta      map[string]any  `json:"input_meta,omitempty"`
+	Params         map[string]any  `json:"params,omitempty"`
 	Input          *MediaTaskInput `json:"input,omitempty"`
 }
 
 // UnifiedVideoJobSpec 是经过严格规范化、SSRF 校验与跨模型预处理后的标准视频任务中间表示。
 type UnifiedVideoJobSpec struct {
-	TaskID             string
-	LogicalModel       string
-	UpstreamModel      string
-	TaskType           string // "auto" | "reference" | "edit" | "extend"
-	Prompt             string // 原始提示词
-	TranslatedPrompt   string // 已将 {{ref N}} 翻译为 @图K / @视频K / @音频K 的最终提示词
-	NegativePrompt     string
-	Resolution         string // 小写：480p / 720p / 1080p / 4k
-	Ratio              string // 16:9 / 9:16 / 1:1 / 4:3 / 3:4 / 21:9 / adaptive
-	Duration           int    // <=0 表示未显式指定或请求 -1（由适配器规则处理）
-	DurationExplicit   bool
-	GenerateAudio      *bool
-	CameraFixed        *bool
-	Seed               *int64
-	Watermark          *bool
-	FirstFrameURL      string
-	LastFrameURL       string
-	ImageURLs          []string
-	VideoURLs          []string
-	AudioURLs          []string
-	ReferenceOrder     []any
+	TaskID              string
+	LogicalModel        string
+	UpstreamModel       string
+	TaskType            string // "auto" | "reference" | "edit" | "extend"
+	Prompt              string // 原始提示词
+	TranslatedPrompt    string // 已将 {{ref N}} 翻译为 @图K / @视频K / @音频K 的最终提示词
+	NegativePrompt      string
+	Resolution          string // 小写：480p / 720p / 1080p / 4k
+	Ratio               string // 16:9 / 9:16 / 1:1 / 4:3 / 3:4 / 21:9 / adaptive
+	Duration            int    // <=0 表示未显式指定或请求 -1（由适配器规则处理）
+	DurationExplicit    bool
+	GenerateAudio       *bool
+	CameraFixed         *bool
+	Seed                *int64
+	Watermark           *bool
+	FirstFrameURL       string
+	LastFrameURL        string
+	ImageURLs           []string
+	VideoURLs           []string
+	AudioURLs           []string
+	ReferenceOrder      []any
 	InputVideoDurations []float64
-	InputMeta          map[string]any
-	IdempotencyKey     string
+	InputMeta           map[string]any
+	IdempotencyKey      string
 }
 
 // PublicImageItem 对齐下游 images[] 快捷项（含图层元数据）。

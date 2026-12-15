@@ -53,27 +53,27 @@ type ImageAdminModelCatalogItem struct {
 
 // BuiltinImageModelSpec 描述内置标准图片逻辑模型的完整规格、约束与像素分档定价。
 type BuiltinImageModelSpec struct {
-	ID                 string
-	Label              string
-	Family             string
-	Description        string
-	BillingMode        string
-	Currency           string
-	DefaultSize        string
-	Resolutions        []string
-	Ratios             []string
-	MaxRefImages       int
-	SupportsLayer      bool
-	LayerMaxCountMin   int
-	LayerMaxCountMax   int
-	MinPixels          int
-	Tier1KMaxPixels    int
-	MaxPixels          int
-	RefImagePrice      float64
-	Tier1KPrice        float64
-	Tier2KPrice        float64
-	PricingSummary     string
-	SupportedAdapters  []string
+	ID                string
+	Label             string
+	Family            string
+	Description       string
+	BillingMode       string
+	Currency          string
+	DefaultSize       string
+	Resolutions       []string
+	Ratios            []string
+	MaxRefImages      int
+	SupportsLayer     bool
+	LayerMaxCountMin  int
+	LayerMaxCountMax  int
+	MinPixels         int
+	Tier1KMaxPixels   int
+	MaxPixels         int
+	RefImagePrice     float64
+	Tier1KPrice       float64
+	Tier2KPrice       float64
+	PricingSummary    string
+	SupportedAdapters []string
 }
 
 type imageDimensions struct {

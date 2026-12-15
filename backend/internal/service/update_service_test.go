@@ -28,11 +28,11 @@ func (s *updateServiceCacheStub) SetUpdateInfo(_ context.Context, data string, _
 }
 
 type updateServiceGitHubClientStub struct {
-	release           *GitHubRelease
-	recentReleases    []*GitHubRelease
-	recentErr         error
-	fetchLatestCalls  int
-	fetchRecentCalls  int
+	release          *GitHubRelease
+	recentReleases   []*GitHubRelease
+	recentErr        error
+	fetchLatestCalls int
+	fetchRecentCalls int
 }
 
 func (s *updateServiceGitHubClientStub) FetchLatestRelease(context.Context, string) (*GitHubRelease, error) {

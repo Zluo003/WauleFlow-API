@@ -43,21 +43,21 @@ type VideoDurationResolutionRule struct {
 
 // CatalogMediaModel 描述脱敏后的可用多模态模型及能力标志（含 supports_reference_order / supports_retake）。
 type CatalogMediaModel struct {
-	ID                     string                          `json:"id"`
-	Label                  string                          `json:"label"`
-	Modality               string                          `json:"modality"` // "image" | "video" | "audio"
-	SupportsPrice          bool                            `json:"supports_price"`
-	SupportsReferenceOrder bool                            `json:"supports_reference_order"`
-	SupportsRetake         bool                            `json:"supports_retake"`
-	ImageSizes             []string                        `json:"image_sizes,omitempty"`
-	ImageRatios            []string                        `json:"image_ratios,omitempty"`
-	DurationResolutionMap  []VideoDurationResolutionRule   `json:"duration_resolution_map,omitempty"`
-	Mode                   any                             `json:"mode,omitempty"`
-	Audio                  any                             `json:"audio,omitempty"`
-	Voices                 []any                           `json:"voices,omitempty"`
-	Rules                  []map[string]any                `json:"rules,omitempty"`
-	Description            string                          `json:"description,omitempty"`
-	PricingSummary         string                          `json:"pricing_summary,omitempty"`
+	ID                     string                        `json:"id"`
+	Label                  string                        `json:"label"`
+	Modality               string                        `json:"modality"` // "image" | "video" | "audio"
+	SupportsPrice          bool                          `json:"supports_price"`
+	SupportsReferenceOrder bool                          `json:"supports_reference_order"`
+	SupportsRetake         bool                          `json:"supports_retake"`
+	ImageSizes             []string                      `json:"image_sizes,omitempty"`
+	ImageRatios            []string                      `json:"image_ratios,omitempty"`
+	DurationResolutionMap  []VideoDurationResolutionRule `json:"duration_resolution_map,omitempty"`
+	Mode                   any                           `json:"mode,omitempty"`
+	Audio                  any                           `json:"audio,omitempty"`
+	Voices                 []any                         `json:"voices,omitempty"`
+	Rules                  []map[string]any              `json:"rules,omitempty"`
+	Description            string                        `json:"description,omitempty"`
+	PricingSummary         string                        `json:"pricing_summary,omitempty"`
 }
 
 // AppCatalogResponse 是 GET /v1/app/catalog 脱敏响应结构。
@@ -129,21 +129,21 @@ type MediaTaskOutput struct {
 
 // MediaProviderSubmitRequest 传递给具体上游媒体驱动的标准化提交参数（已替换成短期 Relay 预签名 URL）。
 type MediaProviderSubmitRequest struct {
-	TaskID           string
-	Modality         string
-	Action           string
-	Model            string
-	Prompt           string
-	NegativePrompt   string
-	InputURLs        []string
-	FirstFrameURL    string
-	LastFrameURL     string
-	MaskURL          string
-	VideoURLs        []string
-	AudioURLs        []string
-	ReferenceOrder   []any
-	Params           map[string]any
-	WebhookURL       string
+	TaskID         string
+	Modality       string
+	Action         string
+	Model          string
+	Prompt         string
+	NegativePrompt string
+	InputURLs      []string
+	FirstFrameURL  string
+	LastFrameURL   string
+	MaskURL        string
+	VideoURLs      []string
+	AudioURLs      []string
+	ReferenceOrder []any
+	Params         map[string]any
+	WebhookURL     string
 }
 
 // MediaTaskUsage 描述多模态任务结算用量明细（覆盖视频 Token/按秒 与 图片像素分档）。
