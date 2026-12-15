@@ -25,7 +25,7 @@ services:
       context: ..
       dockerfile: Dockerfile
       args:
-        NPM_CONFIG_REGISTRY: ${NPM_CONFIG_REGISTRY:-https://registry.npmmirror.com}
+        NPM_CONFIG_REGISTRY: ${NPM_CONFIG_REGISTRY:-}
     container_name: wauleflow-api
     restart: unless-stopped
     security_opt:

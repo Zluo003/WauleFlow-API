@@ -9,8 +9,8 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 IMAGE_TAG="${IMAGE_TAG:-wauleflow-api:latest}"
 
 docker build -t "${IMAGE_TAG}" \
-    --build-arg GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" \
-    --build-arg GOSUMDB="${GOSUMDB:-sum.golang.google.cn}" \
-    --build-arg NPM_CONFIG_REGISTRY="${NPM_CONFIG_REGISTRY:-https://registry.npmmirror.com}" \
+    --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
+    --build-arg GOSUMDB="${GOSUMDB:-sum.golang.org}" \
+    --build-arg NPM_CONFIG_REGISTRY="${NPM_CONFIG_REGISTRY:-}" \
     -f "${REPO_ROOT}/Dockerfile" \
     "${REPO_ROOT}"
