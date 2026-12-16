@@ -1314,6 +1314,43 @@ func (s *ClientReleaseService) SetActiveRelease(ctx context.Context, target, rel
 	return targetCat, nil
 }
 
+// DeleteRelease 删除指定平台下非当前生效的过期历史版本记录（仅移除目录记录，不删除底层 OSS 对象）。
+func (s *ClientReleaseService) DeleteRelease(ctx context.Context, target, releaseID string) (*ClientTargetCatalog, error) {
+	spec, ok := supportedClientTargets[strings.TrimSpace(target)]
+	if !ok {
+		return nil, clientReleaseBadRequest("unsupported client target")
+	}
+	cleanID := strings.TrimSpace(releaseID)
+	if cleanID == "" {
+		return nil, clientReleaseBadRequest("release_id is required")
+	}
+	cat, err := s.loadCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	targetCat := cat.Targets[spec.Target]
+	if targetCat.ActiveReleaseID != "" && cleanID == targetCat.ActiveReleaseID {
+		return nil, clientReleaseBadRequest("cannot delete active release; switch active release first")
+	}
+	filtered := make([]ClientReleaseRecord, 0, len(targetCat.Releases))
+	found := false
+	for _, rec := range targetCat.Releases {
+		if rec.ID == cleanID {
+			found = true
+			continue
+		}
+		filtered = append(filtered, rec)
+	}
+	if !found {
+		return nil, clientReleaseNotFound("release_id not found under target")
+	}
+	targetCat.Releases = filtered
+	if err := s.saveCatalog(ctx, cat); err != nil {
+		return nil, err
+	}
+	return targetCat, nil
+}
+
 // UpdateTargetToggles 更新指定平台的公开下载与自动升级开关。
 func (s *ClientReleaseService) UpdateTargetToggles(ctx context.Context, target string, downloadEnabled, updateEnabled bool) (*ClientTargetCatalog, error) {
 	spec, ok := supportedClientTargets[strings.TrimSpace(target)]

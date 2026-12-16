@@ -123,6 +123,7 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
+	applyGlobalPaymentLimits(limitsResp, cfg)
 	alipayMobilePrecreateDeepLink := false
 	if cfg.AlipayMobilePrecreateDeepLink {
 		alipayMobilePrecreateDeepLink, err = h.configService.UsesOfficialAlipayVisibleMethod(ctx)
@@ -183,6 +184,8 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		Methods:                       limitsResp.Methods,
 		GlobalMin:                     limitsResp.GlobalMin,
 		GlobalMax:                     limitsResp.GlobalMax,
+		MinAmount:                     cfg.MinAmount,
+		MaxAmount:                     cfg.MaxAmount,
 		Plans:                         planList,
 		BalanceDisabled:               cfg.BalanceDisabled,
 		BalanceRechargeMultiplier:     cfg.BalanceRechargeMultiplier,
@@ -207,6 +210,8 @@ type checkoutInfoResponse struct {
 	Methods                       map[string]service.MethodLimits `json:"methods"`
 	GlobalMin                     float64                         `json:"global_min"`
 	GlobalMax                     float64                         `json:"global_max"`
+	MinAmount                     float64                         `json:"min_amount"`
+	MaxAmount                     float64                         `json:"max_amount"`
 	Plans                         []checkoutPlan                  `json:"plans"`
 	BalanceDisabled               bool                            `json:"balance_disabled"`
 	BalanceRechargeMultiplier     float64                         `json:"balance_recharge_multiplier"`
@@ -268,15 +273,67 @@ func parseFeatures(raw string) []string {
 	return out
 }
 
-// GetLimits returns per-payment-type limits derived from enabled provider instances.
+// GetLimits returns per-payment-type limits derived from enabled provider instances
+// intersected with global payment_min_amount / payment_max_amount settings.
 // GET /api/v1/payment/limits
 func (h *PaymentHandler) GetLimits(c *gin.Context) {
-	resp, err := h.configService.GetAvailableMethodLimits(c.Request.Context())
+	ctx := c.Request.Context()
+	resp, err := h.configService.GetAvailableMethodLimits(ctx)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
+	if cfg, cfgErr := h.configService.GetPaymentConfig(ctx); cfgErr == nil && cfg != nil {
+		applyGlobalPaymentLimits(resp, cfg)
+	}
 	response.Success(c, resp)
+}
+
+func intersectPositiveMin(a, b float64) float64 {
+	if a > 0 && b > 0 {
+		if a > b {
+			return a
+		}
+		return b
+	}
+	if a > 0 {
+		return a
+	}
+	if b > 0 {
+		return b
+	}
+	return 0
+}
+
+func intersectPositiveMax(a, b float64) float64 {
+	if a > 0 && b > 0 {
+		if a < b {
+			return a
+		}
+		return b
+	}
+	if a > 0 {
+		return a
+	}
+	if b > 0 {
+		return b
+	}
+	return 0
+}
+
+// applyGlobalPaymentLimits 将系统设置中的全局单笔限额（payment_min_amount / payment_max_amount）
+// 合并到渠道级和全局限额响应中，使客户端展示与下单校验（validateOrderInput）完全一致。
+func applyGlobalPaymentLimits(resp *service.MethodLimitsResponse, cfg *service.PaymentConfig) {
+	if resp == nil || cfg == nil {
+		return
+	}
+	for pt, ml := range resp.Methods {
+		ml.SingleMin = intersectPositiveMin(ml.SingleMin, cfg.MinAmount)
+		ml.SingleMax = intersectPositiveMax(ml.SingleMax, cfg.MaxAmount)
+		resp.Methods[pt] = ml
+	}
+	resp.GlobalMin = intersectPositiveMin(resp.GlobalMin, cfg.MinAmount)
+	resp.GlobalMax = intersectPositiveMax(resp.GlobalMax, cfg.MaxAmount)
 }
 
 // CreateOrderRequest is the request body for creating a payment order.

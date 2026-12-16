@@ -568,7 +568,7 @@
                 版本历史与回滚管理
               </h3>
               <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                所有已发布版本的记录与 OSS 文件永久保留，可随时一键切换对外生效版本。
+                可一键切换对外生效版本，或删除不再需要的过期历史版本记录（当前生效版本不可删除；删除记录不清理底层 OSS 归档）。
               </p>
             </div>
             <div class="inline-flex rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
@@ -646,10 +646,19 @@
                   v-if="rec.id !== historyActiveReleaseId"
                   type="button"
                   class="btn btn-secondary text-xs"
-                  :disabled="activatingId === rec.id"
+                  :disabled="activatingId === rec.id || deletingId === rec.id"
                   @click="handleSetActiveRelease(rec.target, rec.id)"
                 >
                   {{ activatingId === rec.id ? '切换中...' : '设为生效版本' }}
+                </button>
+                <button
+                  v-if="rec.id !== historyActiveReleaseId"
+                  type="button"
+                  class="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-900/20"
+                  :disabled="activatingId === rec.id || deletingId === rec.id"
+                  @click="requestDeleteRelease(rec)"
+                >
+                  {{ deletingId === rec.id ? '删除中...' : '删除' }}
                 </button>
               </div>
             </div>
@@ -912,6 +921,17 @@
       </form>
     </div>
 
+    <ConfirmDialog
+      :show="Boolean(pendingDeleteRelease)"
+      title="删除过期历史版本"
+      :message="deleteConfirmMessage"
+      confirm-text="确认删除"
+      cancel-text="取消"
+      :danger="true"
+      @confirm="confirmDeleteRelease"
+      @cancel="pendingDeleteRelease = null"
+    />
+
     <TotpStepUpDialog :controller="ossStepUp" />
   </AppLayout>
 </template>
@@ -920,6 +940,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Toggle from '@/components/common/Toggle.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { isStepUpCancelled, useStepUp } from '@/composables/useStepUp'
 import { useAppStore } from '@/stores'
@@ -946,6 +967,8 @@ const loading = ref(true)
 const overview = ref<ClientReleaseAdminOverview | null>(null)
 const togglingTarget = ref<ClientTarget | null>(null)
 const activatingId = ref<string | null>(null)
+const deletingId = ref<string | null>(null)
+const pendingDeleteRelease = ref<ClientReleaseRecord | null>(null)
 const historyTarget = ref<ClientTarget>('macos-arm64')
 const publishCardRef = ref<HTMLElement | null>(null)
 
@@ -1035,6 +1058,13 @@ const historyReleases = computed<ClientReleaseRecord[]>(() => {
 
 const historyActiveReleaseId = computed(() => {
   return getTargetCatalog(historyTarget.value)?.active_release_id || ''
+})
+
+const deleteConfirmMessage = computed(() => {
+  const rec = pendingDeleteRelease.value
+  if (!rec) return ''
+  const hashPart = rec.hash ? `（hash: ${rec.hash}）` : ''
+  return `确认删除 ${rec.target} 的过期版本 v${rec.version}${hashPart} 吗？删除仅移除该历史版本记录，不影响当前生效版本，底层 OSS 文件将保留不物理删除。`
 })
 
 function getTargetCatalog(target: ClientTarget): ClientTargetCatalog | undefined {
@@ -1594,6 +1624,29 @@ async function handleSetActiveRelease(target: ClientTarget, releaseId: string): 
     appStore.showError(extractErrorMessage(error, '切换生效版本失败'))
   } finally {
     activatingId.value = null
+  }
+}
+
+function requestDeleteRelease(rec: ClientReleaseRecord): void {
+  if (rec.id === historyActiveReleaseId.value) return
+  pendingDeleteRelease.value = rec
+}
+
+async function confirmDeleteRelease(): Promise<void> {
+  const rec = pendingDeleteRelease.value
+  if (!rec) return
+  pendingDeleteRelease.value = null
+  deletingId.value = rec.id
+  try {
+    const updated = await adminAPI.clientReleases.deleteRelease(rec.target, rec.id)
+    if (overview.value?.targets) {
+      overview.value.targets[rec.target] = updated
+    }
+    appStore.showSuccess(`已删除过期版本 v${rec.version}`)
+  } catch (error) {
+    appStore.showError(extractErrorMessage(error, '删除过期版本失败'))
+  } finally {
+    deletingId.value = null
   }
 }
 

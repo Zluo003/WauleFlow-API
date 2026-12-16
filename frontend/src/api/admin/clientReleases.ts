@@ -472,6 +472,16 @@ export async function setActiveClientRelease(
   return data
 }
 
+export async function deleteClientRelease(
+  target: ClientTarget,
+  releaseId: string
+): Promise<ClientTargetCatalog> {
+  const { data } = await apiClient.delete<ClientTargetCatalog>(
+    `/admin/client-releases/targets/${encodeURIComponent(target)}/releases/${encodeURIComponent(releaseId)}`
+  )
+  return data
+}
+
 export async function updateClientTargetToggles(
   target: ClientTarget,
   payload: { download_enabled: boolean; update_enabled: boolean }
@@ -710,6 +720,7 @@ export const clientReleasesAPI = {
   uploadArtifact: uploadClientReleaseArtifact,
   publishRelease: publishClientRelease,
   setActiveRelease: setActiveClientRelease,
+  deleteRelease: deleteClientRelease,
   updateTargetToggles: updateClientTargetToggles,
   getPublicLatest: getPublicLatestClientReleases
 }

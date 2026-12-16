@@ -206,6 +206,22 @@ func (h *ClientReleaseAdminHandler) SetActiveRelease(c *gin.Context) {
 	response.Success(c, updated)
 }
 
+// DeleteRelease DELETE /api/v1/admin/client-releases/targets/:target/releases/:release_id
+func (h *ClientReleaseAdminHandler) DeleteRelease(c *gin.Context) {
+	if h == nil || h.service == nil {
+		response.BadRequest(c, "Client release service unavailable")
+		return
+	}
+	target := c.Param("target")
+	releaseID := c.Param("release_id")
+	updated, err := h.service.DeleteRelease(c.Request.Context(), target, releaseID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, updated)
+}
+
 type updateClientTargetTogglesRequest struct {
 	DownloadEnabled bool `json:"download_enabled"`
 	UpdateEnabled   bool `json:"update_enabled"`

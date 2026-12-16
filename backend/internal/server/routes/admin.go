@@ -165,6 +165,7 @@ func registerAdminClientReleaseRoutes(admin *gin.RouterGroup, h *handler.Handler
 		cr.PUT("/uploads/:session_id/parts/:part_number", h.Admin.ClientRelease.RelayUploadPart)
 		cr.POST("/uploads/:session_id/complete", h.Admin.ClientRelease.CompleteUpload)
 		cr.PUT("/targets/:target/active", h.Admin.ClientRelease.SetActiveRelease)
+		cr.DELETE("/targets/:target/releases/:release_id", h.Admin.ClientRelease.DeleteRelease)
 		cr.PUT("/targets/:target/toggles", h.Admin.ClientRelease.UpdateTargetToggles)
 	}
 }
