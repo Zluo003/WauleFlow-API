@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -20,9 +21,9 @@ type WebSearchEmulationConfig struct {
 	Providers []WebSearchProviderConfig `json:"providers"`
 }
 
-// WebSearchProviderConfig describes a single search provider (Brave, Tavily or Exa).
+// WebSearchProviderConfig describes a single search provider (Brave, Tavily, Exa or DeepSeek).
 type WebSearchProviderConfig struct {
-	Type             string `json:"type"`                    // websearch.ProviderTypeBrave | Tavily | Exa
+	Type             string `json:"type"`                    // websearch.ProviderTypeBrave | Tavily | Exa | DeepSeek
 	APIKey           string `json:"api_key,omitempty"`       // secret — omitted in API responses
 	APIKeyConfigured bool   `json:"api_key_configured"`      // read-only mask
 	QuotaLimit       *int64 `json:"quota_limit"`             // nil = unlimited, >0 = limited
@@ -37,9 +38,10 @@ type WebSearchProviderConfig struct {
 const maxWebSearchProviders = 10
 
 var validProviderTypes = map[string]bool{
-	websearch.ProviderTypeBrave:  true,
-	websearch.ProviderTypeTavily: true,
-	websearch.ProviderTypeExa:    true,
+	websearch.ProviderTypeBrave:    true,
+	websearch.ProviderTypeTavily:   true,
+	websearch.ProviderTypeExa:      true,
+	websearch.ProviderTypeDeepSeek: true,
 }
 
 func validateWebSearchConfig(cfg *WebSearchEmulationConfig) error {
@@ -271,6 +273,58 @@ type WebSearchTestResult struct {
 	Provider string                   `json:"provider"`
 	Results  []websearch.SearchResult `json:"results"`
 	Query    string                   `json:"query"`
+}
+
+// WebSearchClientResult holds the search result returned to authenticated desktop clients.
+type WebSearchClientResult struct {
+	Provider string                   `json:"provider"`
+	Query    string                   `json:"query"`
+	Results  []websearch.SearchResult `json:"results"`
+}
+
+const (
+	clientWebSearchDefaultMaxResults = 8
+	clientWebSearchMaxResultsCap     = 20
+	clientWebSearchTimeout           = 30 * time.Second
+)
+
+// ExecuteClientWebSearch executes a web search for an authenticated user via the global Manager.
+func (s *SettingService) ExecuteClientWebSearch(ctx context.Context, query string, maxResults int) (*WebSearchClientResult, error) {
+	trimmedQuery := strings.TrimSpace(query)
+	if trimmedQuery == "" {
+		return nil, infraerrors.BadRequest("WEB_SEARCH_EMPTY_QUERY", "搜索关键词不能为空")
+	}
+	if !s.IsWebSearchEmulationEnabled(ctx) {
+		return nil, infraerrors.ServiceUnavailable("WEB_SEARCH_NOT_CONFIGURED", "网关尚未启用联网搜索，请联系管理员在管理后台「系统设置」中配置搜索服务（如 DeepSeek API Key）")
+	}
+	mgr := getWebSearchManager()
+	if mgr == nil {
+		return nil, infraerrors.ServiceUnavailable("WEB_SEARCH_NOT_INITIALIZED", "网关联网搜索服务尚未初始化，请联系管理员检查系统设置")
+	}
+	if maxResults <= 0 {
+		maxResults = clientWebSearchDefaultMaxResults
+	}
+	if maxResults > clientWebSearchMaxResultsCap {
+		maxResults = clientWebSearchMaxResultsCap
+	}
+	searchCtx, cancel := context.WithTimeout(ctx, clientWebSearchTimeout)
+	defer cancel()
+	resp, providerName, err := mgr.SearchWithBestProvider(searchCtx, websearch.SearchRequest{
+		Query:      trimmedQuery,
+		MaxResults: maxResults,
+	})
+	if err != nil {
+		return nil, infraerrors.ServiceUnavailable("WEB_SEARCH_FAILED", fmt.Sprintf("网关联网搜索失败：%v", err))
+	}
+	results := resp.Results
+	if results == nil {
+		results = []websearch.SearchResult{}
+	}
+	return &WebSearchClientResult{
+		Provider: providerName,
+		Query:    resp.Query,
+		Results:  results,
+	}, nil
 }
 
 // TestWebSearch executes a test search using the currently configured Manager.

@@ -141,6 +141,11 @@ func RegisterUserRoutes(
 			announcements.POST("/:id/read", h.Announcement.MarkRead)
 		}
 
+		// 云端联网搜索（复用管理后台配置的搜索服务商，如 DeepSeek）
+		if h != nil && h.Setting != nil {
+			authenticated.POST("/web-search", h.Setting.WebSearch)
+		}
+
 		// 卡密兑换
 		redeem := authenticated.Group("/redeem")
 		{

@@ -5960,6 +5960,7 @@
                       <Select
                         v-model="provider.type"
                         :options="[
+                          { value: 'deepseek', label: 'DeepSeek' },
                           { value: 'brave', label: 'Brave Search' },
                           { value: 'tavily', label: 'Tavily' },
                           { value: 'exa', label: 'Exa' },
@@ -10394,8 +10395,17 @@ function removeWebSearchProvider(idx: number) {
 
 function addWebSearchProvider() {
   const idx = webSearchConfig.providers.length;
+  const usedTypes = new Set(webSearchConfig.providers.map((p) => p.type));
+  const candidateTypes: WebSearchProviderConfig["type"][] = [
+    "deepseek",
+    "brave",
+    "tavily",
+    "exa",
+  ];
+  const nextType =
+    candidateTypes.find((item) => !usedTypes.has(item)) ?? "deepseek";
   webSearchConfig.providers.push({
-    type: "brave",
+    type: nextType,
     api_key: "",
     api_key_configured: false,
     quota_limit: DEFAULT_WEB_SEARCH_QUOTA_LIMIT,

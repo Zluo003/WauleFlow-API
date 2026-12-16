@@ -129,6 +129,31 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 	})
 }
 
+type clientWebSearchRequest struct {
+	Query      string `json:"query"`
+	MaxResults int    `json:"max_results"`
+}
+
+// WebSearch 为已登录用户/桌面客户端执行云端联网搜索
+// POST /api/v1/web-search
+func (h *SettingHandler) WebSearch(c *gin.Context) {
+	if h.settingService == nil {
+		response.InternalError(c, "web search service is not configured")
+		return
+	}
+	var req clientWebSearchRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	result, err := h.settingService.ExecuteClientWebSearch(c.Request.Context(), req.Query, req.MaxResults)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
 // UnsubscribeNotificationEmail handles optional notification email opt-outs.
 // GET /api/v1/settings/email-unsubscribe?token=...
 func (h *SettingHandler) UnsubscribeNotificationEmail(c *gin.Context) {
