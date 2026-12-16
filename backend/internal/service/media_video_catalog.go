@@ -48,8 +48,8 @@ type VideoAdminModelCatalogItem struct {
 	SupportedAdapters []string `json:"supported_adapters"`
 }
 
-// MediaAccountCatalogResponse 对应 GET /api/v1/admin/media-accounts/catalog?modality=video|image 响应 data。
-// 顶层 adapters / models 随 modality 切换，同时始终附带 video_* 与 image_* 全量列表便于前端弹窗瞬切模态。
+// MediaAccountCatalogResponse 对应 GET /api/v1/admin/media-accounts/catalog?modality=video|image|audio 响应 data。
+// 顶层 adapters / models 随 modality 切换，同时始终附带 video_*、image_* 与 audio_* 全量列表便于前端弹窗瞬切模态。
 type MediaAccountCatalogResponse struct {
 	Adapters      any                          `json:"adapters"`
 	Models        any                          `json:"models"`
@@ -57,6 +57,8 @@ type MediaAccountCatalogResponse struct {
 	VideoModels   []VideoAdminModelCatalogItem `json:"video_models"`
 	ImageAdapters []ImageAdapterCatalogItem    `json:"image_adapters"`
 	ImageModels   []ImageAdminModelCatalogItem `json:"image_models"`
+	AudioAdapters []AudioAdapterCatalogItem    `json:"audio_adapters"`
+	AudioModels   []AudioAdminModelCatalogItem `json:"audio_models"`
 }
 
 // VideoTokenTierPrice 记录某个分辨率下不含/含参考视频的百万 Token 基准价（CNY/M）。
@@ -458,6 +460,7 @@ func GetMediaAccountAdminCatalogByModality(modality string) *MediaAccountCatalog
 	}
 
 	imageAdapters, imageModels := GetImageAdminCatalogItems()
+	audioAdapters, audioModels := GetAudioAdminCatalogItems()
 
 	resp := &MediaAccountCatalogResponse{
 		Adapters:      videoAdapters,
@@ -466,10 +469,16 @@ func GetMediaAccountAdminCatalogByModality(modality string) *MediaAccountCatalog
 		VideoModels:   videoModels,
 		ImageAdapters: imageAdapters,
 		ImageModels:   imageModels,
+		AudioAdapters: audioAdapters,
+		AudioModels:   audioModels,
 	}
-	if strings.EqualFold(strings.TrimSpace(modality), MediaModalityImage) {
+	switch strings.ToLower(strings.TrimSpace(modality)) {
+	case MediaModalityImage:
 		resp.Adapters = imageAdapters
 		resp.Models = imageModels
+	case MediaModalityAudio:
+		resp.Adapters = audioAdapters
+		resp.Models = audioModels
 	}
 	return resp
 }

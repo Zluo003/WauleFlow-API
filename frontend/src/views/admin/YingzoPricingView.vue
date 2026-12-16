@@ -629,6 +629,142 @@
             </div>
           </div>
         </div>
+
+        <!-- ==================== Section 4: 音频模型定价（元/秒） ==================== -->
+        <div v-show="activeSection === 'audio'" class="space-y-4">
+          <div class="card p-5">
+            <div class="flex flex-wrap items-end justify-between gap-4">
+              <div class="space-y-1">
+                <h3 class="text-base font-semibold text-gray-900 dark:text-white">
+                  音频模型定价（{{ activeTierLabel }} · 元/秒）
+                </h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  按实际输出音频时长向上取整整秒计费，提交时预冻结、完成后精准多退少补，失败/取消 100% 全额退款：
+                  <strong class="text-gray-700 dark:text-gray-200">无参考视频</strong>（文本朗读或未传视频的多模态配音/音色设计）；
+                  <strong class="text-gray-700 dark:text-gray-200">含参考视频</strong>（传入参考视频的多模态配音）。
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  v-model="newAudioModelId"
+                  type="text"
+                  class="input w-56 text-sm"
+                  placeholder="添加自定义音频模型 ID"
+                  @keyup.enter="handleAddAudioModel"
+                />
+                <button
+                  type="button"
+                  class="btn btn-secondary whitespace-nowrap text-sm"
+                  @click="handleAddAudioModel"
+                >
+                  + 添加音频模型
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-for="aud in filteredAudioModels"
+            :key="aud.id"
+            class="card overflow-hidden transition-opacity"
+            :class="!isModelEnabled('audio', aud.id) ? 'opacity-70' : ''"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-3.5 dark:border-dark-700">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
+                  {{ aud.label || aud.id }}
+                </h4>
+                <span class="rounded bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">
+                  {{ aud.id }}
+                </span>
+                <span
+                  v-if="aud.voice_count"
+                  class="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-700 dark:bg-sky-900/30 dark:text-sky-300"
+                >
+                  {{ aud.voice_count }} 个官方音色
+                </span>
+                <span
+                  v-if="aud.supports_voice_design"
+                  class="rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-medium text-violet-700 dark:bg-violet-900/30 dark:text-violet-300"
+                >
+                  音色设计 / 多模态配音
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span
+                  :class="[
+                    'text-xs font-medium',
+                    isModelEnabled('audio', aud.id)
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-gray-400 dark:text-gray-500'
+                  ]"
+                >
+                  {{ isModelEnabled('audio', aud.id) ? '已开启' : '已关闭（客户端不可用）' }}
+                </span>
+                <Toggle
+                  :model-value="isModelEnabled('audio', aud.id)"
+                  @update:model-value="setModelEnabled('audio', aud.id, $event)"
+                />
+              </div>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-gray-50 text-xs text-gray-500 dark:bg-dark-700/40 dark:text-gray-400">
+                  <tr>
+                    <th class="px-5 py-2.5">计费档位</th>
+                    <th class="px-4 py-2.5">单价（元 / 秒）</th>
+                    <th class="px-4 py-2.5">适用场景与示例参考（输出 15 秒）</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
+                  <tr>
+                    <td class="px-5 py-3 font-medium text-gray-900 dark:text-white">
+                      无参考视频（no_video）
+                    </td>
+                    <td class="px-4 py-3">
+                      <div class="relative max-w-[180px]">
+                        <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-gray-400">¥</span>
+                        <input
+                          :value="getAudioPrice(aud.id, 'no_video')"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          class="input pl-7 text-right font-mono text-sm"
+                          @input="setAudioPrice(aud.id, 'no_video', ($event.target as HTMLInputElement).value)"
+                        />
+                      </div>
+                    </td>
+                    <td class="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">
+                      文本朗读 / 音色设计 / 无视频配音 · 输出 15 秒：¥{{ (getAudioPrice(aud.id, 'no_video') * 15).toFixed(2) }}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="px-5 py-3 font-medium text-gray-900 dark:text-white">
+                      含参考视频（with_video）
+                    </td>
+                    <td class="px-4 py-3">
+                      <div class="relative max-w-[180px]">
+                        <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-gray-400">¥</span>
+                        <input
+                          :value="getAudioPrice(aud.id, 'with_video')"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          class="input pl-7 text-right font-mono text-sm"
+                          @input="setAudioPrice(aud.id, 'with_video', ($event.target as HTMLInputElement).value)"
+                        />
+                      </div>
+                    </td>
+                    <td class="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">
+                      多模态视频配音（带 video_urls）· 输出 15 秒：¥{{ (getAudioPrice(aud.id, 'with_video') * 15).toFixed(2) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </AppLayout>
@@ -641,6 +777,7 @@ import Toggle from '@/components/common/Toggle.vue'
 import { useAppStore } from '@/stores/app'
 import {
   adminAPI,
+  type YingzoAdminAudioModelItem,
   type YingzoAdminImageModelItem,
   type YingzoAdminLLMModelItem,
   type YingzoAdminVideoModelItem,
@@ -656,12 +793,13 @@ const loading = ref(true)
 const saving = ref(false)
 const dirty = ref(false)
 const activeTier = ref<YingzoTier>('yingzo')
-const activeSection = ref<'llm' | 'image' | 'video'>('llm')
+const activeSection = ref<'llm' | 'image' | 'video' | 'audio'>('llm')
 const searchQuery = ref('')
 const discountRatio = ref(0.85)
 const newLLMModelId = ref('')
 const newImageModelId = ref('')
 const newVideoModelId = ref('')
+const newAudioModelId = ref('')
 
 const allImageResolutions = ['1K', '2K', '4K', '8K']
 
@@ -674,7 +812,8 @@ const tierTabs: Array<{ value: YingzoTier; label: string; dotClass: string }> = 
 const emptyTierConfig = (): YingzoTierPricingConfig => ({
   llm: { default_multiplier: 1, model_multipliers: {} },
   images: {},
-  videos: {}
+  videos: {},
+  audios: {}
 })
 
 const config = ref<YingzoPricingConfig>({
@@ -688,13 +827,15 @@ const config = ref<YingzoPricingConfig>({
   disabled_models: {
     llm: [],
     images: [],
-    videos: []
+    videos: [],
+    audios: []
   }
 })
 
 const llmModels = ref<YingzoAdminLLMModelItem[]>([])
 const imageModels = ref<YingzoAdminImageModelItem[]>([])
 const videoModels = ref<YingzoAdminVideoModelItem[]>([])
+const audioModels = ref<YingzoAdminAudioModelItem[]>([])
 const tierGroups = ref<YingzoTierGroupMeta[]>([])
 
 const tierGroupIdMap = computed<Record<YingzoTier, number>>(() => {
@@ -723,10 +864,12 @@ const sectionTabs = computed(() => {
   const llmEnabledCount = llmModels.value.filter((m) => isModelEnabled('llm', m.id)).length
   const imgEnabledCount = imageModels.value.filter((m) => isModelEnabled('image', m.id)).length
   const vidEnabledCount = videoModels.value.filter((m) => isModelEnabled('video', m.id)).length
+  const audEnabledCount = audioModels.value.filter((m) => isModelEnabled('audio', m.id)).length
   return [
     { value: 'llm' as const, label: 'LLM 模型倍率', count: `${llmEnabledCount}/${llmModels.value.length}` },
     { value: 'image' as const, label: '图片模型（元/张）', count: `${imgEnabledCount}/${imageModels.value.length}` },
-    { value: 'video' as const, label: '视频模型（元/秒）', count: `${vidEnabledCount}/${videoModels.value.length}` }
+    { value: 'video' as const, label: '视频模型（元/秒）', count: `${vidEnabledCount}/${videoModels.value.length}` },
+    { value: 'audio' as const, label: '音频模型（元/秒）', count: `${audEnabledCount}/${audioModels.value.length}` }
   ]
 })
 
@@ -756,6 +899,14 @@ const filteredVideoModels = computed(() => {
   )
 })
 
+const filteredAudioModels = computed(() => {
+  const kw = normalizedSearch.value
+  if (!kw) return audioModels.value
+  return audioModels.value.filter(
+    (m) => m.id.toLowerCase().includes(kw) || (m.label || '').toLowerCase().includes(kw)
+  )
+})
+
 function formatCny6(val: number | undefined): string {
   if (val === undefined || !Number.isFinite(val)) return '-'
   const rounded = Math.round(val * 1_000_000) / 1_000_000
@@ -775,30 +926,48 @@ function normalizeModelKey(id: string): string {
   return id.trim().toLowerCase()
 }
 
-function getDisabledList(modality: 'llm' | 'image' | 'video'): string[] {
+function getDisabledList(modality: 'llm' | 'image' | 'video' | 'audio'): string[] {
   if (!config.value.disabled_models) {
-    config.value.disabled_models = { llm: [], images: [], videos: [] }
+    config.value.disabled_models = { llm: [], images: [], videos: [], audios: [] }
   }
-  const bucket = modality === 'llm' ? 'llm' : modality === 'image' ? 'images' : 'videos'
+  const bucket =
+    modality === 'llm'
+      ? 'llm'
+      : modality === 'image'
+        ? 'images'
+        : modality === 'video'
+          ? 'videos'
+          : 'audios'
   if (!Array.isArray(config.value.disabled_models[bucket])) {
     config.value.disabled_models[bucket] = []
   }
   return config.value.disabled_models[bucket]!
 }
 
-function isModelEnabled(modality: 'llm' | 'image' | 'video', modelId: string): boolean {
+function isModelEnabled(modality: 'llm' | 'image' | 'video' | 'audio', modelId: string): boolean {
   const key = normalizeModelKey(modelId)
   if (!key) return true
   return !getDisabledList(modality).includes(key)
 }
 
-function setModelEnabled(modality: 'llm' | 'image' | 'video', modelId: string, enabled: boolean) {
+function setModelEnabled(
+  modality: 'llm' | 'image' | 'video' | 'audio',
+  modelId: string,
+  enabled: boolean
+) {
   const key = normalizeModelKey(modelId)
   if (!key) return
   if (!config.value.disabled_models) {
-    config.value.disabled_models = { llm: [], images: [], videos: [] }
+    config.value.disabled_models = { llm: [], images: [], videos: [], audios: [] }
   }
-  const bucket = modality === 'llm' ? 'llm' : modality === 'image' ? 'images' : 'videos'
+  const bucket =
+    modality === 'llm'
+      ? 'llm'
+      : modality === 'image'
+        ? 'images'
+        : modality === 'video'
+          ? 'videos'
+          : 'audios'
   const current = Array.isArray(config.value.disabled_models[bucket]) ? config.value.disabled_models[bucket]! : []
   const next = enabled
     ? current.filter((item) => item !== key)
@@ -969,6 +1138,37 @@ function setVideoPrice(
   dirty.value = true
 }
 
+function ensureAudioEntry(modelId: string) {
+  const key = normalizeModelKey(modelId)
+  if (!currentTierConfig.value.audios) {
+    currentTierConfig.value.audios = {}
+  }
+  if (!currentTierConfig.value.audios[key]) {
+    currentTierConfig.value.audios[key] = {
+      no_video: getAudioPrice(modelId, 'no_video'),
+      with_video: getAudioPrice(modelId, 'with_video')
+    }
+  }
+  return currentTierConfig.value.audios[key]
+}
+
+function getAudioPrice(modelId: string, field: 'no_video' | 'with_video'): number {
+  const key = normalizeModelKey(modelId)
+  const cur = currentTierConfig.value.audios?.[key]?.[field]
+  if (typeof cur === 'number' && Number.isFinite(cur)) return cur
+  const fallback = config.value.tiers.yingzo?.audios?.[key]?.[field]
+  if (typeof fallback === 'number' && Number.isFinite(fallback)) return fallback
+  return field === 'with_video' ? 0.1 : 0.05
+}
+
+function setAudioPrice(modelId: string, field: 'no_video' | 'with_video', raw: string) {
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 0) return
+  const entry = ensureAudioEntry(modelId)
+  entry[field] = parsed
+  dirty.value = true
+}
+
 function handleAddLLMModel() {
   const id = newLLMModelId.value.trim()
   if (!id) return
@@ -1030,6 +1230,20 @@ function handleAddVideoModel() {
   dirty.value = true
 }
 
+function handleAddAudioModel() {
+  const id = newAudioModelId.value.trim().toLowerCase()
+  if (!id) return
+  if (!audioModels.value.some((m) => m.id.toLowerCase() === id)) {
+    audioModels.value.push({
+      id,
+      label: id
+    })
+  }
+  ensureAudioEntry(id)
+  newAudioModelId.value = ''
+  dirty.value = true
+}
+
 function roundPrice(v: number, digits = 4): number {
   const factor = Math.pow(10, digits)
   return Math.round(v * factor) / factor
@@ -1050,7 +1264,8 @@ function applyDiscountFromDefault() {
       model_multipliers: {}
     },
     images: {},
-    videos: {}
+    videos: {},
+    audios: {}
   }
   for (const [k, v] of Object.entries(base.llm.model_multipliers || {})) {
     target.llm.model_multipliers[k] = roundPrice(v * ratio, 4)
@@ -1076,6 +1291,12 @@ function applyDiscountFromDefault() {
     }
     target.videos[modelKey] = { resolution_prices: resPrices }
   }
+  for (const [modelKey, aud] of Object.entries(base.audios || {})) {
+    target.audios[modelKey] = {
+      no_video: roundPrice(aud.no_video * ratio, 4),
+      with_video: roundPrice(aud.with_video * ratio, 4)
+    }
+  }
   config.value.tiers[activeTier.value] = target
   dirty.value = true
   appStore.showSuccess(`已按 yingzo 默认档 × ${ratio} 填充 ${activeTierLabel.value}，请确认后点击「保存全部配置」`)
@@ -1095,7 +1316,8 @@ function hydrateConfig(raw: YingzoPricingConfig): YingzoPricingConfig {
         model_multipliers: { ...(src?.llm?.model_multipliers || {}) }
       },
       images: JSON.parse(JSON.stringify(src?.images || {})),
-      videos: JSON.parse(JSON.stringify(src?.videos || {}))
+      videos: JSON.parse(JSON.stringify(src?.videos || {})),
+      audios: JSON.parse(JSON.stringify(src?.audios || {}))
     }
   }
   return {
@@ -1106,7 +1328,8 @@ function hydrateConfig(raw: YingzoPricingConfig): YingzoPricingConfig {
     disabled_models: {
       llm: (raw?.disabled_models?.llm || []).map((id) => normalizeModelKey(id)).filter(Boolean),
       images: (raw?.disabled_models?.images || []).map((id) => normalizeModelKey(id)).filter(Boolean),
-      videos: (raw?.disabled_models?.videos || []).map((id) => normalizeModelKey(id)).filter(Boolean)
+      videos: (raw?.disabled_models?.videos || []).map((id) => normalizeModelKey(id)).filter(Boolean),
+      audios: (raw?.disabled_models?.audios || []).map((id) => normalizeModelKey(id)).filter(Boolean)
     }
   }
 }
@@ -1119,6 +1342,7 @@ async function loadData() {
     llmModels.value = res.llm_models || []
     imageModels.value = res.image_models || []
     videoModels.value = res.video_models || []
+    audioModels.value = res.audio_models || []
     tierGroups.value = res.tier_groups || []
     dirty.value = false
   } catch (error: unknown) {

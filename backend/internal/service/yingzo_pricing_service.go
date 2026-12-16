@@ -70,11 +70,18 @@ type YingzoVideoModelPricing struct {
 	ResolutionPrices map[string]YingzoVideoTierPrice `json:"resolution_prices"` // "480p" / "720p" / "1080p" / "4k"
 }
 
+// YingzoAudioModelPricing 描述单个音频模型在某个等级下的人民币按秒两档单价（无参考视频 / 含参考视频）。
+type YingzoAudioModelPricing struct {
+	NoVideo   float64 `json:"no_video"`
+	WithVideo float64 `json:"with_video"`
+}
+
 // YingzoTierPricingConfig 描述一个会员等级（yingzo / vip / svip）的完整价格配置。
 type YingzoTierPricingConfig struct {
 	LLM    YingzoLLMPricingConfig             `json:"llm"`
 	Images map[string]YingzoImageModelPricing `json:"images"`
 	Videos map[string]YingzoVideoModelPricing `json:"videos"`
+	Audios map[string]YingzoAudioModelPricing `json:"audios"`
 }
 
 // YingzoDisabledModels 记录在 WauleFlow 价格配置中心被关闭的模型列表（未在列表中的模型默认处于开启状态）。
@@ -82,6 +89,7 @@ type YingzoDisabledModels struct {
 	LLM    []string `json:"llm,omitempty"`
 	Images []string `json:"images,omitempty"`
 	Videos []string `json:"videos,omitempty"`
+	Audios []string `json:"audios,omitempty"`
 }
 
 // YingzoPricingConfig 是全站 WauleFlow 多等级模型价格配置（统一人民币 CNY 口径）。
@@ -122,6 +130,15 @@ type YingzoAdminVideoModelItem struct {
 	Resolutions []string `json:"resolutions"`
 }
 
+// YingzoAdminAudioModelItem 为管理端音频定价表提供模型元数据摘要。
+type YingzoAdminAudioModelItem struct {
+	ID                  string   `json:"id"`
+	Label               string   `json:"label"`
+	Scenarios           []string `json:"scenarios,omitempty"`
+	VoiceCount          int      `json:"voice_count,omitempty"`
+	SupportsVoiceDesign bool     `json:"supports_voice_design,omitempty"`
+}
+
 // YingzoTierGroupMeta 返回 yingzo / vip / svip 分组的 ID 元数据。
 type YingzoTierGroupMeta struct {
 	Tier    string `json:"tier"`
@@ -135,6 +152,7 @@ type YingzoAdminPricingResponse struct {
 	LLMModels   []YingzoAdminLLMModelItem   `json:"llm_models"`
 	ImageModels []YingzoAdminImageModelItem `json:"image_models"`
 	VideoModels []YingzoAdminVideoModelItem `json:"video_models"`
+	AudioModels []YingzoAdminAudioModelItem `json:"audio_models"`
 	TierGroups  []YingzoTierGroupMeta       `json:"tier_groups"`
 }
 
@@ -279,6 +297,23 @@ func (s *YingzoPricingService) IsVideoModelEnabled(ctx context.Context, modelID 
 	return !disabledModelMatches(cfg.DisabledModels.Videos, canonical, raw)
 }
 
+// IsAudioModelEnabled 判断指定音频模型在 WauleFlow 价格配置中是否处于开启状态。
+func (s *YingzoPricingService) IsAudioModelEnabled(ctx context.Context, modelID string) bool {
+	if s == nil {
+		return true
+	}
+	raw := normalizeYingzoLLMModelKey(modelID)
+	canonical := canonicalYingzoAudioModelKey(raw)
+	if raw == "" && canonical == "" {
+		return true
+	}
+	cfg := s.GetConfig(ctx)
+	if len(cfg.DisabledModels.Audios) == 0 {
+		return true
+	}
+	return !disabledModelMatches(cfg.DisabledModels.Audios, canonical, raw)
+}
+
 // IsModelEnabledForModality 按多模态类型判定指定模型是否开启。
 func (s *YingzoPricingService) IsModelEnabledForModality(ctx context.Context, modality, modelID string) bool {
 	if s == nil {
@@ -289,8 +324,10 @@ func (s *YingzoPricingService) IsModelEnabledForModality(ctx context.Context, mo
 		return s.IsImageModelEnabled(ctx, modelID)
 	case MediaModalityVideo:
 		return s.IsVideoModelEnabled(ctx, modelID)
+	case MediaModalityAudio:
+		return s.IsAudioModelEnabled(ctx, modelID)
 	default:
-		return s.IsLLMModelEnabled(ctx, modelID) && s.IsImageModelEnabled(ctx, modelID) && s.IsVideoModelEnabled(ctx, modelID)
+		return s.IsLLMModelEnabled(ctx, modelID) && s.IsImageModelEnabled(ctx, modelID) && s.IsVideoModelEnabled(ctx, modelID) && s.IsAudioModelEnabled(ctx, modelID)
 	}
 }
 
@@ -305,8 +342,10 @@ func (s *YingzoPricingService) IsModelEnabledForEndpoint(ctx context.Context, en
 		return s.IsImageModelEnabled(ctx, modelID)
 	case strings.Contains(lowerPath, "/videos") || strings.Contains(lowerPath, "/contents/generations/tasks"):
 		return s.IsVideoModelEnabled(ctx, modelID)
+	case strings.Contains(lowerPath, "/audio"):
+		return s.IsAudioModelEnabled(ctx, modelID)
 	default:
-		return s.IsLLMModelEnabled(ctx, modelID) && s.IsImageModelEnabled(ctx, modelID) && s.IsVideoModelEnabled(ctx, modelID)
+		return s.IsLLMModelEnabled(ctx, modelID) && s.IsImageModelEnabled(ctx, modelID) && s.IsVideoModelEnabled(ctx, modelID) && s.IsAudioModelEnabled(ctx, modelID)
 	}
 }
 
@@ -316,12 +355,12 @@ func (s *YingzoPricingService) FilterEnabledModelIDs(ctx context.Context, modelI
 		return modelIDs
 	}
 	cfg := s.GetConfig(ctx)
-	if len(cfg.DisabledModels.LLM) == 0 && len(cfg.DisabledModels.Images) == 0 && len(cfg.DisabledModels.Videos) == 0 {
+	if len(cfg.DisabledModels.LLM) == 0 && len(cfg.DisabledModels.Images) == 0 && len(cfg.DisabledModels.Videos) == 0 && len(cfg.DisabledModels.Audios) == 0 {
 		return modelIDs
 	}
 	filtered := make([]string, 0, len(modelIDs))
 	for _, id := range modelIDs {
-		if s.IsLLMModelEnabled(ctx, id) && s.IsImageModelEnabled(ctx, id) && s.IsVideoModelEnabled(ctx, id) {
+		if s.IsLLMModelEnabled(ctx, id) && s.IsImageModelEnabled(ctx, id) && s.IsVideoModelEnabled(ctx, id) && s.IsAudioModelEnabled(ctx, id) {
 			filtered = append(filtered, id)
 		}
 	}
@@ -427,6 +466,12 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 				},
 			},
 		},
+		Audios: map[string]YingzoAudioModelPricing{
+			AudioModelSeedAudio15: {
+				NoVideo:   SeedAudio15DefaultNoVideoPrice,
+				WithVideo: SeedAudio15DefaultWithVideoPrice,
+			},
+		},
 	}
 }
 
@@ -488,6 +533,7 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 			LLM:    normalizeYingzoDisabledList(src.DisabledModels.LLM, normalizeYingzoLLMModelKey),
 			Images: normalizeYingzoDisabledList(src.DisabledModels.Images, canonicalYingzoImageModelKey),
 			Videos: normalizeYingzoDisabledList(src.DisabledModels.Videos, canonicalYingzoVideoModelKey),
+			Audios: normalizeYingzoDisabledList(src.DisabledModels.Audios, canonicalYingzoAudioModelKey),
 		},
 	}
 	defaults := defaultYingzoTierPricingConfig()
@@ -555,6 +601,27 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 			}
 			videos[nk] = YingzoVideoModelPricing{ResolutionPrices: resMap}
 		}
+		audios := make(map[string]YingzoAudioModelPricing, len(rawTier.Audios))
+		for k, aud := range rawTier.Audios {
+			nk := canonicalYingzoAudioModelKey(k)
+			if nk == "" {
+				continue
+			}
+			nv := aud.NoVideo
+			wv := aud.WithVideo
+			if math.IsNaN(nv) || math.IsInf(nv, 0) || nv < 0 {
+				nv = 0
+			}
+			if math.IsNaN(wv) || math.IsInf(wv, 0) || wv < 0 {
+				wv = 0
+			}
+			audios[nk] = YingzoAudioModelPricing{NoVideo: nv, WithVideo: wv}
+		}
+		if len(audios) == 0 && len(defaults.Audios) > 0 {
+			for k, aud := range defaults.Audios {
+				audios[k] = aud
+			}
+		}
 		out.Tiers[tier] = YingzoTierPricingConfig{
 			LLM: YingzoLLMPricingConfig{
 				DefaultMultiplier: defMult,
@@ -562,6 +629,7 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 			},
 			Images: images,
 			Videos: videos,
+			Audios: audios,
 		}
 	}
 	return out
@@ -584,6 +652,17 @@ func canonicalYingzoVideoModelKey(raw string) string {
 		return ""
 	}
 	if spec, ok := GetBuiltinVideoModelSpec(trimmed); ok {
+		return spec.ID
+	}
+	return trimmed
+}
+
+func canonicalYingzoAudioModelKey(raw string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return ""
+	}
+	if spec, ok := GetBuiltinAudioModelSpec(trimmed); ok {
 		return spec.ID
 	}
 	return trimmed
@@ -676,6 +755,12 @@ func (s *YingzoPricingService) UpdateConfig(ctx context.Context, input YingzoPri
 					math.IsNaN(price.WithVideoRef) || math.IsInf(price.WithVideoRef, 0) || price.WithVideoRef < 0 {
 					return nil, infraerrors.BadRequest("INVALID_VIDEO_PRICE", fmt.Sprintf("tier %s video %s %s price must be >= 0", tier, model, res))
 				}
+			}
+		}
+		for model, aud := range tierCfg.Audios {
+			if math.IsNaN(aud.NoVideo) || math.IsInf(aud.NoVideo, 0) || aud.NoVideo < 0 ||
+				math.IsNaN(aud.WithVideo) || math.IsInf(aud.WithVideo, 0) || aud.WithVideo < 0 {
+				return nil, infraerrors.BadRequest("INVALID_AUDIO_PRICE", fmt.Sprintf("tier %s audio %s price must be >= 0", tier, model))
 			}
 		}
 	}
@@ -1408,6 +1493,110 @@ func (s *YingzoPricingService) SettleVideoActualCost(
 	return quote.EstimatedCost, usage
 }
 
+func (s *YingzoPricingService) resolveAudioModelPrice(cfg YingzoPricingConfig, tier, model string) YingzoAudioModelPricing {
+	t := NormalizeYingzoTier(tier)
+	key := canonicalYingzoAudioModelKey(model)
+	defaults := defaultYingzoTierPricingConfig()
+
+	if aud, ok := cfg.Tiers[t].Audios[key]; ok {
+		return aud
+	}
+	if t != YingzoTierDefault {
+		if aud, ok := cfg.Tiers[YingzoTierDefault].Audios[key]; ok {
+			return aud
+		}
+	}
+	if aud, ok := defaults.Audios[key]; ok {
+		return aud
+	}
+	return YingzoAudioModelPricing{
+		NoVideo:   SeedAudio15DefaultNoVideoPrice,
+		WithVideo: SeedAudio15DefaultWithVideoPrice,
+	}
+}
+
+// QuoteAudio 按生效等级与音频两档单价（no_video / with_video，单位元/秒）预估费用与预冻结额度。
+func (s *YingzoPricingService) QuoteAudio(
+	ctx context.Context,
+	tier, model, scenario string,
+	promptChars int,
+	hasRefVideo bool,
+	inputVideoDurations []float64,
+) (*MediaQuoteResponse, MediaTaskUsage) {
+	cfg := s.GetConfig(ctx)
+	priceTier := s.resolveAudioModelPrice(cfg, tier, model)
+	unitPrice := priceTier.NoVideo
+	tierLabel := "无参考视频"
+	if hasRefVideo {
+		unitPrice = priceTier.WithVideo
+		tierLabel = "含参考视频"
+	}
+	estSeconds := EstimateAudioDurationSeconds(scenario, promptChars, hasRefVideo, inputVideoDurations)
+	estimated := QuantizeUsageBillingAmount(float64(estSeconds) * unitPrice)
+	rule := fmt.Sprintf("按秒计费（%s）：预估 %d 秒 × ¥%.2f/秒（完成后按实际输出整秒多退少补）", tierLabel, estSeconds, unitPrice)
+
+	usage := MediaTaskUsage{
+		BillingMode:     AudioBillingModePerSecond,
+		DurationSeconds: estSeconds,
+		BillingSeconds:  estSeconds,
+		AudioCount:      1,
+		Currency:        "CNY",
+	}
+	return &MediaQuoteResponse{
+		Currency:      "CNY",
+		EstimatedCost: estimated,
+		HoldAmount:    estimated,
+		PricingRule:   rule,
+	}, usage
+}
+
+// SettleAudioActualCost 音频任务完成后严格按实际输出音频向上取整整秒与对应档位单价精准结算实付费用（多退少补）。
+func (s *YingzoPricingService) SettleAudioActualCost(
+	ctx context.Context,
+	tier, model string,
+	hasRefVideo bool,
+	outputDuration float64,
+	upstreamUsage *MediaTaskUsage,
+	fallbackSeconds int,
+) (float64, MediaTaskUsage) {
+	cfg := s.GetConfig(ctx)
+	priceTier := s.resolveAudioModelPrice(cfg, tier, model)
+	unitPrice := priceTier.NoVideo
+	if hasRefVideo {
+		unitPrice = priceTier.WithVideo
+	}
+	billingSec := ResolveAudioBillingSeconds(outputDuration, upstreamUsage, fallbackSeconds)
+	rawOutputDur := outputDuration
+	audioCount := 1
+	if upstreamUsage != nil {
+		if upstreamUsage.OutputAudioDuration > 0 {
+			rawOutputDur = upstreamUsage.OutputAudioDuration
+		}
+		if upstreamUsage.AudioCount > 0 {
+			audioCount = upstreamUsage.AudioCount
+		}
+	}
+	actual := QuantizeUsageBillingAmount(float64(billingSec) * unitPrice)
+	return actual, MediaTaskUsage{
+		BillingMode:         AudioBillingModePerSecond,
+		DurationSeconds:     billingSec,
+		OutputAudioDuration: math.Round(rawOutputDur*100) / 100,
+		BillingSeconds:      billingSec,
+		AudioCount:          audioCount,
+		Currency:            "CNY",
+	}
+}
+
+// BuildAudioPricingSummary 生成供客户端模型列表展示的人民币音频按秒两档计费摘要。
+func (s *YingzoPricingService) BuildAudioPricingSummary(ctx context.Context, tier, modelID string) string {
+	cfg := s.GetConfig(ctx)
+	p := s.resolveAudioModelPrice(cfg, tier, modelID)
+	if math.Abs(p.NoVideo-p.WithVideo) < 0.0001 {
+		return fmt.Sprintf("¥%.2f/秒", p.NoVideo)
+	}
+	return fmt.Sprintf("无参考视频: ¥%.2f/秒 · 含参考视频: ¥%.2f/秒", p.NoVideo, p.WithVideo)
+}
+
 // ResolveLLMChannelPricePerM 返回指定 LLM 模型在 yingzo 分组的渠道官方原价（元 / 百万 Token）。
 func (s *YingzoPricingService) ResolveLLMChannelPricePerM(
 	ctx context.Context,
@@ -1746,6 +1935,56 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 		addVideo(m, m, nil)
 	}
 
+	// 3) 聚合音频模型列表
+	audioSeen := make(map[string]YingzoAdminAudioModelItem)
+	addAudio := func(id, label string, scenarios []string, voiceCount int, supportsVoiceDesign bool) {
+		key := canonicalYingzoAudioModelKey(id)
+		if key == "" {
+			return
+		}
+		if existing, dup := audioSeen[key]; dup {
+			if len(existing.Scenarios) == 0 && len(scenarios) > 0 {
+				existing.Scenarios = copyVideoStrings(scenarios)
+			}
+			if existing.VoiceCount == 0 && voiceCount > 0 {
+				existing.VoiceCount = voiceCount
+			}
+			if supportsVoiceDesign {
+				existing.SupportsVoiceDesign = true
+			}
+			audioSeen[key] = existing
+			return
+		}
+		if label == "" {
+			label = lookupFriendlyModelLabel(key)
+		}
+		audioSeen[key] = YingzoAdminAudioModelItem{
+			ID:                  key,
+			Label:               label,
+			Scenarios:           copyVideoStrings(scenarios),
+			VoiceCount:          voiceCount,
+			SupportsVoiceDesign: supportsVoiceDesign,
+		}
+	}
+	for _, spec := range ListBuiltinAudioModelSpecs() {
+		addAudio(spec.ID, spec.Label, spec.Scenarios, len(spec.Voices), spec.SupportsVoiceDesign)
+	}
+	if s.mediaAccountSvc != nil {
+		if activeAuds, err := s.mediaAccountSvc.ListActiveCatalogAudioModels(ctx); err == nil {
+			for _, am := range activeAuds {
+				addAudio(am.ID, am.Label, am.Scenarios, len(am.Voices), am.SupportsVoiceDesign)
+			}
+		}
+	}
+	for _, tier := range orderedYingzoTiers {
+		for m := range cfg.Tiers[tier].Audios {
+			addAudio(m, lookupFriendlyModelLabel(m), nil, 0, false)
+		}
+	}
+	for _, m := range cfg.DisabledModels.Audios {
+		addAudio(m, lookupFriendlyModelLabel(m), nil, 0, false)
+	}
+
 	llmList := make([]YingzoAdminLLMModelItem, 0, len(llmSeen))
 	for _, item := range llmSeen {
 		llmList = append(llmList, item)
@@ -1786,6 +2025,26 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 		return vidList[i].ID < vidList[j].ID
 	})
 
+	audList := make([]YingzoAdminAudioModelItem, 0, len(audioSeen))
+	builtinAudioOrder := make(map[string]int, len(builtinAudioModelSpecs))
+	for idx, spec := range builtinAudioModelSpecs {
+		builtinAudioOrder[spec.ID] = idx
+	}
+	for _, item := range audioSeen {
+		audList = append(audList, item)
+	}
+	sort.Slice(audList, func(i, j int) bool {
+		oi, oki := builtinAudioOrder[audList[i].ID]
+		oj, okj := builtinAudioOrder[audList[j].ID]
+		if oki && okj {
+			return oi < oj
+		}
+		if oki != okj {
+			return oki
+		}
+		return audList[i].ID < audList[j].ID
+	})
+
 	yID, vID, svID := s.loadTierGroupIDs(ctx)
 	tierGroups := []YingzoTierGroupMeta{
 		{Tier: YingzoTierDefault, GroupID: yID, Name: YingzoTierDefault},
@@ -1798,6 +2057,7 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 		LLMModels:   llmList,
 		ImageModels: imgList,
 		VideoModels: vidList,
+		AudioModels: audList,
 		TierGroups:  tierGroups,
 	}, nil
 }

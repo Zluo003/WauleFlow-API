@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -342,6 +343,24 @@ func (s *MediaTaskService) IsUnifiedImageModel(ctx context.Context, model string
 	return false
 }
 
+// IsUnifiedAudioModel 判断请求的音频模型是否由统一音频目录/音频账号池或 MediaProviderRegistry 承接。
+func (s *MediaTaskService) IsUnifiedAudioModel(ctx context.Context, model string) bool {
+	m := strings.TrimSpace(model)
+	if m == "" {
+		return false
+	}
+	if IsBuiltinAudioModel(m) {
+		return true
+	}
+	if s != nil && s.mediaAccountSvc != nil && s.mediaAccountSvc.HasAudioModelConfigured(ctx, m) {
+		return true
+	}
+	if s != nil && s.registry != nil && s.registry.Resolve(MediaModalityAudio, m) != nil {
+		return true
+	}
+	return false
+}
+
 // StartWorkers 启动 MediaTaskWorker 与 MediaHoldRecoveryWorker。
 func (s *MediaTaskService) StartWorkers() {
 	if s == nil {
@@ -395,9 +414,10 @@ func (s *MediaTaskService) GetAppCatalogForAPIKey(ctx context.Context, apiKey *A
 	targetGroup := s.resolveCatalogTargetGroup(ctx, apiKey)
 	allowImageGen := GroupAllowsImageGeneration(targetGroup)
 
-	// 1) 优先从活跃可调度 media_accounts 动态聚合脱敏视频与图片模型目录（含分辨率并集与联动 rules）
+	// 1) 优先从活跃可调度 media_accounts 动态聚合脱敏视频、图片与音频模型目录（含分辨率并集与联动 rules）
 	seenVideo := make(map[string]struct{})
 	seenImage := make(map[string]struct{})
+	seenAudio := make(map[string]struct{})
 	if s.mediaAccountSvc != nil {
 		if activeVideoModels, err := s.mediaAccountSvc.ListActiveCatalogVideoModels(ctx); err == nil {
 			for _, vm := range activeVideoModels {
@@ -411,6 +431,12 @@ func (s *MediaTaskService) GetAppCatalogForAPIKey(ctx context.Context, apiKey *A
 					seenImage[strings.ToLower(im.ID)] = struct{}{}
 					resp.ImageModels = append(resp.ImageModels, im)
 				}
+			}
+		}
+		if activeAudioModels, err := s.mediaAccountSvc.ListActiveCatalogAudioModels(ctx); err == nil {
+			for _, am := range activeAudioModels {
+				seenAudio[strings.ToLower(am.ID)] = struct{}{}
+				resp.AudioModels = append(resp.AudioModels, am)
 			}
 		}
 	}
@@ -494,7 +520,10 @@ func (s *MediaTaskService) GetAppCatalogForAPIKey(ctx context.Context, apiKey *A
 					resp.VideoModels = append(resp.VideoModels, mm)
 				}
 			case MediaModalityAudio:
-				resp.AudioModels = append(resp.AudioModels, mm)
+				if _, dup := seenAudio[strings.ToLower(mm.ID)]; !dup {
+					seenAudio[strings.ToLower(mm.ID)] = struct{}{}
+					resp.AudioModels = append(resp.AudioModels, mm)
+				}
 			}
 		}
 	}
@@ -525,6 +554,14 @@ func (s *MediaTaskService) GetAppCatalogForAPIKey(ctx context.Context, apiKey *A
 				}
 			}
 			resp.VideoModels = enabledVideos
+
+			enabledAudios := make([]CatalogMediaModel, 0, len(resp.AudioModels))
+			for _, am := range resp.AudioModels {
+				if s.yingzoPricingSvc.IsAudioModelEnabled(ctx, am.ID) {
+					enabledAudios = append(enabledAudios, am)
+				}
+			}
+			resp.AudioModels = enabledAudios
 		}
 		tier := s.resolveEffectiveTierFromContext(ctx, apiKey)
 		resp.EffectiveTier = tier
@@ -570,6 +607,10 @@ func (s *MediaTaskService) GetAppCatalogForAPIKey(ctx context.Context, apiKey *A
 			}
 			vm.PricingSummary = s.yingzoPricingSvc.BuildVideoPricingSummary(ctx, tier, vm.ID, resList)
 		}
+		for i := range resp.AudioModels {
+			am := &resp.AudioModels[i]
+			am.PricingSummary = s.yingzoPricingSvc.BuildAudioPricingSummary(ctx, tier, am.ID)
+		}
 	}
 
 	return resp, nil
@@ -607,6 +648,23 @@ func (s *MediaTaskService) ListImageModelsForAPIKey(ctx context.Context, apiKey 
 		return []CatalogMediaModel{}, nil
 	}
 	return cat.ImageModels, nil
+}
+
+// ListAudioModels 返回脱敏后的活跃音频模型目录（供 GET /v1/audio/models 使用）。
+func (s *MediaTaskService) ListAudioModels(ctx context.Context) ([]CatalogMediaModel, error) {
+	return s.ListAudioModelsForAPIKey(ctx, nil)
+}
+
+// ListAudioModelsForAPIKey 按 APIKey 所属分组返回活跃音频模型目录。
+func (s *MediaTaskService) ListAudioModelsForAPIKey(ctx context.Context, apiKey *APIKey) ([]CatalogMediaModel, error) {
+	cat, err := s.GetAppCatalogForAPIKey(ctx, apiKey)
+	if err != nil {
+		return nil, err
+	}
+	if cat.AudioModels == nil {
+		return []CatalogMediaModel{}, nil
+	}
+	return cat.AudioModels, nil
 }
 
 func defaultModelsForPlatform(platform string) []CatalogTextModel {
@@ -733,6 +791,52 @@ func (s *MediaTaskService) Quote(ctx context.Context, req MediaQuoteRequest) (*M
 			}
 			effTier := s.resolveEffectiveTierFromContext(ctx, nil)
 			quote, _ := s.yingzoPricingSvc.QuoteVideo(ctx, effTier, model, res, dur, hasRefVideo, videoDurs)
+			return quote, nil
+		}
+	}
+	if modality == MediaModalityAudio {
+		if spec, ok := GetBuiltinAudioModelSpec(model); ok {
+			scenario := ExtractAudioScenario(req.Params, MediaTaskInput{}, req.InputMeta)
+			promptChars := intFromParams(req.InputMeta, "prompt_length", 0)
+			if promptChars <= 0 {
+				promptChars = intFromParams(req.InputMeta, "text_length", 0)
+			}
+			if promptChars <= 0 {
+				promptChars = utf8.RuneCountInString(strings.TrimSpace(stringFromParams(req.Params, "prompt")))
+			}
+			videoDurs := extractVideoDurationsFromInputMeta(req.InputMeta)
+			hasRefVideo := len(videoDurs) > 0 || intFromParams(req.InputMeta, "video_count", 0) > 0
+			if hasVidFlag, okFlag := optionalBoolFromParams(req.Params, "has_video"); okFlag && hasVidFlag {
+				hasRefVideo = true
+			}
+			if scenario == AudioScenarioTextReading {
+				hasRefVideo = false
+			}
+			if s.yingzoPricingSvc != nil {
+				effTier := s.resolveEffectiveTierFromContext(ctx, nil)
+				quote, _ := s.yingzoPricingSvc.QuoteAudio(ctx, effTier, spec.ID, scenario, promptChars, hasRefVideo, videoDurs)
+				return quote, nil
+			}
+			rateMult, pricingOverride := 1.0, map[string]any(nil)
+			if s.mediaAccountSvc != nil {
+				rateMult, pricingOverride = s.mediaAccountSvc.PreviewAudioAccountPricing(ctx, spec.ID)
+			}
+			quote, _ := CalculateBuiltinAudioQuote(spec, scenario, promptChars, hasRefVideo, videoDurs, rateMult, pricingOverride)
+			return quote, nil
+		}
+		if s.yingzoPricingSvc != nil && (s.registry.Resolve(modality, model) == nil || (s.mediaAccountSvc != nil && s.mediaAccountSvc.HasAudioModelConfigured(ctx, model))) {
+			scenario := ExtractAudioScenario(req.Params, MediaTaskInput{}, req.InputMeta)
+			promptChars := intFromParams(req.InputMeta, "prompt_length", 0)
+			if promptChars <= 0 {
+				promptChars = utf8.RuneCountInString(strings.TrimSpace(stringFromParams(req.Params, "prompt")))
+			}
+			videoDurs := extractVideoDurationsFromInputMeta(req.InputMeta)
+			hasRefVideo := len(videoDurs) > 0 || intFromParams(req.InputMeta, "video_count", 0) > 0
+			if scenario == AudioScenarioTextReading {
+				hasRefVideo = false
+			}
+			effTier := s.resolveEffectiveTierFromContext(ctx, nil)
+			quote, _ := s.yingzoPricingSvc.QuoteAudio(ctx, effTier, model, scenario, promptChars, hasRefVideo, videoDurs)
 			return quote, nil
 		}
 	}
@@ -889,6 +993,10 @@ func (s *MediaTaskService) CreateTask(
 		if err := ValidateUnifiedImageRequest(req, s.allowLoopbackURLs); err != nil {
 			return nil, err
 		}
+	case MediaModalityAudio:
+		if err := ValidateUnifiedAudioRequest(req, s.allowLoopbackURLs); err != nil {
+			return nil, err
+		}
 	default:
 		if err := validateMediaInputKeys(req.Input); err != nil {
 			return nil, err
@@ -925,6 +1033,35 @@ func (s *MediaTaskService) CreateTask(
 		refCount := len(collectImageReferenceKeys(req.Input))
 		if intFromParams(req.InputMeta, "image_count", 0) == 0 && refCount > 0 {
 			req.InputMeta["image_count"] = refCount
+		}
+		if len(req.InputMeta) > 0 {
+			normParams["_input_meta"] = req.InputMeta
+		}
+	case MediaModalityAudio:
+		if req.InputMeta == nil {
+			req.InputMeta = map[string]any{}
+		}
+		promptLen := utf8.RuneCountInString(strings.TrimSpace(req.Input.Prompt))
+		if promptLen > 0 && intFromParams(req.InputMeta, "prompt_length", 0) <= 0 {
+			req.InputMeta["prompt_length"] = promptLen
+		}
+		imgCount := len(collectAudioImageKeys(req.Input))
+		if intFromParams(req.InputMeta, "image_count", 0) == 0 && imgCount > 0 {
+			req.InputMeta["image_count"] = imgCount
+		}
+		audCount := len(compactNonEmptyStrings(req.Input.AudiosKeys))
+		if intFromParams(req.InputMeta, "audio_count", 0) == 0 && audCount > 0 {
+			req.InputMeta["audio_count"] = audCount
+		}
+		vidCount := len(compactNonEmptyStrings(req.Input.VideosKeys))
+		if intFromParams(req.InputMeta, "video_count", 0) == 0 && vidCount > 0 {
+			req.InputMeta["video_count"] = vidCount
+		}
+		if IsBuiltinAudioModel(model) || extractExplicitAudioScenario(normParams) != "" {
+			normParams["scenario"] = ExtractAudioScenario(normParams, req.Input, req.InputMeta)
+		}
+		if voiceID := ExtractAudioVoiceID(normParams); voiceID != "" {
+			normParams["voice_id"] = voiceID
 		}
 		if len(req.InputMeta) > 0 {
 			normParams["_input_meta"] = req.InputMeta
@@ -976,7 +1113,7 @@ func (s *MediaTaskService) CreateTask(
 	effectiveTier := s.resolveEffectiveTierFromContext(quoteCtx, nil)
 
 	taskIDPrefix := "mt_"
-	if modality == MediaModalityVideo || modality == MediaModalityImage {
+	if modality == MediaModalityVideo || modality == MediaModalityImage || modality == MediaModalityAudio {
 		taskIDPrefix = "med_"
 	}
 	holdAmount := quote.HoldAmount
@@ -1070,6 +1207,8 @@ func publicObjectTypeForModality(modality string) string {
 		return "video.task"
 	case MediaModalityImage:
 		return "image.task"
+	case MediaModalityAudio:
+		return "audio.task"
 	default:
 		return "media.task"
 	}
@@ -1402,6 +1541,12 @@ func (s *MediaTaskService) submitQueuedTask(ctx context.Context, task *MediaTask
 			}
 		}
 	}
+	if task.Modality == MediaModalityAudio && s.mediaAccountSvc != nil {
+		handled, err := s.submitAudioTaskViaAccountPool(ctx, task)
+		if handled {
+			return err
+		}
+	}
 
 	provider := s.registry.Resolve(task.Modality, task.Model)
 	if provider == nil {
@@ -1560,6 +1705,9 @@ func (s *MediaTaskService) pollRunningTask(ctx context.Context, task *MediaTaskR
 	if task.MediaAccountID != nil && *task.MediaAccountID > 0 && s.mediaAccountSvc != nil {
 		if task.Modality == MediaModalityImage {
 			return s.pollImageTaskViaLockedAccount(ctx, task)
+		}
+		if task.Modality == MediaModalityAudio {
+			return s.pollAudioTaskViaLockedAccount(ctx, task)
 		}
 		return s.pollVideoTaskViaLockedAccount(ctx, task)
 	}
@@ -2079,6 +2227,306 @@ func (s *MediaTaskService) resolveImageActualCost(
 	return cost
 }
 
+func (s *MediaTaskService) submitAudioTaskViaAccountPool(ctx context.Context, task *MediaTaskRecord) (bool, error) {
+	candidates, err := s.mediaAccountSvc.SelectAudioCandidates(ctx, task.Model)
+	if err != nil {
+		return true, s.failTaskAndRelease(ctx, task, "AUDIO_DISPATCH_ERROR", "failed to schedule audio generation task")
+	}
+	if len(candidates) == 0 {
+		if s.registry != nil && s.registry.Resolve(task.Modality, task.Model) != nil {
+			return false, nil
+		}
+		return true, s.failTaskAndRelease(ctx, task, "AUDIO_NO_AVAILABLE_ACCOUNT", "no available audio channel for model "+task.Model)
+	}
+
+	now := time.Now().UTC()
+	var lastErr error
+	for idx, cand := range candidates {
+		jobSpec, prepErr := BuildUnifiedAudioJobSpec(ctx, s.ossService, task, cand.UpstreamModel, s.allowLoopbackURLs)
+		if prepErr != nil {
+			return true, s.failTaskAndRelease(ctx, task, "PREPARE_INPUT_FAILED", prepErr.Error())
+		}
+		submitRes, submitErr := cand.Adapter.Submit(ctx, cand.Creds, jobSpec)
+		if submitErr != nil {
+			lastErr = submitErr
+			var upErr *UpstreamVideoError
+			if errors.As(submitErr, &upErr) {
+				s.mediaAccountSvc.RecordSubmitFailure(ctx, cand.Account.ID, upErr)
+				if upErr.ShouldFailover && idx < len(candidates)-1 {
+					_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
+						TaskID:    task.TaskID,
+						EventType: "failover",
+						Message:   fmt.Sprintf("audio account %d (%s) returned HTTP %d, failing over to next candidate", cand.Account.ID, cand.Account.AdapterType, upErr.HTTPStatus),
+						Payload: map[string]any{
+							"failed_account_id": cand.Account.ID,
+							"adapter_type":      cand.Account.AdapterType,
+							"http_status":       upErr.HTTPStatus,
+						},
+					})
+					continue
+				}
+				if !upErr.ShouldFailover {
+					return true, s.failTaskAndRelease(ctx, task, "INVALID_UPSTREAM_PARAMETERS", sanitizePublicUpstreamMessage(upErr))
+				}
+				continue
+			}
+			s.mediaAccountSvc.RecordSubmitFailure(ctx, cand.Account.ID, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadGateway,
+				Code:           "UPSTREAM_ERROR",
+				Message:        submitErr.Error(),
+				ShouldFailover: true,
+				ShouldCooldown: true,
+			})
+			continue
+		}
+
+		// 接单成功：锁定 media_account_id 用于后续轮询、音频转存与按秒精准结算
+		accID := cand.Account.ID
+		from := task.Status
+		task.MediaAccountID = &accID
+		task.AdapterType = cand.Account.AdapterType
+		task.UpstreamModel = cand.UpstreamModel
+		task.ProviderName = cand.Account.AdapterType
+		task.UpstreamTaskID = submitRes.UpstreamTaskID
+		task.StartedAt = &now
+		s.mediaAccountSvc.RecordSubmitSuccess(ctx, accID)
+
+		if submitRes.Status == MediaTaskStatusSucceeded {
+			blobs, dlErr := s.fetchAudioOutputsForPersistence(ctx, task, cand.Creds, cand.Adapter, &MediaProviderPollResult{Outputs: submitRes.Outputs})
+			if dlErr != nil {
+				return true, s.failTaskAndRelease(ctx, task, "AUDIO_PERSIST_FAILED", "failed to download generated audio output")
+			}
+			actualCost := s.resolveAudioActualCost(ctx, task, &cand.Account, submitRes.Usage, blobs)
+			return true, s.persistOutputsAndSettle(ctx, task, blobs, actualCost)
+		}
+
+		nextPoll := now.Add(3 * time.Second)
+		task.Status = MediaTaskStatusSubmitted
+		task.NextPollAt = &nextPoll
+		if err := s.repo.UpdateTaskState(ctx, task); err != nil {
+			return true, err
+		}
+		_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
+			TaskID:     task.TaskID,
+			EventType:  "submitted",
+			FromStatus: from,
+			ToStatus:   task.Status,
+			Message:    fmt.Sprintf("submitted via audio account %d (%s)", accID, cand.Account.AdapterType),
+			Payload: map[string]any{
+				"media_account_id": accID,
+				"adapter_type":     cand.Account.AdapterType,
+				"upstream_model":   cand.UpstreamModel,
+				"upstream_task_id": submitRes.UpstreamTaskID,
+			},
+		})
+		s.recordTaskRunningUsage(ctx, task)
+		return true, nil
+	}
+
+	errCode := "AUDIO_UPSTREAM_UNAVAILABLE"
+	errMsg := "all upstream audio channels are temporarily unavailable, please retry later"
+	var upErr *UpstreamVideoError
+	if errors.As(lastErr, &upErr) && upErr.HTTPStatus == http.StatusBadRequest {
+		errCode = "INVALID_UPSTREAM_PARAMETERS"
+		errMsg = sanitizePublicUpstreamMessage(upErr)
+	}
+	return true, s.failTaskAndRelease(ctx, task, errCode, errMsg)
+}
+
+func (s *MediaTaskService) pollAudioTaskViaLockedAccount(ctx context.Context, task *MediaTaskRecord) error {
+	acc, creds, adapter, err := s.mediaAccountSvc.GetAudioCredentialsByAccountID(ctx, *task.MediaAccountID)
+	if err != nil || adapter == nil {
+		return s.failTaskAndRelease(ctx, task, "AUDIO_ACCOUNT_UNAVAILABLE", "assigned audio channel is no longer available")
+	}
+
+	poll, err := adapter.Poll(ctx, creds, task.UpstreamTaskID, nil)
+	if err != nil {
+		var upErr *UpstreamVideoError
+		if errors.As(err, &upErr) && !upErr.Transient && upErr.HTTPStatus >= 400 && upErr.HTTPStatus < 500 && upErr.HTTPStatus != http.StatusTooManyRequests {
+			return s.failTaskAndRelease(ctx, task, "UPSTREAM_POLL_FAILED", sanitizePublicUpstreamMessage(upErr))
+		}
+		return s.schedulePollBackoff(ctx, task, 0)
+	}
+	if poll == nil {
+		return s.schedulePollBackoff(ctx, task, 0)
+	}
+	if poll.TransientRetry {
+		return s.schedulePollBackoff(ctx, task, poll.RetryAfterSeconds)
+	}
+
+	switch poll.Status {
+	case MediaTaskStatusSucceeded:
+		blobs, dlErr := s.fetchAudioOutputsForPersistence(ctx, task, creds, adapter, poll)
+		if dlErr != nil {
+			var upErr *UpstreamVideoError
+			if errors.As(dlErr, &upErr) && upErr.Transient && task.RetryCount < 6 {
+				return s.schedulePollBackoff(ctx, task, upErr.RetryAfterSeconds)
+			}
+			return s.failTaskAndRelease(ctx, task, "AUDIO_PERSIST_FAILED", "failed to download generated audio output")
+		}
+		actualCost := s.resolveAudioActualCost(ctx, task, acc, poll.Usage, blobs)
+		return s.persistOutputsAndSettle(ctx, task, blobs, actualCost)
+	case MediaTaskStatusFailed:
+		return s.failTaskAndRelease(ctx, task, "AUDIO_GENERATION_FAILED", sanitizePublicErrorText(poll.ErrorMessage, "audio generation failed"))
+	case MediaTaskStatusCancelled:
+		now := time.Now().UTC()
+		from := task.Status
+		task.Status = MediaTaskStatusCancelled
+		task.CompletedAt = &now
+		task.NextPollAt = nil
+		if err := s.repo.UpdateTaskState(ctx, task); err != nil {
+			return err
+		}
+		_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
+			TaskID:     task.TaskID,
+			EventType:  "cancelled",
+			FromStatus: from,
+			ToStatus:   MediaTaskStatusCancelled,
+			Message:    "upstream task cancelled",
+		})
+		if task.HoldID != "" {
+			_, _ = s.holdService.ReleaseBalanceHold(ctx, task.HoldID, BalanceHoldStatusReleased)
+		}
+		s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusCancelled, "TASK_CANCELLED", "上游任务已取消，预扣费用已全额退还")
+		return nil
+	default:
+		nextPoll := time.Now().UTC().Add(3 * time.Second)
+		task.Status = MediaTaskStatusRunning
+		if poll.Progress > task.Progress && poll.Progress <= 99 {
+			task.Progress = poll.Progress
+		}
+		task.NextPollAt = &nextPoll
+		return s.repo.UpdateTaskState(ctx, task)
+	}
+}
+
+func (s *MediaTaskService) fetchAudioOutputsForPersistence(
+	ctx context.Context,
+	task *MediaTaskRecord,
+	creds VideoAccountCredentials,
+	adapter AudioUpstreamAdapter,
+	poll *MediaProviderPollResult,
+) ([]MediaProviderOutputBlob, error) {
+	if !poll.NeedsContentDownload && len(poll.Outputs) > 0 {
+		out := make([]MediaProviderOutputBlob, 0, len(poll.Outputs))
+		for i, item := range poll.Outputs {
+			blob := item
+			if blob.Index == 0 && i > 0 {
+				blob.Index = i
+			}
+			if len(blob.Data) == 0 && strings.TrimSpace(blob.SourceURL) != "" {
+				// 成品音频 CDN 直链绝不附带供应商 API Key
+				data, mimeType, dlErr := downloadAudioBinary(ctx, s.httpClient, blob.SourceURL, "")
+				if dlErr == nil {
+					blob.Data = data
+					blob.MimeType = mimeType
+					blob.SourceURL = ""
+					out = append(out, blob)
+					continue
+				}
+				// 直链下载失败且为首条输出时，降级走带鉴权 + 跨域剥离的 /v1/audio/tasks/{id}/content
+				if i == 0 && adapter != nil {
+					data2, mime2, err2 := adapter.DownloadContent(ctx, creds, task.UpstreamTaskID)
+					if err2 == nil {
+						blob.Data = data2
+						blob.MimeType = mime2
+						blob.SourceURL = ""
+						out = append(out, blob)
+						continue
+					}
+					var dlUpErr *UpstreamVideoError
+					if errors.As(dlErr, &dlUpErr) && dlUpErr.Transient {
+						return nil, dlErr
+					}
+					return nil, err2
+				}
+				return nil, dlErr
+			}
+			out = append(out, blob)
+		}
+		return out, nil
+	}
+
+	data, mimeType, err := adapter.DownloadContent(ctx, creds, task.UpstreamTaskID)
+	if err != nil {
+		return nil, err
+	}
+	var durMS int64
+	if poll.Usage != nil && poll.Usage.OutputAudioDuration > 0 {
+		durMS = int64(math.Round(poll.Usage.OutputAudioDuration * 1000))
+	} else if poll.ActualDuration > 0 {
+		durMS = int64(poll.ActualDuration) * 1000
+	}
+	return []MediaProviderOutputBlob{{
+		Index:      0,
+		MimeType:   mimeType,
+		Data:       data,
+		DurationMS: durMS,
+	}}, nil
+}
+
+func (s *MediaTaskService) resolveAudioActualCost(
+	ctx context.Context,
+	task *MediaTaskRecord,
+	acc *MediaAccountRecord,
+	upstreamUsage *MediaTaskUsage,
+	blobs []MediaProviderOutputBlob,
+) float64 {
+	inputMeta := extractInputMetaFromParams(task.Params)
+	scenario := ExtractAudioScenario(task.Params, task.Input, inputMeta)
+	hasRefVideo := len(compactNonEmptyStrings(task.Input.VideosKeys)) > 0
+	if scenario == AudioScenarioTextReading {
+		hasRefVideo = false
+	}
+
+	outputDur := 0.0
+	if len(blobs) > 0 && blobs[0].DurationMS > 0 {
+		outputDur = float64(blobs[0].DurationMS) / 1000.0
+	}
+	if upstreamUsage != nil && upstreamUsage.OutputAudioDuration > 0 {
+		outputDur = upstreamUsage.OutputAudioDuration
+	}
+
+	promptChars := utf8.RuneCountInString(strings.TrimSpace(task.Input.Prompt))
+	videoDurs := extractVideoDurationsFromInputMeta(inputMeta)
+	fallbackSec := EstimateAudioDurationSeconds(scenario, promptChars, hasRefVideo, videoDurs)
+
+	if s.yingzoPricingSvc != nil {
+		tier := s.resolveEffectiveTierForTask(ctx, task)
+		cost, finalUsage := s.yingzoPricingSvc.SettleAudioActualCost(ctx, tier, task.Model, hasRefVideo, outputDur, upstreamUsage, fallbackSec)
+		if task.BillingMeta == nil {
+			task.BillingMeta = map[string]any{}
+		}
+		task.BillingMeta["billing_mode"] = finalUsage.BillingMode
+		task.BillingMeta["currency"] = "CNY"
+		task.BillingMeta["effective_tier"] = tier
+		task.BillingMeta["usage"] = finalUsage
+		return cost
+	}
+
+	spec, hasBuiltin := GetBuiltinAudioModelSpec(task.Model)
+	if !hasBuiltin {
+		return task.EstimatedCost
+	}
+	rateMult := 1.0
+	var pricingOverride map[string]any
+	if acc != nil {
+		if acc.RateMultiplier > 0 {
+			rateMult = acc.RateMultiplier
+		}
+		pricingOverride = acc.PricingOverride
+	}
+	cost, finalUsage := CalculateBuiltinAudioActualCost(spec, hasRefVideo, outputDur, upstreamUsage, fallbackSec, rateMult, pricingOverride)
+	if task.BillingMeta == nil {
+		task.BillingMeta = map[string]any{}
+	}
+	task.BillingMeta["billing_mode"] = finalUsage.BillingMode
+	task.BillingMeta["currency"] = finalUsage.Currency
+	task.BillingMeta["rate_multiplier"] = rateMult
+	task.BillingMeta["usage"] = finalUsage
+	return cost
+}
+
 func sanitizePublicUpstreamMessage(upErr *UpstreamVideoError) string {
 	if upErr == nil {
 		return "video generation request rejected"
@@ -2244,6 +2692,16 @@ func outputExtForMime(mimeType string) string {
 		return ".mp3"
 	case strings.HasPrefix(m, "audio/wav"):
 		return ".wav"
+	case strings.HasPrefix(m, "audio/ogg"):
+		return ".ogg"
+	case strings.HasPrefix(m, "audio/flac"):
+		return ".flac"
+	case strings.HasPrefix(m, "audio/aac"):
+		return ".aac"
+	case strings.HasPrefix(m, "audio/mp4"):
+		return ".m4a"
+	case strings.HasPrefix(m, "audio/webm"):
+		return ".webm"
 	default:
 		return ""
 	}
@@ -2649,6 +3107,8 @@ func buildMediaTaskUsageLogInput(
 		if dur > 0 {
 			videoDurationSeconds = &dur
 		}
+	case MediaModalityAudio:
+		billingMode = AudioBillingModePerSecond
 	}
 
 	return MediaUsageLogInput{

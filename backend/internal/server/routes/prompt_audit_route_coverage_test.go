@@ -54,6 +54,7 @@ func TestEveryGatewayPOSTRouteIsClassifiedForPromptAuditCoverage(t *testing.T) {
 		"/x_search":                 {"gateway_web_search.go"},
 		"/media/tasks":              {"media_gateway_handler.go"},
 		"/audio/speech":             {"media_gateway_handler.go"},
+		"/audio/generations":        {"media_gateway_handler.go"},
 	}
 	excluded := map[string]string{
 		"/messages/count_tokens":        "tokenization only; it does not execute a model request",
@@ -67,6 +68,8 @@ func TestEveryGatewayPOSTRouteIsClassifiedForPromptAuditCoverage(t *testing.T) {
 		"/videos/:request_id/cancel":    "control-plane video task cancellation with no user prompt",
 		"/images/quote":                 "image pricing quote estimation only; does not execute a model request",
 		"/images/tasks/:task_id/cancel": "control-plane image task cancellation with no user prompt",
+		"/audio/quote":                  "audio pricing quote estimation only; does not execute a model request",
+		"/audio/tasks/:task_id/cancel":  "control-plane audio task cancellation with no user prompt",
 	}
 
 	unclassified := make([]string, 0)

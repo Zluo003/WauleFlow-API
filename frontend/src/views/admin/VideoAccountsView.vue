@@ -47,6 +47,21 @@
             <Icon name="sparkles" size="sm" />
             <span>{{ t('admin.videoAccounts.switcher.imageAccounts') }}</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeModality === 'audio'"
+            class="inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm transition-all"
+            :class="
+              activeModality === 'audio'
+                ? 'bg-white font-semibold text-primary-600 shadow-sm dark:bg-dark-700 dark:text-primary-400'
+                : 'font-medium text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
+            "
+            @click="activeModality !== 'audio' && router.push('/admin/audio-accounts')"
+          >
+            <Icon name="microphone" size="sm" />
+            <span>{{ t('admin.videoAccounts.switcher.audioAccounts') }}</span>
+          </button>
         </div>
 
         <div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
@@ -58,11 +73,17 @@
                     covered: coveredModelsCount,
                     modelTotal: coverageCapsules.length
                   })
-                : t('admin.videoAccounts.summary.totalAndActive', {
-                    total: pagination.total,
-                    covered: coveredModelsCount,
-                    modelTotal: coverageCapsules.length
-                  })
+                : activeModality === 'audio'
+                  ? t('admin.videoAccounts.summary.audioTotalAndActive', {
+                      total: pagination.total,
+                      covered: coveredModelsCount,
+                      modelTotal: coverageCapsules.length
+                    })
+                  : t('admin.videoAccounts.summary.totalAndActive', {
+                      total: pagination.total,
+                      covered: coveredModelsCount,
+                      modelTotal: coverageCapsules.length
+                    })
             }}
           </span>
         </div>
@@ -77,7 +98,9 @@
           {{
             activeModality === 'image'
               ? t('admin.videoAccounts.poolNotice.image')
-              : t('admin.videoAccounts.poolNotice.video')
+              : activeModality === 'audio'
+                ? t('admin.videoAccounts.poolNotice.audio')
+                : t('admin.videoAccounts.poolNotice.video')
           }}
         </span>
       </div>
@@ -90,7 +113,9 @@
               {{
                 activeModality === 'image'
                   ? t('admin.videoAccounts.coverage.imageTitle')
-                  : t('admin.videoAccounts.coverage.title')
+                  : activeModality === 'audio'
+                    ? t('admin.videoAccounts.coverage.audioTitle')
+                    : t('admin.videoAccounts.coverage.title')
               }}
             </span>
             <span
@@ -225,7 +250,9 @@
                 {{
                   activeModality === 'image'
                     ? t('admin.videoAccounts.actions.addImageAccount')
-                    : t('admin.videoAccounts.actions.addVideoAccount')
+                    : activeModality === 'audio'
+                      ? t('admin.videoAccounts.actions.addAudioAccount')
+                      : t('admin.videoAccounts.actions.addVideoAccount')
                 }}
               </span>
             </button>
@@ -287,20 +314,33 @@
                     <div
                       class="flex h-11 w-11 items-center justify-center rounded-2xl bg-gray-100 text-gray-400 dark:bg-dark-700 dark:text-gray-500"
                     >
-                      <Icon :name="activeModality === 'image' ? 'sparkles' : 'play'" size="md" />
+                      <Icon
+                        :name="
+                          activeModality === 'image'
+                            ? 'sparkles'
+                            : activeModality === 'audio'
+                              ? 'microphone'
+                              : 'play'
+                        "
+                        size="md"
+                      />
                     </div>
                     <p class="mt-3 text-sm font-medium text-gray-900 dark:text-white">
                       {{
                         activeModality === 'image'
                           ? t('admin.videoAccounts.empty.imageTitle')
-                          : t('admin.videoAccounts.empty.title')
+                          : activeModality === 'audio'
+                            ? t('admin.videoAccounts.empty.audioTitle')
+                            : t('admin.videoAccounts.empty.title')
                       }}
                     </p>
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                       {{
                         activeModality === 'image'
                           ? t('admin.videoAccounts.empty.imageDescription')
-                          : t('admin.videoAccounts.empty.description')
+                          : activeModality === 'audio'
+                            ? t('admin.videoAccounts.empty.audioDescription')
+                            : t('admin.videoAccounts.empty.description')
                       }}
                     </p>
                     <button
@@ -313,7 +353,9 @@
                         {{
                           activeModality === 'image'
                             ? t('admin.videoAccounts.actions.addImageAccount')
-                            : t('admin.videoAccounts.actions.addVideoAccount')
+                            : activeModality === 'audio'
+                              ? t('admin.videoAccounts.actions.addAudioAccount')
+                              : t('admin.videoAccounts.actions.addVideoAccount')
                         }}
                       </span>
                     </button>
@@ -572,16 +614,22 @@
       :title="
         activeModality === 'image'
           ? t('admin.videoAccounts.dialogs.deleteImageTitle')
-          : t('admin.videoAccounts.dialogs.deleteTitle')
+          : activeModality === 'audio'
+            ? t('admin.videoAccounts.dialogs.deleteAudioTitle')
+            : t('admin.videoAccounts.dialogs.deleteTitle')
       "
       :message="
         activeModality === 'image'
           ? t('admin.videoAccounts.dialogs.deleteImageMessage', {
               name: deletingAccount?.name || ''
             })
-          : t('admin.videoAccounts.dialogs.deleteMessage', {
-              name: deletingAccount?.name || ''
-            })
+          : activeModality === 'audio'
+            ? t('admin.videoAccounts.dialogs.deleteAudioMessage', {
+                name: deletingAccount?.name || ''
+              })
+            : t('admin.videoAccounts.dialogs.deleteMessage', {
+                name: deletingAccount?.name || ''
+              })
       "
       :confirm-text="t('common.delete')"
       :cancel-text="t('common.cancel')"
@@ -605,6 +653,7 @@ import Icon from '@/components/icons/Icon.vue'
 import VideoAccountModal from '@/components/admin/account/VideoAccountModal.vue'
 import { useAppStore } from '@/stores/app'
 import {
+  DEFAULT_AUDIO_MODELS,
   DEFAULT_IMAGE_MODELS,
   DEFAULT_VIDEO_MODELS,
   defaultCatalogForModality,
@@ -626,8 +675,8 @@ const router = useRouter()
 const appStore = useAppStore()
 
 const activeModality = computed<MediaModality>(() => {
-  if (route.meta?.modality === 'image') return 'image'
-  if (route.query?.modality === 'image') return 'image'
+  if (route.meta?.modality === 'image' || route.query?.modality === 'image') return 'image'
+  if (route.meta?.modality === 'audio' || route.query?.modality === 'audio') return 'audio'
   return 'video'
 })
 
@@ -669,22 +718,25 @@ const SHORT_MODEL_LABELS: Record<string, string> = {
   'doubao-seedance-2-5-flash-261115': '2.5 Flash',
   happywan: 'HappyWan',
   'happywan-prime': 'HappyWan Prime',
-  'seedream-5.5': 'Seedream 5.5'
+  'seedream-5.5': 'Seedream 5.5',
+  'seed-audio-1.5': 'Seed Audio 1.5'
 }
 
-const currentModels = computed(() =>
-  activeModality.value === 'image'
-    ? catalog.value.image_models.length
-      ? catalog.value.image_models
-      : DEFAULT_IMAGE_MODELS
-    : catalog.value.video_models.length
-      ? catalog.value.video_models
-      : DEFAULT_VIDEO_MODELS
-)
+const currentModels = computed(() => {
+  if (activeModality.value === 'image') {
+    return catalog.value.image_models.length ? catalog.value.image_models : DEFAULT_IMAGE_MODELS
+  }
+  if (activeModality.value === 'audio') {
+    return catalog.value.audio_models.length ? catalog.value.audio_models : DEFAULT_AUDIO_MODELS
+  }
+  return catalog.value.video_models.length ? catalog.value.video_models : DEFAULT_VIDEO_MODELS
+})
 
-const currentAdapters = computed(() =>
-  activeModality.value === 'image' ? catalog.value.image_adapters : catalog.value.video_adapters
-)
+const currentAdapters = computed(() => {
+  if (activeModality.value === 'image') return catalog.value.image_adapters
+  if (activeModality.value === 'audio') return catalog.value.audio_adapters
+  return catalog.value.video_adapters
+})
 
 const modelSpecMap = computed(() => new Map(currentModels.value.map((m) => [m.id, m])))
 
@@ -808,12 +860,15 @@ function closeModal() {
 
 function handleAccountSaved(saved: MediaAccount) {
   const wasEdit = Boolean(editingAccount.value)
-  const savedModality: MediaModality = saved.modality === 'image' ? 'image' : 'video'
+  const savedModality: MediaModality =
+    saved.modality === 'image' ? 'image' : saved.modality === 'audio' ? 'audio' : 'video'
   if (wasEdit) {
     appStore.showSuccess(
       savedModality === 'image'
         ? t('admin.videoAccounts.messages.updateImageSuccess')
-        : t('admin.videoAccounts.messages.updateSuccess')
+        : savedModality === 'audio'
+          ? t('admin.videoAccounts.messages.updateAudioSuccess')
+          : t('admin.videoAccounts.messages.updateSuccess')
     )
     void loadAccounts()
     return
@@ -822,10 +877,18 @@ function handleAccountSaved(saved: MediaAccount) {
   appStore.showSuccess(
     savedModality === 'image'
       ? t('admin.videoAccounts.messages.createImageSuccess')
-      : t('admin.videoAccounts.messages.createSuccess')
+      : savedModality === 'audio'
+        ? t('admin.videoAccounts.messages.createAudioSuccess')
+        : t('admin.videoAccounts.messages.createSuccess')
   )
   if (savedModality !== activeModality.value) {
-    void router.push(savedModality === 'image' ? '/admin/image-accounts' : '/admin/video-accounts')
+    const targetPath =
+      savedModality === 'image'
+        ? '/admin/image-accounts'
+        : savedModality === 'audio'
+          ? '/admin/audio-accounts'
+          : '/admin/video-accounts'
+    void router.push(targetPath)
   } else {
     void loadAccounts()
   }
@@ -915,7 +978,9 @@ async function confirmDelete() {
     appStore.showSuccess(
       activeModality.value === 'image'
         ? t('admin.videoAccounts.messages.deleteImageSuccess')
-        : t('admin.videoAccounts.messages.deleteSuccess')
+        : activeModality.value === 'audio'
+          ? t('admin.videoAccounts.messages.deleteAudioSuccess')
+          : t('admin.videoAccounts.messages.deleteSuccess')
     )
     deletingAccount.value = null
     await loadAccounts()
@@ -1030,6 +1095,9 @@ function healthBadgeClass(row: MediaAccount): string {
 function adapterLabel(type: MediaAdapterType): string {
   if (activeModality.value === 'image' && type === 'maitoken') {
     return t('admin.videoAccounts.imageAdapters.maitoken.shortName')
+  }
+  if (activeModality.value === 'audio' && type === 'maitoken') {
+    return t('admin.videoAccounts.audioAdapters.maitoken.shortName')
   }
   const key = `admin.videoAccounts.adapters.${type}.name`
   const translated = t(key)

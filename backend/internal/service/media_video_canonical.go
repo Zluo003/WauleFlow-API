@@ -110,6 +110,7 @@ type PublicVideoTaskView struct {
 	Status        string                `json:"status"` // queued | running | succeeded | failed | cancelled
 	Progress      int                   `json:"progress"`
 	VideoURL      string                `json:"video_url,omitempty"`
+	AudioURL      string                `json:"audio_url,omitempty"`
 	Outputs       []MediaTaskOutput     `json:"outputs"`
 	Images        []PublicImageItem     `json:"images,omitempty"`
 	Data          []PublicImageDataItem `json:"data,omitempty"`
@@ -194,6 +195,10 @@ func ToPublicVideoTaskView(task *MediaTaskRecord) *PublicVideoTaskView {
 	if task.Modality == MediaModalityVideo && len(outputs) > 0 && outputs[0].DownloadURL != "" {
 		videoURL = outputs[0].DownloadURL
 	}
+	audioURL := ""
+	if task.Modality == MediaModalityAudio && len(outputs) > 0 && outputs[0].DownloadURL != "" {
+		audioURL = outputs[0].DownloadURL
+	}
 
 	taskType := ""
 	if task.Modality == MediaModalityVideo {
@@ -213,6 +218,8 @@ func ToPublicVideoTaskView(task *MediaTaskRecord) *PublicVideoTaskView {
 	switch task.Modality {
 	case MediaModalityVideo:
 		objType = "video.task"
+	case MediaModalityAudio:
+		objType = "audio.task"
 	case MediaModalityImage:
 		objType = "image.task"
 		if len(outputs) > 0 {
@@ -252,6 +259,7 @@ func ToPublicVideoTaskView(task *MediaTaskRecord) *PublicVideoTaskView {
 		Status:        pubStatus,
 		Progress:      progress,
 		VideoURL:      videoURL,
+		AudioURL:      audioURL,
 		Outputs:       outputs,
 		Images:        images,
 		Data:          dataItems,
@@ -844,11 +852,17 @@ func ExtractUsageFromBillingMeta(meta map[string]any) *MediaTaskUsage {
 		if f, ok := toFloat64(u["duration_seconds"]); ok {
 			out.DurationSeconds = int(f)
 		}
+		if f, ok := toFloat64(u["output_audio_duration"]); ok {
+			out.OutputAudioDuration = f
+		}
 		if f, ok := toFloat64(u["input_video_seconds"]); ok {
 			out.InputVideoSeconds = f
 		}
 		if f, ok := toFloat64(u["billing_seconds"]); ok {
 			out.BillingSeconds = int(f)
+		}
+		if f, ok := toFloat64(u["audio_count"]); ok {
+			out.AudioCount = int(f)
 		}
 		if f, ok := toFloat64(u["total_tokens"]); ok {
 			out.TotalTokens = int64(f)

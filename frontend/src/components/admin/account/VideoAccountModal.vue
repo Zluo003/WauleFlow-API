@@ -43,18 +43,45 @@
             <Icon name="sparkles" size="xs" />
             <span>{{ t('admin.videoAccounts.switcher.imageAccounts') }}</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="form.modality === 'audio'"
+            class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all"
+            :class="
+              form.modality === 'audio'
+                ? 'bg-white text-primary-600 shadow-sm dark:bg-dark-700 dark:text-primary-400'
+                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
+            "
+            @click="switchModality('audio')"
+          >
+            <Icon name="microphone" size="xs" />
+            <span>{{ t('admin.videoAccounts.switcher.audioAccounts') }}</span>
+          </button>
         </div>
 
         <div
           v-else
           class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-700 dark:border-dark-700 dark:bg-dark-900/60 dark:text-gray-300"
         >
-          <Icon :name="form.modality === 'image' ? 'sparkles' : 'play'" size="xs" class="text-primary-500" />
+          <Icon
+            :name="
+              form.modality === 'image'
+                ? 'sparkles'
+                : form.modality === 'audio'
+                  ? 'microphone'
+                  : 'play'
+            "
+            size="xs"
+            class="text-primary-500"
+          />
           <span>
             {{
               form.modality === 'image'
                 ? t('admin.videoAccounts.switcher.imageAccounts')
-                : t('admin.videoAccounts.switcher.videoAccounts')
+                : form.modality === 'audio'
+                  ? t('admin.videoAccounts.switcher.audioAccounts')
+                  : t('admin.videoAccounts.switcher.videoAccounts')
             }}
           </span>
           <span class="text-gray-400 dark:text-gray-500">·</span>
@@ -149,7 +176,9 @@
               :placeholder="
                 form.modality === 'image'
                   ? t('admin.videoAccounts.placeholders.imageName')
-                  : t('admin.videoAccounts.placeholders.name')
+                  : form.modality === 'audio'
+                    ? t('admin.videoAccounts.placeholders.audioName')
+                    : t('admin.videoAccounts.placeholders.name')
               "
               required
             />
@@ -216,7 +245,9 @@
                 {{
                   form.modality === 'image'
                     ? t('admin.videoAccounts.modal.sections.imageModels')
-                    : t('admin.videoAccounts.modal.sections.models')
+                    : form.modality === 'audio'
+                      ? t('admin.videoAccounts.modal.sections.audioModels')
+                      : t('admin.videoAccounts.modal.sections.models')
                 }}
                 <span class="text-red-500">*</span>
               </label>
@@ -298,6 +329,20 @@
                       {{ t('admin.videoAccounts.imageFeatures.supportsLayer') }}
                     </span>
 
+                    <!-- Audio model feature badges -->
+                    <span
+                      v-if="form.modality === 'audio' && model.voice_count"
+                      class="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-900/30 dark:text-sky-300"
+                    >
+                      {{ t('admin.videoAccounts.audioFeatures.voiceCount', { count: model.voice_count }) }}
+                    </span>
+                    <span
+                      v-if="form.modality === 'audio' && model.supports_voice_design"
+                      class="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:bg-violet-900/30 dark:text-violet-300"
+                    >
+                      {{ t('admin.videoAccounts.audioFeatures.supportsVoiceDesign') }}
+                    </span>
+
                     <!-- Billing mode badge -->
                     <span
                       class="rounded px-1.5 py-0.5 text-[10px] font-medium"
@@ -312,9 +357,19 @@
                   <span v-if="form.modality === 'image' && model.max_ref_images">
                     · {{ t('admin.videoAccounts.imageFeatures.maxRefImages', { count: model.max_ref_images }) }}
                   </span>
+                  <span v-if="form.modality === 'audio' && (model.max_ref_images || model.max_ref_audios || model.max_ref_videos)">
+                    ·
+                    {{
+                      t('admin.videoAccounts.audioFeatures.maxRefSummary', {
+                        images: model.max_ref_images ?? 0,
+                        audios: model.max_ref_audios ?? 0,
+                        videos: model.max_ref_videos ?? 0
+                      })
+                    }}
+                  </span>
                 </div>
                 <div
-                  v-if="form.modality === 'image' && model.pricing_summary"
+                  v-if="(form.modality === 'image' || form.modality === 'audio') && model.pricing_summary"
                   class="mt-1 text-[11px] text-gray-500 dark:text-gray-400"
                 >
                   {{ model.pricing_summary }}
@@ -594,6 +649,8 @@ import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores/app'
 import {
+  DEFAULT_AUDIO_ADAPTERS,
+  DEFAULT_AUDIO_MODELS,
   DEFAULT_IMAGE_ADAPTERS,
   DEFAULT_IMAGE_MODELS,
   DEFAULT_MEDIA_ADAPTERS,
@@ -661,6 +718,11 @@ const dialogTitle = computed(() => {
       ? t('admin.videoAccounts.modal.editImageTitle')
       : t('admin.videoAccounts.modal.createImageTitle')
   }
+  if (form.modality === 'audio') {
+    return isEdit.value
+      ? t('admin.videoAccounts.modal.editAudioTitle')
+      : t('admin.videoAccounts.modal.createAudioTitle')
+  }
   return isEdit.value
     ? t('admin.videoAccounts.modal.editTitle')
     : t('admin.videoAccounts.modal.createTitle')
@@ -674,17 +736,23 @@ const mergedCatalog = computed<MediaAccountsCatalogResponse>(() => {
     video_adapters: src?.video_adapters?.length ? src.video_adapters : DEFAULT_MEDIA_ADAPTERS,
     video_models: src?.video_models?.length ? src.video_models : DEFAULT_VIDEO_MODELS,
     image_adapters: src?.image_adapters?.length ? src.image_adapters : DEFAULT_IMAGE_ADAPTERS,
-    image_models: src?.image_models?.length ? src.image_models : DEFAULT_IMAGE_MODELS
+    image_models: src?.image_models?.length ? src.image_models : DEFAULT_IMAGE_MODELS,
+    audio_adapters: src?.audio_adapters?.length ? src.audio_adapters : DEFAULT_AUDIO_ADAPTERS,
+    audio_models: src?.audio_models?.length ? src.audio_models : DEFAULT_AUDIO_MODELS
   }
 })
 
-const adapters = computed<MediaAdapterMeta[]>(() =>
-  form.modality === 'image' ? mergedCatalog.value.image_adapters : mergedCatalog.value.video_adapters
-)
+const adapters = computed<MediaAdapterMeta[]>(() => {
+  if (form.modality === 'image') return mergedCatalog.value.image_adapters
+  if (form.modality === 'audio') return mergedCatalog.value.audio_adapters
+  return mergedCatalog.value.video_adapters
+})
 
-const allModels = computed<MediaAdminModelCatalogItem[]>(() =>
-  form.modality === 'image' ? mergedCatalog.value.image_models : mergedCatalog.value.video_models
-)
+const allModels = computed<MediaAdminModelCatalogItem[]>(() => {
+  if (form.modality === 'image') return mergedCatalog.value.image_models
+  if (form.modality === 'audio') return mergedCatalog.value.audio_models
+  return mergedCatalog.value.video_models
+})
 
 const adapterGridColsClass = computed(() => {
   if (adapters.value.length <= 1) return 'grid-cols-1'
@@ -770,12 +838,22 @@ function switchModality(nextModality: MediaModality) {
   const nextAdapters =
     nextModality === 'image'
       ? mergedCatalog.value.image_adapters
-      : mergedCatalog.value.video_adapters
+      : nextModality === 'audio'
+        ? mergedCatalog.value.audio_adapters
+        : mergedCatalog.value.video_adapters
   const nextModels =
-    nextModality === 'image' ? mergedCatalog.value.image_models : mergedCatalog.value.video_models
+    nextModality === 'image'
+      ? mergedCatalog.value.image_models
+      : nextModality === 'audio'
+        ? mergedCatalog.value.audio_models
+        : mergedCatalog.value.video_models
   const firstAdapter =
     nextAdapters[0] ||
-    (nextModality === 'image' ? DEFAULT_IMAGE_ADAPTERS[0] : DEFAULT_MEDIA_ADAPTERS[0])
+    (nextModality === 'image'
+      ? DEFAULT_IMAGE_ADAPTERS[0]
+      : nextModality === 'audio'
+        ? DEFAULT_AUDIO_ADAPTERS[0]
+        : DEFAULT_MEDIA_ADAPTERS[0])
 
   form.adapter_type = firstAdapter.type
   form.base_url = firstAdapter.default_base_url
@@ -848,10 +926,12 @@ function initForm() {
 
   if (props.account) {
     const acc = props.account
-    const accModality: MediaModality = acc.modality === 'image' ? 'image' : 'video'
+    const accModality: MediaModality =
+      acc.modality === 'image' ? 'image' : acc.modality === 'audio' ? 'audio' : 'video'
     form.modality = accModality
     form.name = acc.name || ''
-    form.adapter_type = acc.adapter_type || (accModality === 'image' ? 'maitoken' : 'seedance_official')
+    form.adapter_type =
+      acc.adapter_type || (accModality === 'video' ? 'seedance_official' : 'maitoken')
     form.base_url = acc.base_url || ''
     form.api_key = ''
     form.concurrency_limit = acc.concurrency_limit || 5
@@ -863,7 +943,11 @@ function initForm() {
     form.notes = acc.notes || ''
 
     const targetModels =
-      accModality === 'image' ? mergedCatalog.value.image_models : mergedCatalog.value.video_models
+      accModality === 'image'
+        ? mergedCatalog.value.image_models
+        : accModality === 'audio'
+          ? mergedCatalog.value.audio_models
+          : mergedCatalog.value.video_models
     const lookup = new Map(targetModels.map((m) => [m.id, m]))
 
     clearBindings()
@@ -887,17 +971,32 @@ function initForm() {
       }
     }
   } else {
-    const initModality: MediaModality = props.defaultModality === 'image' ? 'image' : 'video'
+    const initModality: MediaModality =
+      props.defaultModality === 'image'
+        ? 'image'
+        : props.defaultModality === 'audio'
+          ? 'audio'
+          : 'video'
     form.modality = initModality
     const targetAdapters =
       initModality === 'image'
         ? mergedCatalog.value.image_adapters
-        : mergedCatalog.value.video_adapters
+        : initModality === 'audio'
+          ? mergedCatalog.value.audio_adapters
+          : mergedCatalog.value.video_adapters
     const targetModels =
-      initModality === 'image' ? mergedCatalog.value.image_models : mergedCatalog.value.video_models
+      initModality === 'image'
+        ? mergedCatalog.value.image_models
+        : initModality === 'audio'
+          ? mergedCatalog.value.audio_models
+          : mergedCatalog.value.video_models
     const firstAdapter =
       targetAdapters[0] ||
-      (initModality === 'image' ? DEFAULT_IMAGE_ADAPTERS[0] : DEFAULT_MEDIA_ADAPTERS[0])
+      (initModality === 'image'
+        ? DEFAULT_IMAGE_ADAPTERS[0]
+        : initModality === 'audio'
+          ? DEFAULT_AUDIO_ADAPTERS[0]
+          : DEFAULT_MEDIA_ADAPTERS[0])
 
     form.name = ''
     form.adapter_type = firstAdapter.type
@@ -915,8 +1014,20 @@ function initForm() {
 }
 
 async function ensureCatalogLoaded() {
-  if (props.catalog?.video_adapters?.length && props.catalog?.image_adapters?.length) return
-  if (localCatalog.value?.video_adapters?.length && localCatalog.value?.image_adapters?.length) return
+  if (
+    props.catalog?.video_adapters?.length &&
+    props.catalog?.image_adapters?.length &&
+    props.catalog?.audio_adapters?.length
+  ) {
+    return
+  }
+  if (
+    localCatalog.value?.video_adapters?.length &&
+    localCatalog.value?.image_adapters?.length &&
+    localCatalog.value?.audio_adapters?.length
+  ) {
+    return
+  }
   try {
     localCatalog.value = await mediaAccountsAPI.getCatalog(props.defaultModality)
   } catch {
@@ -1095,6 +1206,9 @@ function adapterDisplayName(adapter: MediaAdapterMeta): string {
   if (form.modality === 'image' && adapter.type === 'maitoken') {
     return t('admin.videoAccounts.imageAdapters.maitoken.name')
   }
+  if (form.modality === 'audio' && adapter.type === 'maitoken') {
+    return t('admin.videoAccounts.audioAdapters.maitoken.name')
+  }
   const key = `admin.videoAccounts.adapters.${adapter.type}.name`
   const translated = t(key)
   return translated !== key ? translated : adapter.name
@@ -1103,6 +1217,9 @@ function adapterDisplayName(adapter: MediaAdapterMeta): string {
 function adapterDescription(adapter: MediaAdapterMeta): string {
   if (form.modality === 'image' && adapter.type === 'maitoken') {
     return t('admin.videoAccounts.imageAdapters.maitoken.description')
+  }
+  if (form.modality === 'audio' && adapter.type === 'maitoken') {
+    return t('admin.videoAccounts.audioAdapters.maitoken.description')
   }
   const key = `admin.videoAccounts.adapters.${adapter.type}.description`
   const translated = t(key)

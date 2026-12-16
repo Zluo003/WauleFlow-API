@@ -157,6 +157,14 @@ func (h *MediaGatewayHandler) IsUnifiedImageModel(ctx context.Context, model str
 	return h.mediaService.IsUnifiedImageModel(ctx, model)
 }
 
+// IsUnifiedAudioModel 供网关路由判定模型是否由统一音频模型目录/音频账号池承接。
+func (h *MediaGatewayHandler) IsUnifiedAudioModel(ctx context.Context, model string) bool {
+	if h == nil || h.mediaService == nil {
+		return service.IsBuiltinAudioModel(model)
+	}
+	return h.mediaService.IsUnifiedAudioModel(ctx, model)
+}
+
 func resolveMediaTaskIDParam(c *gin.Context) string {
 	if id := strings.TrimSpace(c.Param("task_id")); id != "" {
 		return id
@@ -449,6 +457,124 @@ func (h *MediaGatewayHandler) GetImageContent(c *gin.Context) {
 // CancelImageTask POST /v1/images/tasks/:task_id/cancel 与 DELETE /v1/images/tasks/:task_id
 func (h *MediaGatewayHandler) CancelImageTask(c *gin.Context) {
 	h.CancelVideoTask(c)
+}
+
+// ==================== 统一标准下游音频端点（/v1/audio/*） ====================
+
+// ListAudioModels GET /v1/audio/models
+func (h *MediaGatewayHandler) ListAudioModels(c *gin.Context) {
+	_, _, ledger, ok := resolveGatewayIdentity(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"type": "authentication_error", "message": "Invalid authentication"}})
+		return
+	}
+	apiKey, _ := middleware2.GetAPIKeyFromContext(c)
+	ctx := service.WithBillingLedgerContext(c.Request.Context(), ledger)
+	models, err := h.mediaService.ListAudioModelsForAPIKey(ctx, apiKey)
+	if err != nil {
+		writeGatewayErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, service.PublicAudioModelsListResponse{
+		Object: "list",
+		Data:   models,
+	})
+}
+
+// AudioQuote POST /v1/audio/quote
+func (h *MediaGatewayHandler) AudioQuote(c *gin.Context) {
+	_, _, ledger, ok := resolveGatewayIdentity(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"type": "authentication_error", "message": "Invalid authentication"}})
+		return
+	}
+	var req service.MediaQuoteRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeGatewayErr(c, infraerrors.BadRequest("INVALID_REQUEST", err.Error()))
+		return
+	}
+	if strings.TrimSpace(req.Modality) == "" {
+		req.Modality = service.MediaModalityAudio
+	}
+	ctx := service.WithBillingLedgerContext(c.Request.Context(), ledger)
+	res, err := h.mediaService.Quote(ctx, req)
+	if err != nil {
+		writeGatewayErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+// CreateAudioTask POST /v1/audio/generations（统一标准音频生成与多模态配音入口）
+func (h *MediaGatewayHandler) CreateAudioTask(c *gin.Context) {
+	userID, apiKeyID, ledger, ok := resolveGatewayIdentity(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"type": "authentication_error", "message": "Invalid authentication"}})
+		return
+	}
+	var rawReq service.UnifiedAudioRequest
+	if err := c.ShouldBindJSON(&rawReq); err != nil {
+		writeGatewayErr(c, infraerrors.BadRequest("INVALID_REQUEST", err.Error()))
+		return
+	}
+	req := rawReq.ToCreateMediaTaskRequest()
+	if decision := h.checkSecurityAudit(c, req.Model, req.Input.Prompt); decision != nil && !decision.AllowNextStage {
+		writeGatewayErr(c, infraerrors.Forbidden("PROMPT_BLOCKED", "request blocked by content moderation policy"))
+		return
+	}
+	idemKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	res, err := h.mediaService.CreateTask(c.Request.Context(), userID, apiKeyID, ledger, idemKey, req)
+	if err != nil {
+		writeGatewayErr(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, res)
+}
+
+// ListAudioTasks GET /v1/audio/tasks
+func (h *MediaGatewayHandler) ListAudioTasks(c *gin.Context) {
+	userID, _, _, ok := resolveGatewayIdentity(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{"type": "authentication_error", "message": "Invalid authentication"}})
+		return
+	}
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	clientTaskID := strings.TrimSpace(c.Query("client_task_id"))
+	res, err := h.mediaService.ListTasksByModality(c.Request.Context(), userID, service.MediaModalityAudio, clientTaskID, page, pageSize)
+	if err != nil {
+		writeGatewayErr(c, err)
+		return
+	}
+	views := make([]service.PublicVideoTaskView, 0, len(res.Items))
+	for i := range res.Items {
+		if v := service.ToPublicMediaTaskView(&res.Items[i]); v != nil {
+			views = append(views, *v)
+		}
+	}
+	c.JSON(http.StatusOK, service.PublicVideoTaskListResponse{
+		Object:   "list",
+		Data:     views,
+		Items:    views,
+		Total:    res.Total,
+		Page:     res.Page,
+		PageSize: res.PageSize,
+	})
+}
+
+// GetAudioTask GET /v1/audio/tasks/:task_id
+func (h *MediaGatewayHandler) GetAudioTask(c *gin.Context) {
+	h.GetTask(c)
+}
+
+// GetAudioContent GET /v1/audio/tasks/:task_id/content（302 跳转 OSS 下行加速 URL）
+func (h *MediaGatewayHandler) GetAudioContent(c *gin.Context) {
+	h.GetImageContent(c)
+}
+
+// CancelAudioTask POST /v1/audio/tasks/:task_id/cancel 与 DELETE /v1/audio/tasks/:task_id
+func (h *MediaGatewayHandler) CancelAudioTask(c *gin.Context) {
+	h.CancelTask(c)
 }
 
 // ListTasks GET /v1/media/tasks

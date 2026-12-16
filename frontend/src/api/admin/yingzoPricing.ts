@@ -26,16 +26,23 @@ export interface YingzoVideoModelPricing {
   resolution_prices: Record<string, YingzoVideoTierPrice>
 }
 
+export interface YingzoAudioModelPricing {
+  no_video: number
+  with_video: number
+}
+
 export interface YingzoTierPricingConfig {
   llm: YingzoLLMPricingConfig
   images: Record<string, YingzoImageModelPricing>
   videos: Record<string, YingzoVideoModelPricing>
+  audios: Record<string, YingzoAudioModelPricing>
 }
 
 export interface YingzoDisabledModels {
   llm?: string[]
   images?: string[]
   videos?: string[]
+  audios?: string[]
 }
 
 export interface YingzoPricingConfig {
@@ -72,6 +79,14 @@ export interface YingzoAdminVideoModelItem {
   resolutions: string[]
 }
 
+export interface YingzoAdminAudioModelItem {
+  id: string
+  label: string
+  scenarios?: string[]
+  voice_count?: number
+  supports_voice_design?: boolean
+}
+
 export interface YingzoTierGroupMeta {
   tier: YingzoTier
   group_id: number
@@ -83,6 +98,7 @@ export interface YingzoAdminPricingResponse {
   llm_models: YingzoAdminLLMModelItem[]
   image_models: YingzoAdminImageModelItem[]
   video_models: YingzoAdminVideoModelItem[]
+  audio_models: YingzoAdminAudioModelItem[]
   tier_groups: YingzoTierGroupMeta[]
 }
 

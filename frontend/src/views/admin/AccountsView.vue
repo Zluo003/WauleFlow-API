@@ -36,6 +36,16 @@
               <Icon name="sparkles" size="sm" />
               <span>{{ t('admin.videoAccounts.switcher.imageAccounts') }}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="false"
+              class="inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-medium text-gray-600 transition-all hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
+              @click="router.push('/admin/audio-accounts')"
+            >
+              <Icon name="microphone" size="sm" />
+              <span>{{ t('admin.videoAccounts.switcher.audioAccounts') }}</span>
+            </button>
           </div>
 
           <div
@@ -49,9 +59,13 @@
                   ? t('admin.videoAccounts.messages.createdImageFromAccountsBanner', {
                       name: lastCreatedMediaAccount.name
                     })
-                  : t('admin.videoAccounts.messages.createdFromAccountsBanner', {
-                      name: lastCreatedMediaAccount.name
-                    })
+                  : lastCreatedMediaAccount.modality === 'audio'
+                    ? t('admin.videoAccounts.messages.createdAudioFromAccountsBanner', {
+                        name: lastCreatedMediaAccount.name
+                      })
+                    : t('admin.videoAccounts.messages.createdFromAccountsBanner', {
+                        name: lastCreatedMediaAccount.name
+                      })
               }}
             </span>
             <button
@@ -61,14 +75,18 @@
                 router.push(
                   lastCreatedMediaAccount.modality === 'image'
                     ? '/admin/image-accounts'
-                    : '/admin/video-accounts'
+                    : lastCreatedMediaAccount.modality === 'audio'
+                      ? '/admin/audio-accounts'
+                      : '/admin/video-accounts'
                 )
               "
             >
               {{
                 lastCreatedMediaAccount.modality === 'image'
                   ? t('admin.videoAccounts.actions.viewImageAccountsPool')
-                  : t('admin.videoAccounts.actions.viewVideoAccountsPool')
+                  : lastCreatedMediaAccount.modality === 'audio'
+                    ? t('admin.videoAccounts.actions.viewAudioAccountsPool')
+                    : t('admin.videoAccounts.actions.viewVideoAccountsPool')
               }}
             </button>
             <button
@@ -703,7 +721,7 @@ const selTypes = computed<AccountType[]>(() => {
 })
 const showCreate = ref(false)
 const showCreateVideoAccount = ref(false)
-const lastCreatedMediaAccount = reactive<{ name: string; modality: 'video' | 'image' }>({
+const lastCreatedMediaAccount = reactive<{ name: string; modality: 'video' | 'image' | 'audio' }>({
   name: '',
   modality: 'video'
 })
@@ -753,13 +771,16 @@ const handleAccountsCreated = (): void => {
 }
 
 const handleVideoAccountCreated = (account: MediaAccount): void => {
-  const modality = account.modality === 'image' ? 'image' : 'video'
+  const modality =
+    account.modality === 'image' ? 'image' : account.modality === 'audio' ? 'audio' : 'video'
   lastCreatedMediaAccount.name = account.name
   lastCreatedMediaAccount.modality = modality
   appStore.showSuccess(
     modality === 'image'
       ? t('admin.videoAccounts.messages.createImageSuccessWithHint')
-      : t('admin.videoAccounts.messages.createSuccessWithHint')
+      : modality === 'audio'
+        ? t('admin.videoAccounts.messages.createAudioSuccessWithHint')
+        : t('admin.videoAccounts.messages.createSuccessWithHint')
   )
 }
 

@@ -396,6 +396,8 @@ func lookupFriendlyModelLabel(modelID string) string {
 		return "Nano Banana 2.1"
 	case lower == "seedream-5.5" || lower == "doubao-seedream-5-5":
 		return "Seedream 5.5"
+	case lower == "seed-audio-1.5" || lower == "seed-audio-1-5" || lower == "doubao-seed-audio-1.5":
+		return "Seed Audio 1.5"
 	case lower == "happywan" || lower == "happy-wan":
 		return "HappyWan"
 	case lower == "happywan-prime" || lower == "happy-wan-prime" || lower == "happywan_prime":

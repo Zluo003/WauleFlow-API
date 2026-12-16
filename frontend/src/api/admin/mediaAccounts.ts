@@ -5,8 +5,8 @@
 
 import { apiClient } from '../client'
 
-export type MediaModality = 'video' | 'image'
-export type MediaAdapterType = 'seedance_official' | 'maitoken' | 'xingapi'
+export type MediaModality = 'video' | 'image' | 'audio'
+export type MediaAdapterType = 'seedance_official' | 'maitoken' | 'xingapi' | 'openai_images'
 export type MediaAccountStatus = 'active' | 'disabled'
 
 export interface MediaAdapterMeta {
@@ -33,9 +33,14 @@ export interface MediaAdminModelCatalogItem {
   supports_retake?: boolean
   supports_audio?: boolean
   max_ref_images?: number
+  max_ref_audios?: number
+  max_ref_videos?: number
   supports_layer?: boolean
   layer_max_count_min?: number
   layer_max_count_max?: number
+  scenarios?: string[]
+  supports_voice_design?: boolean
+  voice_count?: number
   pricing_summary: string
   supported_adapters: MediaAdapterType[]
 }
@@ -50,6 +55,16 @@ export interface ImageAdminModelCatalogItem extends MediaAdminModelCatalogItem {
   layer_max_count_max: number
 }
 
+export interface AudioAdminModelCatalogItem extends MediaAdminModelCatalogItem {
+  modality: 'audio'
+  scenarios: string[]
+  supports_voice_design: boolean
+  voice_count: number
+  max_ref_images: number
+  max_ref_audios: number
+  max_ref_videos: number
+}
+
 export interface MediaAccountsCatalogResponse {
   adapters: MediaAdapterMeta[]
   models: MediaAdminModelCatalogItem[]
@@ -57,6 +72,8 @@ export interface MediaAccountsCatalogResponse {
   video_models: MediaAdminModelCatalogItem[]
   image_adapters: MediaAdapterMeta[]
   image_models: MediaAdminModelCatalogItem[]
+  audio_adapters: MediaAdapterMeta[]
+  audio_models: MediaAdminModelCatalogItem[]
 }
 
 export interface MediaAccountSupportedModel {
@@ -237,6 +254,19 @@ export const DEFAULT_IMAGE_ADAPTERS: MediaAdapterMeta[] = [
   }
 ]
 
+export const DEFAULT_AUDIO_ADAPTERS: MediaAdapterMeta[] = [
+  {
+    type: 'maitoken',
+    modality: 'audio',
+    name: 'MaiToken（Seed Audio 官方配音协议）',
+    description:
+      'MaiToken 官方 Seed Audio 1.5 异步语音生成与多模态配音协议（/v1/audio/generations），支持文本朗读、音色设计与视频/音频/图片多模态配音',
+    default_base_url: 'https://api.mai-token.com',
+    default_models: ['seed-audio-1.5'],
+    recommended_models: ['seed-audio-1.5']
+  }
+]
+
 export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
   {
     id: 'doubao-seedance-2-0-260128',
@@ -371,14 +401,47 @@ export const DEFAULT_IMAGE_MODELS: ImageAdminModelCatalogItem[] = [
   }
 ]
 
+export const DEFAULT_AUDIO_MODELS: AudioAdminModelCatalogItem[] = [
+  {
+    id: 'seed-audio-1.5',
+    label: 'Seed Audio 1.5',
+    modality: 'audio',
+    family: 'seed-audio',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    resolutions: [],
+    ratios: [],
+    scenarios: ['text-reading', 'omni-dubbing'],
+    supports_voice_design: true,
+    voice_count: 143,
+    max_ref_images: 1,
+    max_ref_audios: 6,
+    max_ref_videos: 1,
+    pricing_summary: '无参考视频: ¥0.05/秒 · 含参考视频: ¥0.10/秒',
+    supported_adapters: ['maitoken']
+  }
+]
+
 export function defaultCatalogForModality(modality: MediaModality = 'video'): MediaAccountsCatalogResponse {
   return {
-    adapters: modality === 'image' ? DEFAULT_IMAGE_ADAPTERS : DEFAULT_MEDIA_ADAPTERS,
-    models: modality === 'image' ? DEFAULT_IMAGE_MODELS : DEFAULT_VIDEO_MODELS,
+    adapters:
+      modality === 'image'
+        ? DEFAULT_IMAGE_ADAPTERS
+        : modality === 'audio'
+          ? DEFAULT_AUDIO_ADAPTERS
+          : DEFAULT_MEDIA_ADAPTERS,
+    models:
+      modality === 'image'
+        ? DEFAULT_IMAGE_MODELS
+        : modality === 'audio'
+          ? DEFAULT_AUDIO_MODELS
+          : DEFAULT_VIDEO_MODELS,
     video_adapters: DEFAULT_MEDIA_ADAPTERS,
     video_models: DEFAULT_VIDEO_MODELS,
     image_adapters: DEFAULT_IMAGE_ADAPTERS,
-    image_models: DEFAULT_IMAGE_MODELS
+    image_models: DEFAULT_IMAGE_MODELS,
+    audio_adapters: DEFAULT_AUDIO_ADAPTERS,
+    audio_models: DEFAULT_AUDIO_MODELS
   }
 }
 
@@ -420,20 +483,47 @@ export async function getCatalog(
         ? data.models
         : DEFAULT_IMAGE_MODELS
 
+  const audioAdapters =
+    Array.isArray(data?.audio_adapters) && data.audio_adapters.length > 0
+      ? data.audio_adapters
+      : modality === 'audio' && Array.isArray(data?.adapters) && data.adapters.length > 0
+        ? data.adapters
+        : DEFAULT_AUDIO_ADAPTERS
+
+  const audioModels =
+    Array.isArray(data?.audio_models) && data.audio_models.length > 0
+      ? data.audio_models
+      : modality === 'audio' && Array.isArray(data?.models) && data.models.length > 0
+        ? data.models
+        : DEFAULT_AUDIO_MODELS
+
   return {
-    adapters: modality === 'image' ? imageAdapters : videoAdapters,
-    models: modality === 'image' ? imageModels : videoModels,
+    adapters:
+      modality === 'image'
+        ? imageAdapters
+        : modality === 'audio'
+          ? audioAdapters
+          : videoAdapters,
+    models:
+      modality === 'image'
+        ? imageModels
+        : modality === 'audio'
+          ? audioModels
+          : videoModels,
     video_adapters: videoAdapters,
     video_models: videoModels,
     image_adapters: imageAdapters,
-    image_models: imageModels
+    image_models: imageModels,
+    audio_adapters: audioAdapters,
+    audio_models: audioModels
   }
 }
 
 export async function list(
   params: ListMediaAccountsParams = {}
 ): Promise<ListMediaAccountsResponse> {
-  const modality: MediaModality = params.modality === 'image' ? 'image' : 'video'
+  const modality: MediaModality =
+    params.modality === 'image' ? 'image' : params.modality === 'audio' ? 'audio' : 'video'
   const query: Record<string, string | number> = {
     modality,
     page: params.page ?? 1,

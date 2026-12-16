@@ -41,23 +41,46 @@ type VideoDurationResolutionRule struct {
 	Ratio      []string `json:"ratio,omitempty"`
 }
 
+// CatalogAudioVoice 描述音频模型单个官方可用音色及分类标签。
+type CatalogAudioVoice struct {
+	Title    string `json:"title"`
+	Voice    string `json:"voice"`
+	Gender   string `json:"gender,omitempty"`
+	Age      string `json:"age,omitempty"`
+	Language string `json:"language,omitempty"`
+	Style    string `json:"style,omitempty"`
+}
+
+// CatalogAudioScenarioLimit 描述音频模型在单个场景下的输入约束。
+type CatalogAudioScenarioLimit struct {
+	MaxPromptLength              int  `json:"max_prompt_length"`
+	VoiceRequired                bool `json:"voice_required"`
+	MaxImages                    int  `json:"max_images"`
+	MaxAudios                    int  `json:"max_audios"`
+	MaxVideos                    int  `json:"max_videos"`
+	ImageExclusiveWithAudioVideo bool `json:"image_exclusive_with_audio_video"`
+}
+
 // CatalogMediaModel 描述脱敏后的可用多模态模型及能力标志（含 supports_reference_order / supports_retake）。
 type CatalogMediaModel struct {
-	ID                     string                        `json:"id"`
-	Label                  string                        `json:"label"`
-	Modality               string                        `json:"modality"` // "image" | "video" | "audio"
-	SupportsPrice          bool                          `json:"supports_price"`
-	SupportsReferenceOrder bool                          `json:"supports_reference_order"`
-	SupportsRetake         bool                          `json:"supports_retake"`
-	ImageSizes             []string                      `json:"image_sizes,omitempty"`
-	ImageRatios            []string                      `json:"image_ratios,omitempty"`
-	DurationResolutionMap  []VideoDurationResolutionRule `json:"duration_resolution_map,omitempty"`
-	Mode                   any                           `json:"mode,omitempty"`
-	Audio                  any                           `json:"audio,omitempty"`
-	Voices                 []any                         `json:"voices,omitempty"`
-	Rules                  []map[string]any              `json:"rules,omitempty"`
-	Description            string                        `json:"description,omitempty"`
-	PricingSummary         string                        `json:"pricing_summary,omitempty"`
+	ID                     string                               `json:"id"`
+	Label                  string                               `json:"label"`
+	Modality               string                               `json:"modality"` // "image" | "video" | "audio"
+	SupportsPrice          bool                                 `json:"supports_price"`
+	SupportsReferenceOrder bool                                 `json:"supports_reference_order"`
+	SupportsRetake         bool                                 `json:"supports_retake"`
+	ImageSizes             []string                             `json:"image_sizes,omitempty"`
+	ImageRatios            []string                             `json:"image_ratios,omitempty"`
+	DurationResolutionMap  []VideoDurationResolutionRule        `json:"duration_resolution_map,omitempty"`
+	Mode                   any                                  `json:"mode,omitempty"`
+	Audio                  any                                  `json:"audio,omitempty"`
+	Voices                 []any                                `json:"voices,omitempty"`
+	Scenarios              []string                             `json:"scenarios,omitempty"`
+	SupportsVoiceDesign    bool                                 `json:"supports_voice_design,omitempty"`
+	ScenarioLimits         map[string]CatalogAudioScenarioLimit `json:"scenario_limits,omitempty"`
+	Rules                  []map[string]any                     `json:"rules,omitempty"`
+	Description            string                               `json:"description,omitempty"`
+	PricingSummary         string                               `json:"pricing_summary,omitempty"`
 }
 
 // AppCatalogResponse 是 GET /v1/app/catalog 脱敏响应结构。
@@ -90,6 +113,7 @@ type MediaTaskInput struct {
 	Prompt          string   `json:"prompt"`
 	NegativePrompt  string   `json:"negative_prompt,omitempty"`
 	InputObjectKeys []string `json:"input_object_keys,omitempty"`
+	ImagesKeys      []string `json:"images_keys,omitempty"`
 	FirstFrameKey   string   `json:"first_frame_key,omitempty"`
 	LastFrameKey    string   `json:"last_frame_key,omitempty"`
 	MaskKey         string   `json:"mask_key,omitempty"`
@@ -146,18 +170,20 @@ type MediaProviderSubmitRequest struct {
 	WebhookURL     string
 }
 
-// MediaTaskUsage 描述多模态任务结算用量明细（覆盖视频 Token/按秒 与 图片像素分档）。
+// MediaTaskUsage 描述多模态任务结算用量明细（覆盖视频 Token/按秒、图片像素分档与音频按秒）。
 type MediaTaskUsage struct {
-	BillingMode       string  `json:"billing_mode"`
-	DurationSeconds   int     `json:"duration_seconds,omitempty"`
-	InputVideoSeconds float64 `json:"input_video_seconds,omitempty"`
-	BillingSeconds    int     `json:"billing_seconds,omitempty"`
-	TotalTokens       int64   `json:"total_tokens,omitempty"`
-	OutputImages      int     `json:"output_images,omitempty"`
-	RefImages         int     `json:"ref_images,omitempty"`
-	Tier1KCount       int     `json:"tier_1k_count,omitempty"`
-	Tier2KCount       int     `json:"tier_2k_count,omitempty"`
-	Currency          string  `json:"currency"`
+	BillingMode         string  `json:"billing_mode"`
+	DurationSeconds     int     `json:"duration_seconds,omitempty"`
+	OutputAudioDuration float64 `json:"output_audio_duration,omitempty"`
+	InputVideoSeconds   float64 `json:"input_video_seconds,omitempty"`
+	BillingSeconds      int     `json:"billing_seconds,omitempty"`
+	AudioCount          int     `json:"audio_count,omitempty"`
+	TotalTokens         int64   `json:"total_tokens,omitempty"`
+	OutputImages        int     `json:"output_images,omitempty"`
+	RefImages           int     `json:"ref_images,omitempty"`
+	Tier1KCount         int     `json:"tier_1k_count,omitempty"`
+	Tier2KCount         int     `json:"tier_2k_count,omitempty"`
+	Currency            string  `json:"currency"`
 }
 
 // MediaProviderSubmitResult 描述上游驱动提交任务后的返回（支持同步立即出结果或异步任务 ID）。

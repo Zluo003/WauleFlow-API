@@ -311,6 +311,19 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/audio-accounts',
+    name: 'AdminAudioAccounts',
+    component: () => import('@/views/admin/VideoAccountsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      modality: 'audio',
+      title: 'Audio Accounts',
+      titleKey: 'admin.videoAccounts.audioTitle',
+      descriptionKey: 'admin.videoAccounts.audioDescription'
+    }
+  },
+  {
     path: '/admin/plugins',
     name: 'AdminPlugins',
     component: () => import('@/views/admin/PluginsView.vue'),

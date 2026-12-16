@@ -185,6 +185,7 @@ export default {
     accounts: '账号管理',
     videoAccounts: '视频账号',
     imageAccounts: '图片账号',
+    audioAccounts: '音频账号',
     plugins: '插件管理',
     proxies: 'IP管理',
     redeemCodes: '兑换码',

@@ -185,6 +185,7 @@ export default {
     accounts: 'Accounts',
     videoAccounts: 'Video Accounts',
     imageAccounts: 'Image Accounts',
+    audioAccounts: 'Audio Accounts',
     plugins: 'Plugins',
     proxies: 'Proxies',
     redeemCodes: 'Redeem Codes',

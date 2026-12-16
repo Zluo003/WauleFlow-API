@@ -33,7 +33,16 @@ type ImageDispatchCandidate struct {
 	UpstreamModel string
 }
 
-// MediaAccountService 管理多供应商视频/图片账号池 CRUD、密钥加解密、加权优先级调度、冷却与连通性探测。
+// AudioDispatchCandidate 描述经过过滤与优先级/权重排序后的单个待尝试音频账号候选。
+type AudioDispatchCandidate struct {
+	Account       MediaAccountRecord
+	Binding       MediaAccountModelBinding
+	Creds         VideoAccountCredentials
+	Adapter       AudioUpstreamAdapter
+	UpstreamModel string
+}
+
+// MediaAccountService 管理多供应商视频/图片/音频账号池 CRUD、密钥加解密、加权优先级调度、冷却与连通性探测。
 type MediaAccountService struct {
 	repo       MediaAccountRepository
 	encryptor  SecretEncryptor
@@ -42,6 +51,7 @@ type MediaAccountService struct {
 	mu            sync.RWMutex
 	adapters      map[string]VideoUpstreamAdapter
 	imageAdapters map[string]ImageUpstreamAdapter
+	audioAdapters map[string]AudioUpstreamAdapter
 }
 
 func NewMediaAccountService(repo MediaAccountRepository, encryptor SecretEncryptor) *MediaAccountService {
@@ -52,6 +62,7 @@ func NewMediaAccountService(repo MediaAccountRepository, encryptor SecretEncrypt
 		httpClient:    client,
 		adapters:      make(map[string]VideoUpstreamAdapter, 3),
 		imageAdapters: make(map[string]ImageUpstreamAdapter, 2),
+		audioAdapters: make(map[string]AudioUpstreamAdapter, 1),
 	}
 	svc.registerDefaultAdapters(client)
 	return svc
@@ -65,6 +76,7 @@ func (s *MediaAccountService) registerDefaultAdapters(client *http.Client) {
 	s.adapters[VideoAdapterXingAPI] = NewXingAPIVideoAdapter(client)
 	s.imageAdapters[VideoAdapterMaiToken] = NewMaiTokenImageAdapter(client)
 	s.imageAdapters[ImageAdapterOpenAIImages] = NewOpenAIImagesMediaAdapter(client)
+	s.audioAdapters[VideoAdapterMaiToken] = NewMaiTokenAudioAdapter(client)
 }
 
 // SetHTTPClient 允许测试注入自定义 http.Client（同步刷新视频与图片内置适配器）。
@@ -92,6 +104,15 @@ func (s *MediaAccountService) GetImageAdapter(adapterType string) ImageUpstreamA
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.imageAdapters[strings.ToLower(strings.TrimSpace(adapterType))]
+}
+
+func (s *MediaAccountService) GetAudioAdapter(adapterType string) AudioUpstreamAdapter {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.audioAdapters[strings.ToLower(strings.TrimSpace(adapterType))]
 }
 
 func (s *MediaAccountService) GetCatalog() *MediaAccountCatalogResponse {
@@ -140,9 +161,12 @@ func (s *MediaAccountService) List(ctx context.Context, filter MediaAccountListF
 
 	allAccounts, _ := s.repo.ListAllByModality(ctx, filter.Modality)
 	var coverage []VideoModelCoverageItem
-	if strings.EqualFold(filter.Modality, MediaModalityImage) {
+	switch strings.ToLower(strings.TrimSpace(filter.Modality)) {
+	case MediaModalityImage:
 		coverage = computeImageModelCoverage(allAccounts)
-	} else {
+	case MediaModalityAudio:
+		coverage = computeAudioModelCoverage(allAccounts)
+	default:
 		coverage = computeVideoModelCoverage(allAccounts)
 	}
 	return &MediaAccountListResponse{
@@ -186,6 +210,57 @@ func computeImageModelCoverage(accounts []MediaAccountRecord) []VideoModelCovera
 
 	out := make([]VideoModelCoverageItem, 0, len(builtinImageModelSpecs))
 	for _, spec := range builtinImageModelSpecs {
+		entry := stats[spec.ID]
+		adapterList := make([]string, 0, len(entry.adapters))
+		for a := range entry.adapters {
+			adapterList = append(adapterList, a)
+		}
+		sort.Strings(adapterList)
+		out = append(out, VideoModelCoverageItem{
+			LogicalModel:   spec.ID,
+			Label:          spec.Label,
+			ActiveAccounts: entry.count,
+			Adapters:       adapterList,
+		})
+	}
+	return out
+}
+
+func computeAudioModelCoverage(accounts []MediaAccountRecord) []VideoModelCoverageItem {
+	type coverageAcc struct {
+		count    int
+		adapters map[string]struct{}
+	}
+	stats := make(map[string]*coverageAcc, len(builtinAudioModelSpecs))
+	for _, spec := range builtinAudioModelSpecs {
+		stats[spec.ID] = &coverageAcc{adapters: make(map[string]struct{})}
+	}
+
+	for _, acc := range accounts {
+		if acc.Status != MediaAccountStatusActive || !acc.Schedulable {
+			continue
+		}
+		for _, binding := range acc.SupportedModels {
+			if !binding.Enabled {
+				continue
+			}
+			logical := strings.ToLower(strings.TrimSpace(binding.LogicalModel))
+			if spec, ok := GetBuiltinAudioModelSpec(logical); ok {
+				logical = spec.ID
+			}
+			entry, ok := stats[logical]
+			if !ok {
+				continue
+			}
+			entry.count++
+			if acc.AdapterType != "" {
+				entry.adapters[acc.AdapterType] = struct{}{}
+			}
+		}
+	}
+
+	out := make([]VideoModelCoverageItem, 0, len(builtinAudioModelSpecs))
+	for _, spec := range builtinAudioModelSpecs {
 		entry := stats[spec.ID]
 		adapterList := make([]string, 0, len(entry.adapters))
 		for a := range entry.adapters {
@@ -528,6 +603,24 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 		return nil, infraerrors.BadRequest("API_KEY_REQUIRED", "api_key is required for connection test")
 	}
 
+	if modality == MediaModalityAudio {
+		audioAdapter := s.GetAudioAdapter(adapterType)
+		if audioAdapter == nil {
+			return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken for audio modality")
+		}
+		if baseURL == "" {
+			if meta, ok := GetAudioAdapterCatalogItem(adapterType); ok {
+				baseURL = meta.DefaultBaseURL
+			}
+		}
+		return audioAdapter.TestConnection(ctx, VideoAccountCredentials{
+			AccountID:   input.AccountID,
+			AdapterType: adapterType,
+			BaseURL:     baseURL,
+			APIKey:      apiKey,
+		})
+	}
+
 	if modality == MediaModalityImage {
 		imgAdapter := s.GetImageAdapter(adapterType)
 		if imgAdapter == nil {
@@ -584,6 +677,13 @@ func (s *MediaAccountService) TestByID(ctx context.Context, id int64) (*MediaAcc
 		AdapterType: acc.AdapterType,
 		BaseURL:     acc.BaseURL,
 		APIKey:      apiKey,
+	}
+	if strings.EqualFold(acc.Modality, MediaModalityAudio) {
+		audioAdapter := s.GetAudioAdapter(acc.AdapterType)
+		if audioAdapter == nil {
+			return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "unsupported audio adapter type: "+acc.AdapterType)
+		}
+		return audioAdapter.TestConnection(ctx, creds)
 	}
 	if strings.EqualFold(acc.Modality, MediaModalityImage) {
 		imgAdapter := s.GetImageAdapter(acc.AdapterType)
@@ -908,6 +1008,151 @@ func (s *MediaAccountService) PreviewImageAccountPricing(ctx context.Context, lo
 	return cands[0].Account.RateMultiplier, cands[0].Account.PricingOverride
 }
 
+// SelectAudioCandidates 按 priority ASC + 同级 weight 加权随机 + 并发上限 + 冷却过滤生成音频候选账号队列。
+func (s *MediaAccountService) SelectAudioCandidates(ctx context.Context, logicalModel string) ([]AudioDispatchCandidate, error) {
+	if s == nil || s.repo == nil {
+		return nil, nil
+	}
+	accounts, err := s.repo.ListAllByModality(ctx, MediaModalityAudio)
+	if err != nil {
+		return nil, err
+	}
+	if len(accounts) == 0 {
+		return nil, nil
+	}
+
+	ids := make([]int64, 0, len(accounts))
+	for _, acc := range accounts {
+		ids = append(ids, acc.ID)
+	}
+	activeCounts, _ := s.repo.CountActiveTasksByAccountIDs(ctx, ids)
+
+	now := time.Now().UTC()
+	targetModel := strings.ToLower(strings.TrimSpace(logicalModel))
+
+	eligible := make([]AudioDispatchCandidate, 0, len(accounts))
+	for _, acc := range accounts {
+		if acc.Status != MediaAccountStatusActive || !acc.Schedulable {
+			continue
+		}
+		if acc.TempUnschedulableUntil != nil && now.Before(*acc.TempUnschedulableUntil) {
+			continue
+		}
+		active := activeCounts[acc.ID]
+		if acc.ConcurrencyLimit > 0 && active >= acc.ConcurrencyLimit {
+			continue
+		}
+
+		binding, matched := findEnabledBinding(acc.SupportedModels, targetModel, "")
+		if !matched {
+			continue
+		}
+		adapter := s.GetAudioAdapter(acc.AdapterType)
+		if adapter == nil {
+			continue
+		}
+		apiKey, decErr := s.decryptAPIKey(acc.APIKeyEncrypted)
+		if decErr != nil || strings.TrimSpace(apiKey) == "" {
+			continue
+		}
+		upstreamModel := strings.TrimSpace(binding.UpstreamModel)
+		if upstreamModel == "" {
+			upstreamModel = binding.LogicalModel
+		}
+		acc.ActiveTasks = active
+		eligible = append(eligible, AudioDispatchCandidate{
+			Account: acc,
+			Binding: binding,
+			Creds: VideoAccountCredentials{
+				AccountID:   acc.ID,
+				AdapterType: acc.AdapterType,
+				BaseURL:     acc.BaseURL,
+				APIKey:      apiKey,
+			},
+			Adapter:       adapter,
+			UpstreamModel: upstreamModel,
+		})
+	}
+
+	return sortAudioCandidatesByPriorityAndWeight(eligible), nil
+}
+
+// GetAudioCredentialsByAccountID 按已锁定的 media_account_id 获取解密凭证与音频适配器。
+func (s *MediaAccountService) GetAudioCredentialsByAccountID(ctx context.Context, accountID int64) (*MediaAccountRecord, VideoAccountCredentials, AudioUpstreamAdapter, error) {
+	if s == nil || s.repo == nil || accountID <= 0 {
+		return nil, VideoAccountCredentials{}, nil, ErrMediaAccountNotFound
+	}
+	acc, err := s.repo.GetByID(ctx, accountID)
+	if err != nil {
+		return nil, VideoAccountCredentials{}, nil, err
+	}
+	if acc == nil {
+		return nil, VideoAccountCredentials{}, nil, ErrMediaAccountNotFound
+	}
+	adapter := s.GetAudioAdapter(acc.AdapterType)
+	if adapter == nil {
+		return nil, VideoAccountCredentials{}, nil, fmt.Errorf("audio adapter %q not registered", acc.AdapterType)
+	}
+	apiKey, err := s.decryptAPIKey(acc.APIKeyEncrypted)
+	if err != nil {
+		return nil, VideoAccountCredentials{}, nil, fmt.Errorf("decrypt media account api_key: %w", err)
+	}
+	return acc, VideoAccountCredentials{
+		AccountID:   acc.ID,
+		AdapterType: acc.AdapterType,
+		BaseURL:     acc.BaseURL,
+		APIKey:      apiKey,
+	}, adapter, nil
+}
+
+// ListActiveCatalogAudioModels 聚合全部活跃可调度音频账号暴露的脱敏音频模型目录。
+func (s *MediaAccountService) ListActiveCatalogAudioModels(ctx context.Context) ([]CatalogMediaModel, error) {
+	if s == nil || s.repo == nil {
+		return []CatalogMediaModel{}, nil
+	}
+	accounts, err := s.repo.ListAllByModality(ctx, MediaModalityAudio)
+	if err != nil {
+		return nil, err
+	}
+	return AggregateActiveAudioCatalogModels(accounts), nil
+}
+
+// HasAudioModelConfigured 判断给定逻辑模型是否在活跃音频账号池中配置。
+func (s *MediaAccountService) HasAudioModelConfigured(ctx context.Context, logicalModel string) bool {
+	if s == nil || s.repo == nil {
+		return false
+	}
+	target := strings.ToLower(strings.TrimSpace(logicalModel))
+	if target == "" {
+		return false
+	}
+	accounts, err := s.repo.ListAllByModality(ctx, MediaModalityAudio)
+	if err != nil {
+		return false
+	}
+	for _, acc := range accounts {
+		if acc.Status != MediaAccountStatusActive || !acc.Schedulable {
+			continue
+		}
+		if _, ok := findEnabledBinding(acc.SupportedModels, target, ""); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// PreviewAudioAccountPricing 返回指定音频逻辑模型最高优先级活跃账号的 rate_multiplier 与 pricing_override。
+func (s *MediaAccountService) PreviewAudioAccountPricing(ctx context.Context, logicalModel string) (float64, map[string]any) {
+	if s == nil || s.repo == nil {
+		return 1.0, nil
+	}
+	cands, err := s.SelectAudioCandidates(ctx, logicalModel)
+	if err != nil || len(cands) == 0 {
+		return 1.0, nil
+	}
+	return cands[0].Account.RateMultiplier, cands[0].Account.PricingOverride
+}
+
 // PreviewAccountPricing 返回指定逻辑模型最高优先级活跃账号的 rate_multiplier 与 pricing_override，用于精准报价。
 func (s *MediaAccountService) PreviewAccountPricing(ctx context.Context, logicalModel, resolution string) (float64, map[string]any) {
 	if s == nil || s.repo == nil {
@@ -944,22 +1189,32 @@ func (s *MediaAccountService) decryptAPIKey(encrypted string) (string, error) {
 }
 
 func resolveAdapterDefaults(modality, adapterType string) (string, []string, error) {
-	if strings.EqualFold(modality, MediaModalityImage) {
+	switch strings.ToLower(strings.TrimSpace(modality)) {
+	case MediaModalityImage:
 		meta, ok := GetImageAdapterCatalogItem(adapterType)
 		if !ok {
 			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken or openai_images for image modality")
 		}
 		return meta.DefaultBaseURL, meta.DefaultModels, nil
+	case MediaModalityAudio:
+		meta, ok := GetAudioAdapterCatalogItem(adapterType)
+		if !ok {
+			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken for audio modality")
+		}
+		return meta.DefaultBaseURL, meta.DefaultModels, nil
+	default:
+		meta, ok := GetVideoAdapterCatalogItem(adapterType)
+		if !ok {
+			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken, or xingapi")
+		}
+		return meta.DefaultBaseURL, meta.DefaultModels, nil
 	}
-	meta, ok := GetVideoAdapterCatalogItem(adapterType)
-	if !ok {
-		return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken, or xingapi")
-	}
-	return meta.DefaultBaseURL, meta.DefaultModels, nil
 }
 
 func normalizeMediaAccountBindingsForModality(modality string, input []MediaAccountModelBinding, defaultModels []string) []MediaAccountModelBinding {
-	isImage := strings.EqualFold(modality, MediaModalityImage)
+	normModality := strings.ToLower(strings.TrimSpace(modality))
+	isImage := normModality == MediaModalityImage
+	isAudio := normModality == MediaModalityAudio
 	if len(input) == 0 && len(defaultModels) > 0 {
 		out := make([]MediaAccountModelBinding, 0, len(defaultModels))
 		for _, m := range defaultModels {
@@ -968,7 +1223,7 @@ func normalizeMediaAccountBindingsForModality(modality string, input []MediaAcco
 				if spec, ok := GetBuiltinImageModelSpec(m); ok {
 					res = copyVideoStrings(spec.Resolutions)
 				}
-			} else {
+			} else if !isAudio {
 				if spec, ok := GetBuiltinVideoModelSpec(m); ok {
 					res = copyVideoStrings(spec.Resolutions)
 				}
@@ -1075,11 +1330,63 @@ func sortImageCandidatesByPriorityAndWeight(in []ImageDispatchCandidate) []Image
 	return out
 }
 
+func sortAudioCandidatesByPriorityAndWeight(in []AudioDispatchCandidate) []AudioDispatchCandidate {
+	if len(in) <= 1 {
+		return in
+	}
+	sort.SliceStable(in, func(i, j int) bool {
+		if in[i].Account.Priority != in[j].Account.Priority {
+			return in[i].Account.Priority < in[j].Account.Priority
+		}
+		return in[i].Account.ID < in[j].Account.ID
+	})
+
+	out := make([]AudioDispatchCandidate, 0, len(in))
+	for i := 0; i < len(in); {
+		j := i + 1
+		for j < len(in) && in[j].Account.Priority == in[i].Account.Priority {
+			j++
+		}
+		bucket := make([]AudioDispatchCandidate, j-i)
+		copy(bucket, in[i:j])
+		for len(bucket) > 0 {
+			totalWeight := 0
+			for _, c := range bucket {
+				w := c.Account.Weight
+				if w < 1 {
+					w = 1
+				}
+				totalWeight += w
+			}
+			pick := rand.IntN(totalWeight)
+			chosenIdx := 0
+			for idx, c := range bucket {
+				w := c.Account.Weight
+				if w < 1 {
+					w = 1
+				}
+				if pick < w {
+					chosenIdx = idx
+					break
+				}
+				pick -= w
+			}
+			out = append(out, bucket[chosenIdx])
+			bucket = append(bucket[:chosenIdx], bucket[chosenIdx+1:]...)
+		}
+		i = j
+	}
+	return out
+}
+
 func canonicalBuiltinMediaModelID(modelID string) string {
 	if spec, ok := GetBuiltinVideoModelSpec(modelID); ok {
 		return spec.ID
 	}
 	if spec, ok := GetBuiltinImageModelSpec(modelID); ok {
+		return spec.ID
+	}
+	if spec, ok := GetBuiltinAudioModelSpec(modelID); ok {
 		return spec.ID
 	}
 	return ""
