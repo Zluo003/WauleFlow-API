@@ -96,6 +96,7 @@ type CreateMediaTaskResponse struct {
 	TaskType      string  `json:"task_type,omitempty"`
 	Model         string  `json:"model,omitempty"`
 	Status        string  `json:"status"`
+	Draft         bool    `json:"draft,omitempty"`
 	EstimatedCost float64 `json:"estimated_cost"`
 	HoldAmount    float64 `json:"hold_amount"`
 }
@@ -746,13 +747,42 @@ func (s *MediaTaskService) Quote(ctx context.Context, req MediaQuoteRequest) (*M
 	}
 	if modality == MediaModalityVideo {
 		if spec, ok := GetBuiltinVideoModelSpec(model); ok {
-			res := NormalizeVideoResolution(stringFromParams(req.Params, "resolution"), spec.DefaultResolution)
+			defaultRes := spec.DefaultResolution
+			draftFlag, _ := optionalBoolFromParams(req.Params, "draft")
+			draftTaskID := strings.TrimSpace(stringFromParams(req.Params, "draft_task_id"))
+			if spec.SupportsDraftMode {
+				if draftFlag {
+					defaultRes = "480p"
+				} else if draftTaskID != "" {
+					defaultRes = "1080p"
+				}
+			}
+			res := NormalizeVideoResolution(stringFromParams(req.Params, "resolution"), defaultRes)
 			if !videoStringsContainsIgnoreCase(spec.Resolutions, res) {
 				return nil, infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("resolution %q is not supported by model %s", res, spec.ID))
+			}
+			if spec.SupportsDraftMode {
+				if draftTaskID != "" && res != "1080p" {
+					return nil, infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("draft upgrade for %s only supports 1080p resolution", spec.ID))
+				}
+				if draftTaskID == "" && draftFlag && res != "480p" {
+					return nil, infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("draft mode for %s only supports 480p resolution", spec.ID))
+				}
 			}
 			dur := intFromParams(req.Params, "duration", 0)
 			if dur <= 0 {
 				dur = intFromParams(req.Params, "seconds", 0)
+			}
+			if dur <= 0 && draftTaskID != "" {
+				dur = intFromParams(req.InputMeta, "draft_duration", 0)
+				if dur <= 0 && s.repo != nil {
+					if src, srcErr := s.repo.GetTaskByID(ctx, draftTaskID); srcErr == nil && src != nil {
+						ledger, hasLedger := BillingLedgerContextFromContext(ctx)
+						if !hasLedger || ledger.MemberUserID <= 0 || src.UserID == ledger.MemberUserID {
+							dur = resolveDraftTaskDuration(src)
+						}
+					}
+				}
 			}
 			videoDurs := extractVideoDurationsFromInputMeta(req.InputMeta)
 			hasRefVideo := len(videoDurs) > 0 || intFromParams(req.InputMeta, "video_count", 0) > 0
@@ -1021,6 +1051,11 @@ func (s *MediaTaskService) CreateTask(
 	switch modality {
 	case MediaModalityVideo:
 		normParams["task_type"] = taskType
+		if draftFlag, _ := optionalBoolFromParams(normParams, "draft"); draftFlag {
+			if NormalizeVideoResolution(stringFromParams(normParams, "resolution"), "") == "" {
+				normParams["resolution"] = "480p"
+			}
+		}
 		if res := NormalizeVideoResolution(stringFromParams(normParams, "resolution"), ""); res != "" {
 			normParams["resolution"] = res
 		}
@@ -1086,6 +1121,7 @@ func (s *MediaTaskService) CreateTask(
 			if existing.Modality == MediaModalityVideo {
 				existingTaskType = ResolveTaskType(existing.Action, existing.Params)
 			}
+			existingDraft, _ := optionalBoolFromParams(existing.Params, "draft")
 			return &CreateMediaTaskResponse{
 				ID:            existing.TaskID,
 				TaskID:        existing.TaskID,
@@ -1095,9 +1131,27 @@ func (s *MediaTaskService) CreateTask(
 				TaskType:      existingTaskType,
 				Model:         existing.Model,
 				Status:        NormalizePublicMediaStatus(existing.Status),
+				Draft:         existingDraft,
 				EstimatedCost: existing.EstimatedCost,
 				HoldAmount:    existing.HoldAmount,
 			}, nil
+		}
+	}
+
+	// 样片转正（draft_task_id）：校验归属、同模型、7天有效期、防重复转正，并锁定源样片账号与上游任务ID
+	var sourceDraftTask *MediaTaskRecord
+	if modality == MediaModalityVideo {
+		if draftTaskID := strings.TrimSpace(stringFromParams(req.Params, "draft_task_id")); draftTaskID != "" {
+			src, draftDur, prepErr := s.prepareDraftUpgradeSource(ctx, userID, model, draftTaskID)
+			if prepErr != nil {
+				return nil, prepErr
+			}
+			sourceDraftTask = src
+			req.Params["resolution"] = "1080p"
+			req.Params["duration"] = draftDur
+			req.Params["_locked_media_account_id"] = *src.MediaAccountID
+			req.Params["_upstream_draft_task_id"] = src.UpstreamTaskID
+			req.Params["_source_draft_task_id"] = src.TaskID
 		}
 	}
 
@@ -1175,6 +1229,9 @@ func (s *MediaTaskService) CreateTask(
 		_, _ = s.holdService.ReleaseBalanceHold(ctx, hold.HoldID, BalanceHoldStatusReleased)
 		return nil, err
 	}
+	if sourceDraftTask != nil {
+		s.lockDraftUpgradeSource(ctx, sourceDraftTask, task.TaskID)
+	}
 	_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
 		TaskID:    task.TaskID,
 		EventType: "created",
@@ -1188,6 +1245,7 @@ func (s *MediaTaskService) CreateTask(
 	}
 
 	objType := publicObjectTypeForModality(modality)
+	isDraft, _ := optionalBoolFromParams(task.Params, "draft")
 	return &CreateMediaTaskResponse{
 		ID:            task.TaskID,
 		TaskID:        task.TaskID,
@@ -1197,6 +1255,7 @@ func (s *MediaTaskService) CreateTask(
 		TaskType:      taskType,
 		Model:         task.Model,
 		Status:        NormalizePublicMediaStatus(task.Status),
+		Draft:         isDraft,
 		EstimatedCost: task.EstimatedCost,
 		HoldAmount:    task.HoldAmount,
 	}, nil
@@ -1350,6 +1409,7 @@ func (s *MediaTaskService) CancelTask(ctx context.Context, userID int64, taskID 
 	if task.HoldID != "" {
 		_, _ = s.holdService.ReleaseBalanceHold(ctx, task.HoldID, BalanceHoldStatusReleased)
 	}
+	s.releaseDraftUpgradeLock(ctx, task)
 	s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusCancelled, "TASK_CANCELLED", "用户已取消任务，预扣费用已全额退还")
 	s.enrichTaskView(ctx, task)
 	return task, nil
@@ -1596,11 +1656,34 @@ func (s *MediaTaskService) submitQueuedTask(ctx context.Context, task *MediaTask
 }
 
 // submitVideoTaskViaAccountPool 从多供应商视频账号池按优先级与权重选号，遇 401/402/403/429/5xx 自动 Failover 下一候选。
+// 若任务携带 _locked_media_account_id（如 Kling 4.5 样片转正必须使用同账号同 Key），则严格锁定该源账号绝不切换。
 func (s *MediaTaskService) submitVideoTaskViaAccountPool(ctx context.Context, task *MediaTaskRecord) (bool, error) {
-	res := NormalizeVideoResolution(stringFromParams(task.Params, "resolution"), "")
-	candidates, err := s.mediaAccountSvc.SelectCandidates(ctx, task.Model, res)
-	if err != nil {
-		return true, s.failTaskAndRelease(ctx, task, "VIDEO_DISPATCH_ERROR", "failed to schedule video generation task")
+	var candidates []VideoDispatchCandidate
+	if lockedAccID, hasLocked := optionalInt64FromParams(task.Params, "_locked_media_account_id"); hasLocked && lockedAccID > 0 {
+		acc, creds, adapter, err := s.mediaAccountSvc.GetCredentialsByAccountID(ctx, lockedAccID)
+		if err != nil || acc == nil || adapter == nil {
+			return true, s.failTaskAndRelease(ctx, task, "DRAFT_ACCOUNT_UNAVAILABLE", "the original video account used for the draft task is no longer available")
+		}
+		if acc.Status != MediaAccountStatusActive {
+			return true, s.failTaskAndRelease(ctx, task, "DRAFT_ACCOUNT_DISABLED", "the original video account used for the draft task is disabled")
+		}
+		upstreamModel := task.Model
+		if binding, ok := findEnabledBinding(acc.SupportedModels, task.Model, "1080p"); ok && strings.TrimSpace(binding.UpstreamModel) != "" {
+			upstreamModel = binding.UpstreamModel
+		}
+		candidates = []VideoDispatchCandidate{{
+			Account:       *acc,
+			Creds:         creds,
+			Adapter:       adapter,
+			UpstreamModel: upstreamModel,
+		}}
+	} else {
+		res := NormalizeVideoResolution(stringFromParams(task.Params, "resolution"), "")
+		var err error
+		candidates, err = s.mediaAccountSvc.SelectCandidates(ctx, task.Model, res)
+		if err != nil {
+			return true, s.failTaskAndRelease(ctx, task, "VIDEO_DISPATCH_ERROR", "failed to schedule video generation task")
+		}
 	}
 	if len(candidates) == 0 {
 		// 若旧版 registry 注册了对应模型驱动则回退，否则明确报错并释放冻结
@@ -1773,6 +1856,7 @@ func (s *MediaTaskService) pollVideoTaskViaLockedAccount(ctx context.Context, ta
 			return s.failTaskAndRelease(ctx, task, "VIDEO_PERSIST_FAILED", "failed to download generated video output")
 		}
 		actualCost := s.resolveVideoActualCost(ctx, task, acc, poll.Usage, poll.ActualDuration, poll.ActualResolution)
+		s.applyCompletedVideoDraftAndExtraMeta(task, poll)
 		return s.persistOutputsAndSettle(ctx, task, blobs, actualCost)
 	case MediaTaskStatusFailed:
 		return s.failTaskAndRelease(ctx, task, "VIDEO_GENERATION_FAILED", sanitizePublicErrorText(poll.ErrorMessage, "video generation failed"))
@@ -1795,6 +1879,7 @@ func (s *MediaTaskService) pollVideoTaskViaLockedAccount(ctx context.Context, ta
 		if task.HoldID != "" {
 			_, _ = s.holdService.ReleaseBalanceHold(ctx, task.HoldID, BalanceHoldStatusReleased)
 		}
+		s.releaseDraftUpgradeLock(ctx, task)
 		s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusCancelled, "TASK_CANCELLED", "上游任务已取消，预扣费用已全额退还")
 		return nil
 	default:
@@ -2118,6 +2203,7 @@ func (s *MediaTaskService) pollImageTaskViaLockedAccount(ctx context.Context, ta
 		if task.HoldID != "" {
 			_, _ = s.holdService.ReleaseBalanceHold(ctx, task.HoldID, BalanceHoldStatusReleased)
 		}
+		s.releaseDraftUpgradeLock(ctx, task)
 		s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusCancelled, "TASK_CANCELLED", "上游任务已取消，预扣费用已全额退还")
 		return nil
 	default:
@@ -2320,7 +2406,7 @@ func (s *MediaTaskService) submitAudioTaskViaAccountPool(ctx context.Context, ta
 		s.mediaAccountSvc.RecordSubmitSuccess(ctx, accID)
 
 		if submitRes.Status == MediaTaskStatusSucceeded {
-			blobs, dlErr := s.fetchAudioOutputsForPersistence(ctx, task, cand.Creds, cand.Adapter, &MediaProviderPollResult{Outputs: submitRes.Outputs})
+			blobs, dlErr := s.fetchAudioOutputsForPersistence(ctx, task, &cand.Account, cand.Creds, cand.Adapter, &MediaProviderPollResult{Outputs: submitRes.Outputs})
 			if dlErr != nil {
 				return true, s.failTaskAndRelease(ctx, task, "AUDIO_PERSIST_FAILED", "failed to download generated audio output")
 			}
@@ -2384,7 +2470,7 @@ func (s *MediaTaskService) pollAudioTaskViaLockedAccount(ctx context.Context, ta
 
 	switch poll.Status {
 	case MediaTaskStatusSucceeded:
-		blobs, dlErr := s.fetchAudioOutputsForPersistence(ctx, task, creds, adapter, poll)
+		blobs, dlErr := s.fetchAudioOutputsForPersistence(ctx, task, acc, creds, adapter, poll)
 		if dlErr != nil {
 			var upErr *UpstreamVideoError
 			if errors.As(dlErr, &upErr) && upErr.Transient && task.RetryCount < 6 {
@@ -2415,6 +2501,7 @@ func (s *MediaTaskService) pollAudioTaskViaLockedAccount(ctx context.Context, ta
 		if task.HoldID != "" {
 			_, _ = s.holdService.ReleaseBalanceHold(ctx, task.HoldID, BalanceHoldStatusReleased)
 		}
+		s.releaseDraftUpgradeLock(ctx, task)
 		s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusCancelled, "TASK_CANCELLED", "上游任务已取消，预扣费用已全额退还")
 		return nil
 	default:
@@ -2431,10 +2518,16 @@ func (s *MediaTaskService) pollAudioTaskViaLockedAccount(ctx context.Context, ta
 func (s *MediaTaskService) fetchAudioOutputsForPersistence(
 	ctx context.Context,
 	task *MediaTaskRecord,
+	acc *MediaAccountRecord,
 	creds VideoAccountCredentials,
 	adapter AudioUpstreamAdapter,
 	poll *MediaProviderPollResult,
 ) ([]MediaProviderOutputBlob, error) {
+	if acc.ShouldForwardOutputURL() && !poll.NeedsContentDownload && len(poll.Outputs) > 0 {
+		if forwarded, ok := tryPrepareForwardURLOutputs(poll.Outputs, MediaModalityAudio); ok {
+			return forwarded, nil
+		}
+	}
 	if !poll.NeedsContentDownload && len(poll.Outputs) > 0 {
 		out := make([]MediaProviderOutputBlob, 0, len(poll.Outputs))
 		for i, item := range poll.Outputs {
@@ -2841,8 +2934,200 @@ func (s *MediaTaskService) failTaskAndRelease(ctx context.Context, task *MediaTa
 	if task.HoldID != "" {
 		_, _ = s.holdService.ReleaseBalanceHold(ctx, task.HoldID, BalanceHoldStatusReleased)
 	}
+	s.releaseDraftUpgradeLock(ctx, task)
 	s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusFailed, errCode, errMsg)
 	return nil
+}
+
+func resolveDraftTaskDuration(src *MediaTaskRecord) int {
+	if src == nil {
+		return 0
+	}
+	if dm := ExtractDraftMetaFromBillingMeta(src.BillingMeta); dm != nil && dm.DurationSeconds > 0 {
+		return dm.DurationSeconds
+	}
+	if u := ExtractUsageFromBillingMeta(src.BillingMeta); u != nil {
+		if u.DurationSeconds > 0 {
+			return u.DurationSeconds
+		}
+		if u.BillingSeconds > 0 {
+			return u.BillingSeconds
+		}
+	}
+	if len(src.Outputs) > 0 && src.Outputs[0].DurationMS > 0 {
+		if sec := int((src.Outputs[0].DurationMS + 500) / 1000); sec > 0 {
+			return sec
+		}
+	}
+	return intFromParams(src.Params, "duration", 5)
+}
+
+func (s *MediaTaskService) prepareDraftUpgradeSource(ctx context.Context, userID int64, targetModel, draftTaskID string) (*MediaTaskRecord, int, error) {
+	if s.repo == nil {
+		return nil, 0, infraerrors.ServiceUnavailable("MEDIA_TASK_REPO_UNAVAILABLE", "media task repository is unavailable")
+	}
+	src, err := s.repo.GetTaskByID(ctx, draftTaskID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if src == nil || src.UserID != userID {
+		return nil, 0, infraerrors.BadRequest("DRAFT_TASK_NOT_FOUND", "draft task not found or does not belong to current user")
+	}
+	if src.Modality != MediaModalityVideo {
+		return nil, 0, infraerrors.BadRequest("DRAFT_TASK_INVALID", "source task is not a video draft task")
+	}
+	targetSpec, hasTarget := GetBuiltinVideoModelSpec(targetModel)
+	srcSpec, hasSrc := GetBuiltinVideoModelSpec(src.Model)
+	if !hasTarget || !hasSrc || targetSpec.ID != srcSpec.ID {
+		return nil, 0, infraerrors.BadRequest("DRAFT_MODEL_MISMATCH", fmt.Sprintf("draft upgrade model %q must match source draft model %q", targetModel, src.Model))
+	}
+	if src.Status != MediaTaskStatusSucceeded {
+		return nil, 0, infraerrors.BadRequest("DRAFT_TASK_NOT_READY", "source draft task has not completed yet")
+	}
+	srcIsDraft, _ := optionalBoolFromParams(src.Params, "draft")
+	srcDraftMeta := ExtractDraftMetaFromBillingMeta(src.BillingMeta)
+	if !srcIsDraft && (srcDraftMeta == nil || !srcDraftMeta.IsDraft) {
+		return nil, 0, infraerrors.BadRequest("DRAFT_TASK_INVALID", "source task is not a draft video")
+	}
+	if src.MediaAccountID == nil || *src.MediaAccountID <= 0 || strings.TrimSpace(src.UpstreamTaskID) == "" {
+		return nil, 0, infraerrors.BadRequest("DRAFT_SOURCE_UNAVAILABLE", "source draft task is missing upstream channel binding")
+	}
+	if srcDraftMeta != nil && srcDraftMeta.UpgradedTaskID != "" {
+		return nil, 0, infraerrors.Conflict("DRAFT_TASK_ALREADY_UPGRADED", "this draft task has already been upgraded to 1080p")
+	}
+	// 校验 7 天有效期
+	var expiresAt time.Time
+	if srcDraftMeta != nil && srcDraftMeta.UpgradeExpiresAt != "" {
+		if parsed, parseErr := time.Parse(time.RFC3339, srcDraftMeta.UpgradeExpiresAt); parseErr == nil {
+			expiresAt = parsed
+		}
+	}
+	if expiresAt.IsZero() && src.CompletedAt != nil {
+		expiresAt = src.CompletedAt.UTC().Add(klingDraftUpgradeTTL)
+	}
+	if !expiresAt.IsZero() && time.Now().UTC().After(expiresAt) {
+		return nil, 0, infraerrors.BadRequest("DRAFT_TASK_EXPIRED", "draft task has exceeded the 7-day upgrade window")
+	}
+
+	dur := resolveDraftTaskDuration(src)
+	if dur < targetSpec.MinDuration || dur > targetSpec.MaxDuration {
+		dur = targetSpec.DefaultDuration
+	}
+	return src, dur, nil
+}
+
+func (s *MediaTaskService) lockDraftUpgradeSource(ctx context.Context, src *MediaTaskRecord, upgradeTaskID string) {
+	if s.repo == nil || src == nil || upgradeTaskID == "" {
+		return
+	}
+	if src.BillingMeta == nil {
+		src.BillingMeta = map[string]any{}
+	}
+	dm := ExtractDraftMetaFromBillingMeta(src.BillingMeta)
+	if dm == nil {
+		expiresAt := ""
+		if src.CompletedAt != nil {
+			expiresAt = src.CompletedAt.UTC().Add(klingDraftUpgradeTTL).Format(time.RFC3339)
+		}
+		dm = &MediaTaskDraftMeta{
+			IsDraft:           true,
+			UpgradeResolution: "1080p",
+			UpgradeExpiresAt:  expiresAt,
+			DurationSeconds:   resolveDraftTaskDuration(src),
+			Ratio:             stringFromParams(src.Params, "ratio"),
+		}
+	}
+	dm.CanUpgrade = false
+	dm.UpgradedTaskID = upgradeTaskID
+	src.BillingMeta["draft"] = dm
+	_ = s.repo.UpdateTaskState(ctx, src)
+}
+
+func (s *MediaTaskService) releaseDraftUpgradeLock(ctx context.Context, upgradeTask *MediaTaskRecord) {
+	if s.repo == nil || upgradeTask == nil {
+		return
+	}
+	srcTaskID := strings.TrimSpace(stringFromParams(upgradeTask.Params, "_source_draft_task_id"))
+	if srcTaskID == "" {
+		return
+	}
+	src, err := s.repo.GetTaskByID(ctx, srcTaskID)
+	if err != nil || src == nil {
+		return
+	}
+	dm := ExtractDraftMetaFromBillingMeta(src.BillingMeta)
+	if dm == nil || dm.UpgradedTaskID != upgradeTask.TaskID {
+		return
+	}
+	dm.UpgradedTaskID = ""
+	canUpgrade := true
+	if dm.UpgradeExpiresAt != "" {
+		if exp, parseErr := time.Parse(time.RFC3339, dm.UpgradeExpiresAt); parseErr == nil && time.Now().UTC().After(exp) {
+			canUpgrade = false
+		}
+	}
+	dm.CanUpgrade = canUpgrade
+	if src.BillingMeta == nil {
+		src.BillingMeta = map[string]any{}
+	}
+	src.BillingMeta["draft"] = dm
+	_ = s.repo.UpdateTaskState(ctx, src)
+}
+
+func (s *MediaTaskService) applyCompletedVideoDraftAndExtraMeta(task *MediaTaskRecord, poll *MediaProviderPollResult) {
+	if task == nil {
+		return
+	}
+	if task.BillingMeta == nil {
+		task.BillingMeta = map[string]any{}
+	}
+	if poll != nil && strings.TrimSpace(poll.LastFrameURL) != "" {
+		task.BillingMeta["last_frame_url"] = strings.TrimSpace(poll.LastFrameURL)
+	}
+	if srcDraftID := strings.TrimSpace(stringFromParams(task.Params, "_source_draft_task_id")); srcDraftID != "" {
+		task.BillingMeta["draft"] = &MediaTaskDraftMeta{
+			IsDraft:           false,
+			CanUpgrade:        false,
+			SourceDraftTaskID: srcDraftID,
+		}
+		return
+	}
+	isDraft, _ := optionalBoolFromParams(task.Params, "draft")
+	if !isDraft && (poll == nil || poll.Draft == nil || !poll.Draft.IsDraft) {
+		return
+	}
+	var dm MediaTaskDraftMeta
+	if poll != nil && poll.Draft != nil {
+		dm = *poll.Draft
+	} else {
+		dm = MediaTaskDraftMeta{
+			IsDraft:           true,
+			CanUpgrade:        true,
+			UpgradeResolution: "1080p",
+			UpgradeExpiresAt:  time.Now().UTC().Add(klingDraftUpgradeTTL).Format(time.RFC3339),
+		}
+	}
+	if dm.UpgradeResolution == "" {
+		dm.UpgradeResolution = "1080p"
+	}
+	if dm.UpgradeExpiresAt == "" {
+		dm.UpgradeExpiresAt = time.Now().UTC().Add(klingDraftUpgradeTTL).Format(time.RFC3339)
+	}
+	if dm.DurationSeconds <= 0 {
+		if poll != nil && poll.ActualDuration > 0 {
+			dm.DurationSeconds = poll.ActualDuration
+		} else {
+			dm.DurationSeconds = resolveDraftTaskDuration(task)
+		}
+	}
+	if dm.Ratio == "" {
+		if poll != nil && poll.ActualRatio != "" {
+			dm.Ratio = poll.ActualRatio
+		} else {
+			dm.Ratio = stringFromParams(task.Params, "ratio")
+		}
+	}
+	task.BillingMeta["draft"] = &dm
 }
 
 func (s *MediaTaskService) buildProviderSubmitRequest(ctx context.Context, task *MediaTaskRecord) (MediaProviderSubmitRequest, error) {

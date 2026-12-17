@@ -6,7 +6,13 @@
 import { apiClient } from '../client'
 
 export type MediaModality = 'video' | 'image' | 'audio'
-export type MediaAdapterType = 'seedance_official' | 'maitoken_sdj' | 'maitoken' | 'xingapi' | 'openai_images'
+export type MediaAdapterType =
+  | 'seedance_official'
+  | 'maitoken_sdj'
+  | 'maitoken_kling'
+  | 'maitoken'
+  | 'xingapi'
+  | 'openai_images'
 export type MediaAccountStatus = 'active' | 'disabled'
 export type MediaOutputStorageRule = 'follow_global' | 'forward_url'
 
@@ -35,6 +41,7 @@ export interface MediaAdminModelCatalogItem {
   ratios: string[]
   supports_retake?: boolean
   supports_audio?: boolean
+  supports_draft_mode?: boolean
   max_ref_images?: number
   max_ref_audios?: number
   max_ref_videos?: number
@@ -256,6 +263,22 @@ export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
     }
   },
   {
+    type: 'maitoken_kling',
+    modality: 'video',
+    name: 'MaiToken Kling',
+    description:
+      'MaiToken kling4.5官方分组协议（/v1/videos），原生支持 Kling 4.5 Preview 1080p 直出、4-45 秒长时长、首尾帧及 480p 样片→1080p 一键转正',
+    default_base_url: 'https://api.mai-token.com',
+    default_models: ['kling-4.5-preview'],
+    recommended_models: ['kling-4.5-preview'],
+    default_upstream_models: {
+      'kling-4.5-preview': 'kling-4.5-preview'
+    },
+    default_model_resolutions: {
+      'kling-4.5-preview': ['480p', '1080p']
+    }
+  },
+  {
     type: 'maitoken',
     modality: 'video',
     name: 'MaiToken',
@@ -285,42 +308,6 @@ export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
 
 export const DEFAULT_IMAGE_ADAPTERS: MediaAdapterMeta[] = [
   {
-    type: 'maitoken_sdj',
-    modality: 'video',
-    name: 'MaiToken SDJ',
-    description:
-      'MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 全系 5 款模型并按实际成片秒数结算',
-    default_base_url: 'https://api.mai-token.com',
-    default_models: [
-      'doubao-seedance-2-0-260128',
-      'doubao-seedance-2-0-fast-260128',
-      'doubao-seedance-2-0-mini-260615',
-      'doubao-seedance-2-5-260628',
-      'doubao-seedance-2-5-flash-261115'
-    ],
-    recommended_models: [
-      'doubao-seedance-2-0-260128',
-      'doubao-seedance-2-0-fast-260128',
-      'doubao-seedance-2-0-mini-260615',
-      'doubao-seedance-2-5-260628',
-      'doubao-seedance-2-5-flash-261115'
-    ],
-    default_upstream_models: {
-      'doubao-seedance-2-0-260128': 'sdj-2.0',
-      'doubao-seedance-2-0-fast-260128': 'sdj-2.0-fast',
-      'doubao-seedance-2-0-mini-260615': 'sdj-2.0-mini',
-      'doubao-seedance-2-5-260628': 'sdj-2.5',
-      'doubao-seedance-2-5-flash-261115': 'sdj-2.5-flash'
-    },
-    default_model_resolutions: {
-      'doubao-seedance-2-0-260128': ['480p', '720p', '1080p', '4k'],
-      'doubao-seedance-2-0-fast-260128': ['480p', '720p'],
-      'doubao-seedance-2-0-mini-260615': ['480p', '720p'],
-      'doubao-seedance-2-5-260628': ['480p', '720p', '1080p', '4k'],
-      'doubao-seedance-2-5-flash-261115': ['480p', '720p']
-    }
-  },
-  {
     type: 'maitoken',
     modality: 'image',
     name: 'MaiToken（Seedream 官方生图协议）',
@@ -333,42 +320,6 @@ export const DEFAULT_IMAGE_ADAPTERS: MediaAdapterMeta[] = [
 ]
 
 export const DEFAULT_AUDIO_ADAPTERS: MediaAdapterMeta[] = [
-  {
-    type: 'maitoken_sdj',
-    modality: 'video',
-    name: 'MaiToken SDJ',
-    description:
-      'MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 全系 5 款模型并按实际成片秒数结算',
-    default_base_url: 'https://api.mai-token.com',
-    default_models: [
-      'doubao-seedance-2-0-260128',
-      'doubao-seedance-2-0-fast-260128',
-      'doubao-seedance-2-0-mini-260615',
-      'doubao-seedance-2-5-260628',
-      'doubao-seedance-2-5-flash-261115'
-    ],
-    recommended_models: [
-      'doubao-seedance-2-0-260128',
-      'doubao-seedance-2-0-fast-260128',
-      'doubao-seedance-2-0-mini-260615',
-      'doubao-seedance-2-5-260628',
-      'doubao-seedance-2-5-flash-261115'
-    ],
-    default_upstream_models: {
-      'doubao-seedance-2-0-260128': 'sdj-2.0',
-      'doubao-seedance-2-0-fast-260128': 'sdj-2.0-fast',
-      'doubao-seedance-2-0-mini-260615': 'sdj-2.0-mini',
-      'doubao-seedance-2-5-260628': 'sdj-2.5',
-      'doubao-seedance-2-5-flash-261115': 'sdj-2.5-flash'
-    },
-    default_model_resolutions: {
-      'doubao-seedance-2-0-260128': ['480p', '720p', '1080p', '4k'],
-      'doubao-seedance-2-0-fast-260128': ['480p', '720p'],
-      'doubao-seedance-2-0-mini-260615': ['480p', '720p'],
-      'doubao-seedance-2-5-260628': ['480p', '720p', '1080p', '4k'],
-      'doubao-seedance-2-5-flash-261115': ['480p', '720p']
-    }
-  },
   {
     type: 'maitoken',
     modality: 'audio',
@@ -493,6 +444,23 @@ export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
     supports_audio: true,
     pricing_summary: '480p: 0.20元/秒 · 720p: 0.40元/秒 · 1080p: 0.70元/秒',
     supported_adapters: ['maitoken', 'xingapi']
+  },
+  {
+    id: 'kling-4.5-preview',
+    label: 'Kling 4.5 Preview',
+    modality: 'video',
+    family: 'kling',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 45,
+    resolutions: ['480p', '1080p'],
+    ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'],
+    supports_retake: false,
+    supports_audio: true,
+    supports_draft_mode: true,
+    pricing_summary: '480p 样片: 0.40元/秒 · 1080p 正片: 1.20元/秒',
+    supported_adapters: ['maitoken_kling']
   }
 ]
 

@@ -29,31 +29,37 @@ var refPlaceholderRegex = regexp.MustCompile(`\{\{\s*ref\s+(\d+)\s*\}\}`)
 // UnifiedVideoRequest 描述 POST /v1/videos 与 POST /v1/videos/generations 的扁平下游标准请求体，
 // 同时兼容部分嵌套字段与常见别名以便外部调用方与桌面端统一接入。
 type UnifiedVideoRequest struct {
-	Model          string          `json:"model"`
-	ClientTaskID   string          `json:"client_task_id,omitempty"`
-	TaskType       string          `json:"task_type,omitempty"`
-	Action         string          `json:"action,omitempty"`
-	Prompt         string          `json:"prompt"`
-	NegativePrompt string          `json:"negative_prompt,omitempty"`
-	Resolution     string          `json:"resolution,omitempty"`
-	Ratio          string          `json:"ratio,omitempty"`
-	AspectRatio    string          `json:"aspect_ratio,omitempty"`
-	Duration       *int            `json:"duration,omitempty"`
-	Seconds        *int            `json:"seconds,omitempty"`
-	GenerateAudio  *bool           `json:"generate_audio,omitempty"`
-	Audio          *bool           `json:"audio,omitempty"`
-	CameraFixed    *bool           `json:"camera_fixed,omitempty"`
-	Seed           *int64          `json:"seed,omitempty"`
-	Watermark      *bool           `json:"watermark,omitempty"`
-	FirstFrame     string          `json:"first_frame,omitempty"`
-	LastFrame      string          `json:"last_frame,omitempty"`
-	Images         []string        `json:"images,omitempty"`
-	Videos         []string        `json:"videos,omitempty"`
-	Audios         []string        `json:"audios,omitempty"`
-	ReferenceOrder []any           `json:"reference_order,omitempty"`
-	InputMeta      map[string]any  `json:"input_meta,omitempty"`
-	Params         map[string]any  `json:"params,omitempty"`
-	Input          *MediaTaskInput `json:"input,omitempty"`
+	Model           string           `json:"model"`
+	ClientTaskID    string           `json:"client_task_id,omitempty"`
+	TaskType        string           `json:"task_type,omitempty"`
+	Action          string           `json:"action,omitempty"`
+	Prompt          string           `json:"prompt"`
+	NegativePrompt  string           `json:"negative_prompt,omitempty"`
+	Resolution      string           `json:"resolution,omitempty"`
+	Ratio           string           `json:"ratio,omitempty"`
+	AspectRatio     string           `json:"aspect_ratio,omitempty"`
+	Duration        *int             `json:"duration,omitempty"`
+	Seconds         *int             `json:"seconds,omitempty"`
+	Draft           *bool            `json:"draft,omitempty"`
+	DraftTaskID     string           `json:"draft_task_id,omitempty"`
+	GenerateAudio   *bool            `json:"generate_audio,omitempty"`
+	Audio           *bool            `json:"audio,omitempty"`
+	ReturnLastFrame *bool            `json:"return_last_frame,omitempty"`
+	CameraFixed     *bool            `json:"camera_fixed,omitempty"`
+	Seed            *int64           `json:"seed,omitempty"`
+	Watermark       *bool            `json:"watermark,omitempty"`
+	FirstFrame      string           `json:"first_frame,omitempty"`
+	LastFrame       string           `json:"last_frame,omitempty"`
+	FirstImage      string           `json:"first_image,omitempty"`
+	LastImage       string           `json:"last_image,omitempty"`
+	Content         []map[string]any `json:"content,omitempty"`
+	Images          []string         `json:"images,omitempty"`
+	Videos          []string         `json:"videos,omitempty"`
+	Audios          []string         `json:"audios,omitempty"`
+	ReferenceOrder  []any            `json:"reference_order,omitempty"`
+	InputMeta       map[string]any   `json:"input_meta,omitempty"`
+	Params          map[string]any   `json:"params,omitempty"`
+	Input           *MediaTaskInput  `json:"input,omitempty"`
 }
 
 // UnifiedVideoJobSpec 是经过严格规范化、SSRF 校验与跨模型预处理后的标准视频任务中间表示。
@@ -69,7 +75,10 @@ type UnifiedVideoJobSpec struct {
 	Ratio               string // 16:9 / 9:16 / 1:1 / 4:3 / 3:4 / 21:9 / adaptive
 	Duration            int    // <=0 表示未显式指定或请求 -1（由适配器规则处理）
 	DurationExplicit    bool
+	Draft               bool
+	DraftTaskID         string
 	GenerateAudio       *bool
+	ReturnLastFrame     *bool
 	CameraFixed         *bool
 	Seed                *int64
 	Watermark           *bool
@@ -110,7 +119,9 @@ type PublicVideoTaskView struct {
 	Status        string                `json:"status"` // queued | running | succeeded | failed | cancelled
 	Progress      int                   `json:"progress"`
 	VideoURL      string                `json:"video_url,omitempty"`
+	LastFrameURL  string                `json:"last_frame_url,omitempty"`
 	AudioURL      string                `json:"audio_url,omitempty"`
+	Draft         *MediaTaskDraftMeta   `json:"draft,omitempty"`
 	Outputs       []MediaTaskOutput     `json:"outputs"`
 	Images        []PublicImageItem     `json:"images,omitempty"`
 	Data          []PublicImageDataItem `json:"data,omitempty"`
@@ -247,6 +258,14 @@ func ToPublicVideoTaskView(task *MediaTaskRecord) *PublicVideoTaskView {
 		}
 	}
 
+	lastFrameURL := ""
+	if task.BillingMeta != nil {
+		if u, ok := task.BillingMeta["last_frame_url"].(string); ok {
+			lastFrameURL = strings.TrimSpace(u)
+		}
+	}
+	draftMeta := ExtractDraftMetaFromBillingMeta(task.BillingMeta)
+
 	return &PublicVideoTaskView{
 		ID:            task.TaskID,
 		TaskID:        task.TaskID,
@@ -259,7 +278,9 @@ func ToPublicVideoTaskView(task *MediaTaskRecord) *PublicVideoTaskView {
 		Status:        pubStatus,
 		Progress:      progress,
 		VideoURL:      videoURL,
+		LastFrameURL:  lastFrameURL,
 		AudioURL:      audioURL,
+		Draft:         draftMeta,
 		Outputs:       outputs,
 		Images:        images,
 		Data:          dataItems,
@@ -293,10 +314,19 @@ func (r UnifiedVideoRequest) ToCreateMediaTaskRequest() CreateMediaTaskRequest {
 	} else if r.Seconds != nil {
 		params["duration"] = *r.Seconds
 	}
+	if r.Draft != nil {
+		params["draft"] = *r.Draft
+	}
+	if draftID := strings.TrimSpace(r.DraftTaskID); draftID != "" {
+		params["draft_task_id"] = draftID
+	}
 	if r.GenerateAudio != nil {
 		params["generate_audio"] = *r.GenerateAudio
 	} else if r.Audio != nil {
 		params["generate_audio"] = *r.Audio
+	}
+	if r.ReturnLastFrame != nil {
+		params["return_last_frame"] = *r.ReturnLastFrame
 	}
 	if r.CameraFixed != nil {
 		params["camera_fixed"] = *r.CameraFixed
@@ -314,12 +344,62 @@ func (r UnifiedVideoRequest) ToCreateMediaTaskRequest() CreateMediaTaskRequest {
 	input := MediaTaskInput{
 		Prompt:          strings.TrimSpace(r.Prompt),
 		NegativePrompt:  strings.TrimSpace(r.NegativePrompt),
-		FirstFrameKey:   strings.TrimSpace(r.FirstFrame),
-		LastFrameKey:    strings.TrimSpace(r.LastFrame),
+		FirstFrameKey:   firstNonEmpty(r.FirstFrame, r.FirstImage),
+		LastFrameKey:    firstNonEmpty(r.LastFrame, r.LastImage),
 		InputObjectKeys: compactNonEmptyStrings(r.Images),
 		VideosKeys:      compactNonEmptyStrings(r.Videos),
 		AudiosKeys:      compactNonEmptyStrings(r.Audios),
 		ReferenceOrder:  r.ReferenceOrder,
+	}
+	// 兼容标准 content[] 格式（text / image_url[role=first_frame|last_frame|reference_image] / draft_task）
+	for _, item := range r.Content {
+		itemType := strings.ToLower(strings.TrimSpace(videoAsString(item["type"])))
+		switch itemType {
+		case "text":
+			if txt := strings.TrimSpace(videoAsString(item["text"])); txt != "" && input.Prompt == "" {
+				input.Prompt = txt
+			}
+		case "draft_task":
+			if dt := videoAsMap(item["draft_task"]); dt != nil {
+				if id := strings.TrimSpace(videoAsString(dt["id"])); id != "" && strings.TrimSpace(stringFromParams(params, "draft_task_id")) == "" {
+					params["draft_task_id"] = id
+				}
+			}
+		case "image_url":
+			var imgURL string
+			if imgObj := videoAsMap(item["image_url"]); imgObj != nil {
+				imgURL = strings.TrimSpace(videoAsString(imgObj["url"]))
+			} else {
+				imgURL = strings.TrimSpace(videoAsString(item["image_url"]))
+			}
+			if imgURL == "" {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(videoAsString(item["role"]))) {
+			case "first_frame":
+				if input.FirstFrameKey == "" {
+					input.FirstFrameKey = imgURL
+				}
+			case "last_frame":
+				if input.LastFrameKey == "" {
+					input.LastFrameKey = imgURL
+				}
+			default:
+				input.InputObjectKeys = append(input.InputObjectKeys, imgURL)
+			}
+		case "video_url":
+			if vObj := videoAsMap(item["video_url"]); vObj != nil {
+				if u := strings.TrimSpace(videoAsString(vObj["url"])); u != "" {
+					input.VideosKeys = append(input.VideosKeys, u)
+				}
+			}
+		case "audio_url":
+			if aObj := videoAsMap(item["audio_url"]); aObj != nil {
+				if u := strings.TrimSpace(videoAsString(aObj["url"])); u != "" {
+					input.AudiosKeys = append(input.AudiosKeys, u)
+				}
+			}
+		}
 	}
 	if r.Input != nil {
 		if input.Prompt == "" {
@@ -573,6 +653,54 @@ func ResolveMediaAssetURL(ctx context.Context, ossService *OSSStorageService, ra
 
 // ValidateUnifiedVideoRequest 在建单与预冻结前对视频任务做完整参数与互斥规则校验。
 func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTest bool) error {
+	spec, isBuiltin := GetBuiltinVideoModelSpec(req.Model)
+	draftFlag, _ := optionalBoolFromParams(req.Params, "draft")
+	draftTaskID := strings.TrimSpace(stringFromParams(req.Params, "draft_task_id"))
+
+	// 样片转正模式（draft_task_id）：仅支持具备 SupportsDraftMode 的模型，严禁混传内容/画幅/时长/音频/draft:true
+	if draftTaskID != "" {
+		if !isBuiltin || !spec.SupportsDraftMode {
+			return infraerrors.BadRequest("DRAFT_MODE_NOT_SUPPORTED", fmt.Sprintf("model %s does not support draft upgrade", req.Model))
+		}
+		if draftFlag {
+			return infraerrors.BadRequest("INVALID_DRAFT_UPGRADE_PARAMS", "draft_task_id cannot be combined with draft=true")
+		}
+		if strings.TrimSpace(req.Input.Prompt) != "" ||
+			strings.TrimSpace(req.Input.FirstFrameKey) != "" ||
+			strings.TrimSpace(req.Input.LastFrameKey) != "" ||
+			len(compactNonEmptyStrings(req.Input.InputObjectKeys)) > 0 ||
+			len(compactNonEmptyStrings(req.Input.VideosKeys)) > 0 ||
+			len(compactNonEmptyStrings(req.Input.AudiosKeys)) > 0 {
+			return infraerrors.BadRequest("INVALID_DRAFT_UPGRADE_PARAMS", "draft upgrade inherits prompt and media from source draft and must not include prompt or media inputs")
+		}
+		if strings.TrimSpace(firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio"))) != "" {
+			return infraerrors.BadRequest("INVALID_DRAFT_UPGRADE_PARAMS", "draft upgrade must not specify ratio")
+		}
+		if _, hasDur := optionalIntFromParams(req.Params, "duration"); hasDur {
+			return infraerrors.BadRequest("INVALID_DRAFT_UPGRADE_PARAMS", "draft upgrade must not specify duration")
+		}
+		if _, hasSec := optionalIntFromParams(req.Params, "seconds"); hasSec {
+			return infraerrors.BadRequest("INVALID_DRAFT_UPGRADE_PARAMS", "draft upgrade must not specify seconds")
+		}
+		if _, hasFrames := optionalIntFromParams(req.Params, "frames"); hasFrames {
+			return infraerrors.BadRequest("INVALID_DRAFT_UPGRADE_PARAMS", "draft upgrade must not specify frames")
+		}
+		if _, hasAudio := optionalBoolFromParams(req.Params, "generate_audio"); hasAudio {
+			return infraerrors.BadRequest("INVALID_DRAFT_UPGRADE_PARAMS", "draft upgrade must not specify generate_audio")
+		}
+		if _, hasAudioAlias := optionalBoolFromParams(req.Params, "audio"); hasAudioAlias {
+			return infraerrors.BadRequest("INVALID_DRAFT_UPGRADE_PARAMS", "draft upgrade must not specify audio")
+		}
+		if res := NormalizeVideoResolution(stringFromParams(req.Params, "resolution"), "1080p"); res != "1080p" {
+			return infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("draft upgrade for %s only supports 1080p resolution", spec.ID))
+		}
+		return nil
+	}
+
+	if draftFlag && (!isBuiltin || !spec.SupportsDraftMode) {
+		return infraerrors.BadRequest("DRAFT_MODE_NOT_SUPPORTED", fmt.Sprintf("model %s does not support draft mode", req.Model))
+	}
+
 	if strings.TrimSpace(req.Input.Prompt) == "" {
 		return infraerrors.BadRequest("PROMPT_REQUIRED", "prompt is required for video generation")
 	}
@@ -614,8 +742,25 @@ func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 		return infraerrors.BadRequest("REFERENCE_VIDEO_REQUIRED", "extend task_type requires at least one reference video")
 	}
 
-	if spec, ok := GetBuiltinVideoModelSpec(req.Model); ok {
-		if res := NormalizeVideoResolution(stringFromParams(req.Params, "resolution"), ""); res != "" {
+	if isBuiltin {
+		if spec.SupportsDraftMode {
+			res := NormalizeVideoResolution(stringFromParams(req.Params, "resolution"), "")
+			if draftFlag {
+				if res != "" && res != "480p" {
+					return infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("draft mode for %s only supports 480p resolution", spec.ID))
+				}
+			} else if res != "" && res != "1080p" {
+				return infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("regular mode for %s only supports 1080p resolution; enable draft=true for 480p preview", spec.ID))
+			}
+			if ratio := strings.ToLower(strings.TrimSpace(firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio")))); ratio != "" {
+				if !videoStringsContainsIgnoreCase(spec.Ratios, ratio) {
+					return infraerrors.BadRequest("INVALID_RATIO", fmt.Sprintf("ratio %q is not supported by model %s", ratio, spec.ID))
+				}
+			}
+			if taskType == VideoTaskTypeEdit || taskType == VideoTaskTypeExtend {
+				return infraerrors.BadRequest("UNSUPPORTED_TASK_TYPE", fmt.Sprintf("task_type %q is not supported by model %s", taskType, spec.ID))
+			}
+		} else if res := NormalizeVideoResolution(stringFromParams(req.Params, "resolution"), ""); res != "" {
 			if !videoStringsContainsIgnoreCase(spec.Resolutions, res) {
 				return infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("resolution %q is not supported by model %s", res, spec.ID))
 			}
@@ -673,6 +818,20 @@ func BuildUnifiedVideoJobSpec(
 		defaultDur = builtinSpec.DefaultDuration
 	}
 
+	if v, ok := optionalBoolFromParams(task.Params, "draft"); ok && v {
+		spec.Draft = true
+		if builtinSpec.SupportsDraftMode {
+			defaultRes = "480p"
+		}
+	}
+	spec.DraftTaskID = strings.TrimSpace(firstNonEmpty(
+		stringFromParams(task.Params, "_upstream_draft_task_id"),
+		stringFromParams(task.Params, "draft_task_id"),
+	))
+	if spec.DraftTaskID != "" {
+		defaultRes = "1080p"
+	}
+
 	spec.Resolution = NormalizeVideoResolution(stringFromParams(task.Params, "resolution"), defaultRes)
 	spec.Ratio = strings.ToLower(strings.TrimSpace(firstNonEmpty(
 		stringFromParams(task.Params, "ratio"),
@@ -693,6 +852,9 @@ func BuildUnifiedVideoJobSpec(
 		spec.GenerateAudio = &v
 	} else if v2, ok2 := optionalBoolFromParams(task.Params, "audio"); ok2 {
 		spec.GenerateAudio = &v2
+	}
+	if v, ok := optionalBoolFromParams(task.Params, "return_last_frame"); ok {
+		spec.ReturnLastFrame = &v
 	}
 	if v, ok := optionalBoolFromParams(task.Params, "camera_fixed"); ok {
 		spec.CameraFixed = &v
@@ -883,6 +1045,61 @@ func ExtractUsageFromBillingMeta(meta map[string]any) *MediaTaskUsage {
 	default:
 		return nil
 	}
+}
+
+// ExtractDraftMetaFromBillingMeta 从持久化 billing_meta 解析标准对外 MediaTaskDraftMeta（含动态过期判断）。
+func ExtractDraftMetaFromBillingMeta(meta map[string]any) *MediaTaskDraftMeta {
+	if len(meta) == 0 {
+		return nil
+	}
+	raw, ok := meta["draft"]
+	if !ok || raw == nil {
+		return nil
+	}
+	var out *MediaTaskDraftMeta
+	switch d := raw.(type) {
+	case MediaTaskDraftMeta:
+		cp := d
+		out = &cp
+	case *MediaTaskDraftMeta:
+		if d == nil {
+			return nil
+		}
+		cp := *d
+		out = &cp
+	case map[string]any:
+		parsed := &MediaTaskDraftMeta{
+			UpgradeResolution: strings.TrimSpace(videoAsString(d["upgrade_resolution"])),
+			UpgradeExpiresAt:  strings.TrimSpace(videoAsString(d["upgrade_expires_at"])),
+			Ratio:             strings.TrimSpace(videoAsString(d["ratio"])),
+			UpgradedTaskID:    strings.TrimSpace(videoAsString(d["upgraded_task_id"])),
+			SourceDraftTaskID: strings.TrimSpace(videoAsString(d["source_draft_task_id"])),
+		}
+		if b, ok := d["is_draft"].(bool); ok {
+			parsed.IsDraft = b
+		}
+		if b, ok := d["can_upgrade"].(bool); ok {
+			parsed.CanUpgrade = b
+		}
+		if f, ok := toFloat64(d["duration_seconds"]); ok && f > 0 {
+			parsed.DurationSeconds = int(f)
+		}
+		out = parsed
+	default:
+		return nil
+	}
+	if out == nil {
+		return nil
+	}
+	if out.UpgradedTaskID != "" {
+		out.CanUpgrade = false
+	}
+	if out.CanUpgrade && out.UpgradeExpiresAt != "" {
+		if exp, err := time.Parse(time.RFC3339, out.UpgradeExpiresAt); err == nil && time.Now().UTC().After(exp) {
+			out.CanUpgrade = false
+		}
+	}
+	return out
 }
 
 func extractInputMetaFromParams(params map[string]any) map[string]any {

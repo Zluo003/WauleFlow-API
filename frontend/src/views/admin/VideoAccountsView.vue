@@ -479,10 +479,7 @@
                   <div class="mt-1.5 font-mono text-xs text-gray-500 dark:text-gray-400">
                     P{{ row.priority }} · W{{ row.weight }} · {{ formatRate(row.rate_multiplier) }}
                   </div>
-                  <div
-                    v-if="activeModality === 'video' || activeModality === 'image'"
-                    class="mt-1.5"
-                  >
+                  <div class="mt-1.5">
                     <span
                       class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium"
                       :class="
@@ -737,6 +734,8 @@ const SHORT_MODEL_LABELS: Record<string, string> = {
   'doubao-seedance-2-5-flash-261115': '2.5 Flash',
   happywan: 'HappyWan',
   'happywan-prime': 'HappyWan Prime',
+  'magi-2': 'Magi-2',
+  'kling-4.5-preview': 'Kling 4.5',
   'seedream-5.5': 'Seedream 5.5',
   'seed-audio-1.5': 'Seed Audio 1.5'
 }
@@ -1131,6 +1130,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   if (type === 'maitoken_sdj') {
     return 'bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200 dark:bg-sky-900/30 dark:text-sky-300 dark:ring-sky-800/60'
   }
+  if (type === 'maitoken_kling') {
+    return 'bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-200 dark:bg-violet-900/30 dark:text-violet-300 dark:ring-violet-800/60'
+  }
   if (type === 'maitoken') {
     return 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:ring-emerald-800/60'
   }
@@ -1140,6 +1142,7 @@ function adapterBadgeClass(type: MediaAdapterType): string {
 function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') return 'bg-indigo-500'
   if (type === 'maitoken_sdj') return 'bg-sky-500'
+  if (type === 'maitoken_kling') return 'bg-violet-500'
   if (type === 'maitoken') return 'bg-emerald-500'
   return 'bg-amber-500'
 }

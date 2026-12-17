@@ -19,6 +19,7 @@ const (
 	VideoModelHappyWan        = "happywan"
 	VideoModelHappyWanPrime   = "happywan-prime"
 	VideoModelMagi2           = "magi-2"
+	VideoModelKling45Preview  = "kling-4.5-preview"
 )
 
 // VideoAdapterCatalogItem 描述 Admin 端可选视频上游适配器元数据。
@@ -46,6 +47,7 @@ type VideoAdminModelCatalogItem struct {
 	Ratios            []string `json:"ratios"`
 	SupportsRetake    bool     `json:"supports_retake"`
 	SupportsAudio     bool     `json:"supports_audio"`
+	SupportsDraftMode bool     `json:"supports_draft_mode,omitempty"`
 	PricingSummary    string   `json:"pricing_summary"`
 	SupportedAdapters []string `json:"supported_adapters"`
 }
@@ -86,6 +88,7 @@ type BuiltinVideoModelSpec struct {
 	SupportsRetake         bool
 	SupportsAudio          bool
 	SupportsReferenceOrder bool
+	SupportsDraftMode      bool
 	MaxRefImages           int
 	MaxRefVideos           int
 	MaxRefAudios           int
@@ -97,6 +100,7 @@ type BuiltinVideoModelSpec struct {
 
 var (
 	standardVideoRatios = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"}
+	klingVideoRatios    = []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}
 
 	builtinVideoAdapters = []VideoAdapterCatalogItem{
 		{
@@ -152,6 +156,24 @@ var (
 				VideoModelSeedance20Mini:  {"480p", "720p"},
 				VideoModelSeedance25:      {"480p", "720p", "1080p", "4k"},
 				VideoModelSeedance25Flash: {"480p", "720p"},
+			},
+		},
+		{
+			Type:           VideoAdapterMaiTokenKling,
+			Name:           "MaiToken Kling",
+			Description:    "MaiToken kling4.5官方分组协议（/v1/videos），原生支持 Kling 4.5 Preview 1080p 直出、4-45 秒长时长、首尾帧及 480p 样片→1080p 一键转正",
+			DefaultBaseURL: "https://api.mai-token.com",
+			DefaultModels: []string{
+				VideoModelKling45Preview,
+			},
+			RecommendedModels: []string{
+				VideoModelKling45Preview,
+			},
+			DefaultUpstreamModels: map[string]string{
+				VideoModelKling45Preview: VideoModelKling45Preview,
+			},
+			DefaultModelResolutions: map[string][]string{
+				VideoModelKling45Preview: {"480p", "1080p"},
 			},
 		},
 		{
@@ -405,6 +427,33 @@ var (
 			PricingSummary:    "1080p 原生 25fps: 0.80元/秒",
 			SupportedAdapters: []string{VideoAdapterXingAPI, VideoAdapterMaiToken, VideoAdapterSeedanceOfficial},
 		},
+		{
+			ID:                     VideoModelKling45Preview,
+			Label:                  "Kling 4.5 Preview",
+			Family:                 "kling",
+			Description:            "可灵 4.5 Preview 官方异步视频模型，原生 1080p 高清画质、4-45 秒长视频直出，支持文生、首帧/首尾帧过渡及 480p 样片预演→1080p 一键转正",
+			BillingMode:            VideoBillingModePerSecond,
+			Currency:               "CNY",
+			MinDuration:            4,
+			MaxDuration:            45,
+			DefaultDuration:        5,
+			DefaultResolution:      "1080p",
+			Resolutions:            []string{"480p", "1080p"},
+			Ratios:                 klingVideoRatios,
+			SupportsRetake:         false,
+			SupportsAudio:          true,
+			SupportsReferenceOrder: false,
+			SupportsDraftMode:      true,
+			MaxRefImages:           0,
+			MaxRefVideos:           0,
+			MaxRefAudios:           0,
+			PricePerSecond: map[string]float64{
+				"480p":  0.40,
+				"1080p": 1.20,
+			},
+			PricingSummary:    "480p 样片: 0.40元/秒 · 1080p 正片: 1.20元/秒",
+			SupportedAdapters: []string{VideoAdapterMaiTokenKling},
+		},
 	}
 
 	builtinVideoModelMap = func() map[string]BuiltinVideoModelSpec {
@@ -449,6 +498,8 @@ func GetBuiltinVideoModelSpec(modelID string) (BuiltinVideoModelSpec, bool) {
 		normalized = VideoModelHappyWanPrime
 	case "sand-magi-2", "magi-2-video", "magi_2":
 		normalized = VideoModelMagi2
+	case "kling-4.5", "kling-4-5-preview", "kling_4_5_preview", "kling4.5", "kling4.5-preview":
+		normalized = VideoModelKling45Preview
 	}
 	spec, ok := builtinVideoModelMap[normalized]
 	return spec, ok
@@ -512,6 +563,7 @@ func GetMediaAccountAdminCatalogByModality(modality string) *MediaAccountCatalog
 			Ratios:            copyVideoStrings(spec.Ratios),
 			SupportsRetake:    spec.SupportsRetake,
 			SupportsAudio:     spec.SupportsAudio,
+			SupportsDraftMode: spec.SupportsDraftMode,
 			PricingSummary:    spec.PricingSummary,
 			SupportedAdapters: copyVideoStrings(spec.SupportedAdapters),
 		})
@@ -549,15 +601,24 @@ func (spec BuiltinVideoModelSpec) BuildCatalogMediaModel(allowedResolutions []st
 	}
 	durations := makeIntRange(spec.MinDuration, spec.MaxDuration)
 
-	mode := []any{
-		"text",
-		"singleImage",
-		"endFrameOptional",
-		[]string{
-			fmt.Sprintf("imageReference:%d", spec.MaxRefImages),
-			fmt.Sprintf("videoReference:%d", spec.MaxRefVideos),
-			fmt.Sprintf("audioReference:%d", spec.MaxRefAudios),
-		},
+	var mode []any
+	if spec.MaxRefImages == 0 && spec.MaxRefVideos == 0 && spec.MaxRefAudios == 0 {
+		// 仅支持文生、单首帧及首尾帧过渡（严禁多图/音视频全能参考，如 Kling 4.5 Preview）
+		mode = []any{
+			"text",
+			"endFrameOptional",
+		}
+	} else {
+		mode = []any{
+			"text",
+			"singleImage",
+			"endFrameOptional",
+			[]string{
+				fmt.Sprintf("imageReference:%d", spec.MaxRefImages),
+				fmt.Sprintf("videoReference:%d", spec.MaxRefVideos),
+				fmt.Sprintf("audioReference:%d", spec.MaxRefAudios),
+			},
+		}
 	}
 
 	rules := make([]map[string]any, 0, 3)
@@ -584,17 +645,26 @@ func (spec BuiltinVideoModelSpec) BuildCatalogMediaModel(allowedResolutions []st
 			"value": false,
 		})
 	}
-	rules = append(rules, map[string]any{
-		"type":  "inputNumber",
-		"field": "seed",
-		"title": "随机种子 (-1为随机)",
-		"value": -1,
-		"props": map[string]any{
-			"min":          -1,
-			"step":         1,
-			"stepStrictly": true,
-		},
-	})
+	if spec.Family == "kling" {
+		rules = append(rules, map[string]any{
+			"type":  "switch",
+			"field": "watermark",
+			"title": "添加水印",
+			"value": false,
+		})
+	} else {
+		rules = append(rules, map[string]any{
+			"type":  "inputNumber",
+			"field": "seed",
+			"title": "随机种子 (-1为随机)",
+			"value": -1,
+			"props": map[string]any{
+				"min":          -1,
+				"step":         1,
+				"stepStrictly": true,
+			},
+		})
+	}
 
 	var audio any
 	if spec.SupportsAudio {
@@ -608,6 +678,7 @@ func (spec BuiltinVideoModelSpec) BuildCatalogMediaModel(allowedResolutions []st
 		SupportsPrice:          true,
 		SupportsReferenceOrder: spec.SupportsReferenceOrder,
 		SupportsRetake:         spec.SupportsRetake,
+		SupportsDraftMode:      spec.SupportsDraftMode,
 		DurationResolutionMap: []VideoDurationResolutionRule{
 			{
 				Duration:   durations,

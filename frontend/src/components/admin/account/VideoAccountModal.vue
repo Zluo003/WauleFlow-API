@@ -534,7 +534,6 @@
           </div>
 
           <div
-            v-if="form.modality === 'video' || form.modality === 'image'"
             class="mt-3.5 border-t border-gray-200/70 pt-3.5 dark:border-dark-700/70"
           >
             <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -1243,10 +1242,7 @@ async function handleSubmit() {
       priority: Math.max(1, Math.floor(Number(form.priority) || 50)),
       weight: Math.max(1, Math.floor(Number(form.weight) || 100)),
       rate_multiplier: Math.max(0.001, Number(form.rate_multiplier) || 1.0),
-      output_storage_rule:
-        form.modality === 'video' || form.modality === 'image'
-          ? form.output_storage_rule
-          : undefined,
+      output_storage_rule: form.output_storage_rule,
       status: form.status,
       schedulable: form.schedulable,
       notes: form.notes.trim()
@@ -1355,6 +1351,9 @@ function adapterCardClass(type: MediaAdapterType): string {
   if (type === 'maitoken_sdj') {
     return 'border-sky-500 bg-sky-50/50 ring-1 ring-sky-500/30 dark:border-sky-400 dark:bg-sky-950/30'
   }
+  if (type === 'maitoken_kling') {
+    return 'border-violet-500 bg-violet-50/50 ring-1 ring-violet-500/30 dark:border-violet-400 dark:bg-violet-950/30'
+  }
   if (type === 'maitoken') {
     return 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500/30 dark:border-emerald-400 dark:bg-emerald-950/30'
   }
@@ -1364,6 +1363,7 @@ function adapterCardClass(type: MediaAdapterType): string {
 function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') return 'bg-indigo-500'
   if (type === 'maitoken_sdj') return 'bg-sky-500'
+  if (type === 'maitoken_kling') return 'bg-violet-500'
   if (type === 'maitoken') return 'bg-emerald-500'
   return 'bg-amber-500'
 }
@@ -1371,6 +1371,7 @@ function adapterDotClass(type: MediaAdapterType): string {
 function adapterCheckClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') return 'bg-indigo-600 text-white'
   if (type === 'maitoken_sdj') return 'bg-sky-600 text-white'
+  if (type === 'maitoken_kling') return 'bg-violet-600 text-white'
   if (type === 'maitoken') return 'bg-emerald-600 text-white'
   return 'bg-amber-500 text-white'
 }
@@ -1381,6 +1382,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   }
   if (type === 'maitoken_sdj') {
     return 'bg-sky-100/80 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
+  }
+  if (type === 'maitoken_kling') {
+    return 'bg-violet-100/80 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300'
   }
   if (type === 'maitoken') {
     return 'bg-emerald-100/80 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'

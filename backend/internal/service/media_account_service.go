@@ -73,6 +73,7 @@ func (s *MediaAccountService) registerDefaultAdapters(client *http.Client) {
 	defer s.mu.Unlock()
 	s.adapters[VideoAdapterSeedanceOfficial] = NewSeedanceOfficialAdapter(client)
 	s.adapters[VideoAdapterMaiTokenSDJ] = NewMaiTokenSDJVideoAdapter(client)
+	s.adapters[VideoAdapterMaiTokenKling] = NewMaiTokenKlingVideoAdapter(client)
 	s.adapters[VideoAdapterMaiToken] = NewMaiTokenVideoAdapter(client)
 	s.adapters[VideoAdapterXingAPI] = NewXingAPIVideoAdapter(client)
 	s.imageAdapters[VideoAdapterMaiToken] = NewMaiTokenImageAdapter(client)
@@ -389,18 +390,13 @@ func (s *MediaAccountService) Create(ctx context.Context, input CreateMediaAccou
 	if input.Schedulable != nil {
 		schedulable = *input.Schedulable
 	}
-	storageRule := MediaOutputStorageRuleFollowGlobal
-	if modality == MediaModalityVideo || modality == MediaModalityImage {
-		var ruleErr error
-		storageRule, ruleErr = NormalizeMediaOutputStorageRule(input.OutputStorageRule)
-		if ruleErr != nil {
-			return nil, ruleErr
-		}
+	storageRule, ruleErr := NormalizeMediaOutputStorageRule(input.OutputStorageRule)
+	if ruleErr != nil {
+		return nil, ruleErr
 	}
 
-	extra := map[string]any{}
-	if modality == MediaModalityVideo || modality == MediaModalityImage {
-		extra[mediaAccountExtraKeyOutputStorageRule] = storageRule
+	extra := map[string]any{
+		mediaAccountExtraKeyOutputStorageRule: storageRule,
 	}
 
 	rec := &MediaAccountRecord{
@@ -509,21 +505,15 @@ func (s *MediaAccountService) Update(ctx context.Context, id int64, input Update
 		pricingOverride = input.PricingOverride
 	}
 	storageRule := existing.ResolveOutputStorageRule()
-	if modality == MediaModalityVideo || modality == MediaModalityImage {
-		if strings.TrimSpace(input.OutputStorageRule) != "" {
-			var ruleErr error
-			storageRule, ruleErr = NormalizeMediaOutputStorageRule(input.OutputStorageRule)
-			if ruleErr != nil {
-				return nil, ruleErr
-			}
+	if strings.TrimSpace(input.OutputStorageRule) != "" {
+		var ruleErr error
+		storageRule, ruleErr = NormalizeMediaOutputStorageRule(input.OutputStorageRule)
+		if ruleErr != nil {
+			return nil, ruleErr
 		}
-	} else {
-		storageRule = MediaOutputStorageRuleFollowGlobal
 	}
 	extra := nonNilAnyMap(existing.Extra)
-	if modality == MediaModalityVideo || modality == MediaModalityImage {
-		extra[mediaAccountExtraKeyOutputStorageRule] = storageRule
-	}
+	extra[mediaAccountExtraKeyOutputStorageRule] = storageRule
 
 	existing.Name = name
 	existing.Modality = modality
@@ -1240,7 +1230,7 @@ func resolveAdapterDefaults(modality, adapterType string) (string, []string, err
 	default:
 		meta, ok := GetVideoAdapterCatalogItem(adapterType)
 		if !ok {
-			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken, or xingapi")
+			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken_kling, maitoken, or xingapi")
 		}
 		return meta.DefaultBaseURL, meta.DefaultModels, nil
 	}

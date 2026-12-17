@@ -11,6 +11,7 @@ import (
 const (
 	VideoAdapterSeedanceOfficial = "seedance_official"
 	VideoAdapterMaiTokenSDJ      = "maitoken_sdj"
+	VideoAdapterMaiTokenKling    = "maitoken_kling"
 	VideoAdapterMaiToken         = "maitoken"
 	VideoAdapterXingAPI          = "xingapi"
 	ImageAdapterOpenAIImages     = "openai_images"
@@ -25,7 +26,7 @@ const (
 	mediaAccountExtraKeyOutputStorageRule = "output_storage_rule"
 )
 
-// NormalizeMediaOutputStorageRule 校验并规范化视频/图片账号产物存储规则（空值默认 follow_global）。
+// NormalizeMediaOutputStorageRule 校验并规范化视频/图片/音频账号产物存储规则（空值默认 follow_global）。
 func NormalizeMediaOutputStorageRule(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", MediaOutputStorageRuleFollowGlobal:
@@ -98,13 +99,13 @@ func (r *MediaAccountRecord) ResolveOutputStorageRule() string {
 	return MediaOutputStorageRuleFollowGlobal
 }
 
-// ShouldForwardOutputURL 判断账号是否配置为直接向客户端转发上游产物 URL（仅对视频与图片账号生效）。
+// ShouldForwardOutputURL 判断账号是否配置为直接向客户端转发上游产物 URL（对视频、图片及音频账号生效）。
 func (r *MediaAccountRecord) ShouldForwardOutputURL() bool {
 	if r == nil {
 		return false
 	}
 	modality := strings.ToLower(strings.TrimSpace(r.Modality))
-	if modality != "" && modality != MediaModalityVideo && modality != MediaModalityImage {
+	if modality != "" && modality != MediaModalityVideo && modality != MediaModalityImage && modality != MediaModalityAudio {
 		return false
 	}
 	return r.ResolveOutputStorageRule() == MediaOutputStorageRuleForwardURL

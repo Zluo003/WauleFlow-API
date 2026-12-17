@@ -465,6 +465,12 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 					"1080p": {WithoutVideoRef: 1.40, WithVideoRef: 1.00},
 				},
 			},
+			VideoModelKling45Preview: {
+				ResolutionPrices: map[string]YingzoVideoTierPrice{
+					"480p":  {WithoutVideoRef: 0.40, WithVideoRef: 0.40},
+					"1080p": {WithoutVideoRef: 1.20, WithVideoRef: 1.20},
+				},
+			},
 		},
 		Audios: map[string]YingzoAudioModelPricing{
 			AudioModelSeedAudio15: {

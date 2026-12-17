@@ -69,6 +69,7 @@ type CatalogMediaModel struct {
 	SupportsPrice          bool                                 `json:"supports_price"`
 	SupportsReferenceOrder bool                                 `json:"supports_reference_order"`
 	SupportsRetake         bool                                 `json:"supports_retake"`
+	SupportsDraftMode      bool                                 `json:"supports_draft_mode,omitempty"`
 	ImageSizes             []string                             `json:"image_sizes,omitempty"`
 	ImageRatios            []string                             `json:"image_ratios,omitempty"`
 	DurationResolutionMap  []VideoDurationResolutionRule        `json:"duration_resolution_map,omitempty"`
@@ -209,6 +210,18 @@ type MediaProviderOutputBlob struct {
 	Layer            *MediaImageLayerMeta
 }
 
+// MediaTaskDraftMeta 描述支持样片模式（Draft Mode）的视频任务的样片状态与升级元信息。
+type MediaTaskDraftMeta struct {
+	IsDraft           bool   `json:"is_draft"`
+	CanUpgrade        bool   `json:"can_upgrade"`
+	UpgradeResolution string `json:"upgrade_resolution,omitempty"`
+	UpgradeExpiresAt  string `json:"upgrade_expires_at,omitempty"`
+	DurationSeconds   int    `json:"duration_seconds,omitempty"`
+	Ratio             string `json:"ratio,omitempty"`
+	UpgradedTaskID    string `json:"upgraded_task_id,omitempty"`
+	SourceDraftTaskID string `json:"source_draft_task_id,omitempty"`
+}
+
 // MediaProviderPollResult 描述轮询上游任务状态的标准化结果。
 type MediaProviderPollResult struct {
 	Status               string // "queued" | "running" | "succeeded" | "failed" | "cancelled"
@@ -217,6 +230,8 @@ type MediaProviderPollResult struct {
 	Outputs              []MediaProviderOutputBlob
 	Usage                *MediaTaskUsage
 	BillingMeta          map[string]any
+	Draft                *MediaTaskDraftMeta
+	LastFrameURL         string
 	ErrorCode            string
 	ErrorMessage         string
 	RetryAfterSeconds    int

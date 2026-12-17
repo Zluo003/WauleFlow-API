@@ -95,6 +95,10 @@ export default {
         name: 'MaiToken SDJ',
         description: 'MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 全系 5 款模型，按实际成片秒数结算',
       },
+      maitoken_kling: {
+        name: 'MaiToken Kling',
+        description: 'MaiToken kling4.5官方分组协议（/v1/videos），原生支持 Kling 4.5 Preview 1080p 直出、4-45 秒长时长、首尾帧及 480p 样片→1080p 一键转正',
+      },
       maitoken: {
         name: 'MaiToken',
         description: 'MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan 与 HappyWan Prime 按秒计费',

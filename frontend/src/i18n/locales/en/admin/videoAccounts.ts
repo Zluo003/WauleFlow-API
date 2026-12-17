@@ -95,6 +95,10 @@ export default {
         name: 'MaiToken SDJ',
         description: 'MaiToken sdj group protocol (/v1/videos) auto-mapping all 5 Seedance 2.0/2.5 models with per-second settlement',
       },
+      maitoken_kling: {
+        name: 'MaiToken Kling',
+        description: 'MaiToken kling4.5 official group protocol (/v1/videos) supporting Kling 4.5 Preview 1080p, 4-45s, first/last frames, and 480p draft to 1080p upgrade',
+      },
       maitoken: {
         name: 'MaiToken',
         description: 'MaiToken omni video protocol (/v1/videos) with native HappyWan & HappyWan Prime per-second billing',

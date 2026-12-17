@@ -63,12 +63,55 @@ func TestMediaAccount_OutputStorageRule_CRUDAndValidation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, MediaOutputStorageRuleFollowGlobal, switched.OutputStorageRule)
 
-	// 4. 非法规则报错 400
+	// 4. 音频账号同样支持 forward_url 创建、更新留空保留、切回 follow_global
+	aForward, err := accSvc.Create(context.Background(), CreateMediaAccountInput{
+		Name:              "Audio-Forward",
+		Modality:          MediaModalityAudio,
+		AdapterType:       VideoAdapterMaiToken,
+		APIKey:            "sk-aud-fwd",
+		OutputStorageRule: MediaOutputStorageRuleForwardURL,
+	})
+	require.NoError(t, err)
+	require.Equal(t, MediaOutputStorageRuleForwardURL, aForward.OutputStorageRule)
+	require.True(t, aForward.ShouldForwardOutputURL())
+
+	aKept, err := accSvc.Update(context.Background(), aForward.ID, UpdateMediaAccountInput{
+		Name:        "Audio-Forward-Renamed",
+		Modality:    MediaModalityAudio,
+		AdapterType: VideoAdapterMaiToken,
+		BaseURL:     aForward.BaseURL,
+	})
+	require.NoError(t, err)
+	require.Equal(t, MediaOutputStorageRuleForwardURL, aKept.OutputStorageRule)
+	require.True(t, aKept.ShouldForwardOutputURL())
+
+	aSwitched, err := accSvc.Update(context.Background(), aForward.ID, UpdateMediaAccountInput{
+		Name:              "Audio-Follow-Again",
+		Modality:          MediaModalityAudio,
+		AdapterType:       VideoAdapterMaiToken,
+		BaseURL:           aForward.BaseURL,
+		OutputStorageRule: MediaOutputStorageRuleFollowGlobal,
+	})
+	require.NoError(t, err)
+	require.Equal(t, MediaOutputStorageRuleFollowGlobal, aSwitched.OutputStorageRule)
+	require.False(t, aSwitched.ShouldForwardOutputURL())
+
+	// 5. 非法规则报错 400
 	_, err = accSvc.Create(context.Background(), CreateMediaAccountInput{
 		Name:              "Bad-Rule",
 		Modality:          MediaModalityImage,
 		AdapterType:       VideoAdapterMaiToken,
 		APIKey:            "sk-img",
+		OutputStorageRule: "invalid_mode",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "INVALID_OUTPUT_STORAGE_RULE")
+
+	_, err = accSvc.Create(context.Background(), CreateMediaAccountInput{
+		Name:              "Bad-Audio-Rule",
+		Modality:          MediaModalityAudio,
+		AdapterType:       VideoAdapterMaiToken,
+		APIKey:            "sk-aud",
 		OutputStorageRule: "invalid_mode",
 	})
 	require.Error(t, err)
@@ -409,6 +452,222 @@ func TestAsyncImageAccount_ForwardURL_PreservesLayersAndSkipsOSS(t *testing.T) {
 	require.Equal(t, []string{layerURL0, layerURL1}, pub.URLs)
 	require.Len(t, pub.Images, 2)
 	require.Equal(t, "1024x1024", pub.Images[0].Size)
+}
+
+func TestAsyncAudioAccount_ForwardURL_BypassesGatewayDownloadAndOSS(t *testing.T) {
+	var cdnDownloadCount atomic.Int32
+	var ossPutCount atomic.Int32
+
+	cdnSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cdnDownloadCount.Add(1)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("should-not-be-downloaded-by-gateway"))
+	}))
+	defer cdnSrv.Close()
+
+	directAudioURL := cdnSrv.URL + "/origin/aud_fwd_001.mp3?sig=xyz"
+
+	maiAudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/audio/generations":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"aud_fwd_001","status":"queued"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/audio/tasks/aud_fwd_001":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":       "aud_fwd_001",
+				"status":   "completed",
+				"progress": 100,
+				"result": map[string]any{
+					"audios": []map[string]any{
+						{
+							"url":      directAudioURL,
+							"duration": 6.4,
+						},
+					},
+				},
+				"usage": map[string]any{
+					"output_audio_duration": 6.4,
+					"billing_seconds":       7,
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer maiAudSrv.Close()
+
+	ossSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			ossPutCount.Add(1)
+			w.Header().Set("ETag", `"should-not-put"`)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ossSrv.Close()
+
+	settings := newTestOSSSettingRepo()
+	ossSvc := NewOSSStorageService(settings, stubEncryptor{}, newStubUploadSessionRepo(), &stubInvalidator{})
+	ossSvc.SetHTTPClient(ossSrv.Client())
+	_, err := ossSvc.UpdateAdminConfig(context.Background(), UpdateOSSStorageConfigInput{
+		Enabled:                   true,
+		Region:                    "oss-cn-hangzhou",
+		Bucket:                    "yingzo-aud-bucket",
+		AccessKeyID:               "ak",
+		AccessKeySecret:           "sk",
+		Endpoint:                  ossSrv.URL,
+		AccelerateEndpoint:        ossSrv.URL,
+		UplinkAccelerateEnabled:   true,
+		DownlinkAccelerateEnabled: true,
+	})
+	require.NoError(t, err)
+
+	holdRepo := newMemBalanceHoldRepo()
+	holdSvc := NewBalanceHoldService(holdRepo, nil, nil)
+	taskRepo := newMemMediaTaskRepo()
+	accRepo := newMemMediaAccountRepo(taskRepo)
+	accSvc := NewMediaAccountService(accRepo, stubEncryptor{})
+	accSvc.SetHTTPClient(maiAudSrv.Client())
+
+	_, err = accSvc.Create(context.Background(), CreateMediaAccountInput{
+		Name:              "SeedAudio-Forward-URL",
+		Modality:          MediaModalityAudio,
+		AdapterType:       VideoAdapterMaiToken,
+		BaseURL:           maiAudSrv.URL,
+		APIKey:            "sk-aud-fwd",
+		OutputStorageRule: MediaOutputStorageRuleForwardURL,
+	})
+	require.NoError(t, err)
+
+	svc := NewMediaTaskService(taskRepo, nil, nil, holdSvc, ossSvc, NewMediaProviderRegistry(), nil)
+	svc.SetMediaAccountService(accSvc)
+	svc.SetHTTPClient(cdnSrv.Client())
+	svc.SetAllowLoopbackURLsForTest(true)
+
+	created, err := svc.CreateTask(context.Background(), 1, nil, BillingLedgerContext{Scope: BillingLedgerScopePersonal}, "idem-aud-fwd-1", CreateMediaTaskRequest{
+		Modality: MediaModalityAudio,
+		Model:    AudioModelSeedAudio15,
+		Input:    MediaTaskInput{Prompt: "温暖低沉的男声旁白：欢迎来到 WauleFlow 创作工作台。"},
+		Params:   map[string]any{"scenario": AudioScenarioOmniDubbing},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), created.TaskID))
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), created.TaskID))
+
+	// 零网关下载、零 OSS 上传
+	require.Equal(t, int32(0), cdnDownloadCount.Load(), "forward_url must not download audio on gateway")
+	require.Equal(t, int32(0), ossPutCount.Load(), "forward_url must not upload audio to OSS")
+
+	doneTask, err := svc.GetTask(context.Background(), 1, created.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, MediaTaskStatusSucceeded, doneTask.Status)
+	require.Len(t, doneTask.Outputs, 1)
+	require.Empty(t, doneTask.Outputs[0].ObjectKey)
+	require.Empty(t, doneTask.Outputs[0].SHA256)
+	require.Equal(t, directAudioURL, doneTask.Outputs[0].DownloadURL)
+	require.Equal(t, "audio/mpeg", doneTask.Outputs[0].MimeType)
+	require.Equal(t, int64(6400), doneTask.Outputs[0].DurationMS)
+	// 无参考视频 7 秒 * 0.05 = 0.35 CNY
+	require.InDelta(t, 0.35, doneTask.ActualCost, 1e-6)
+	require.InDelta(t, 0.0, holdRepo.userFrozen[1], 1e-6)
+
+	pub := ToPublicVideoTaskView(doneTask)
+	require.Equal(t, directAudioURL, pub.AudioURL)
+
+	redirectURL, err := svc.GetMediaContentRedirectURL(context.Background(), 1, created.TaskID, 0)
+	require.NoError(t, err)
+	require.Equal(t, directAudioURL, redirectURL)
+}
+
+func TestAsyncAudioAccount_ForwardURL_FallsBackToGatewayWhenAuthContentRequired(t *testing.T) {
+	var ossPutCount atomic.Int32
+
+	cdnSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("auth-only-audio-bytes"))
+	}))
+	defer cdnSrv.Close()
+
+	maiAudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/audio/generations":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"aud_auth_only_1","status":"queued"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/audio/tasks/aud_auth_only_1":
+			w.Header().Set("Content-Type", "application/json")
+			// 不返回公网直链，要求走带 Bearer 鉴权的 /content 端点
+			_, _ = w.Write([]byte(`{"id":"aud_auth_only_1","status":"completed","usage":{"output_audio_duration":4.2,"billing_seconds":5}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/audio/tasks/aud_auth_only_1/content":
+			require.Equal(t, "Bearer sk-aud-auth", r.Header.Get("Authorization"))
+			http.Redirect(w, r, cdnSrv.URL+"/audio.mp3", http.StatusFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer maiAudSrv.Close()
+
+	ossSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			ossPutCount.Add(1)
+			w.Header().Set("ETag", `"aud-fallback-etag"`)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ossSrv.Close()
+
+	settings := newTestOSSSettingRepo()
+	ossSvc := NewOSSStorageService(settings, stubEncryptor{}, newStubUploadSessionRepo(), &stubInvalidator{})
+	ossSvc.SetHTTPClient(ossSrv.Client())
+	_, err := ossSvc.UpdateAdminConfig(context.Background(), UpdateOSSStorageConfigInput{
+		Enabled:         true,
+		Region:          "oss-cn-hangzhou",
+		Bucket:          "yingzo-aud-bucket",
+		AccessKeyID:     "ak",
+		AccessKeySecret: "sk",
+		Endpoint:        ossSrv.URL,
+	})
+	require.NoError(t, err)
+
+	holdRepo := newMemBalanceHoldRepo()
+	holdSvc := NewBalanceHoldService(holdRepo, nil, nil)
+	taskRepo := newMemMediaTaskRepo()
+	accRepo := newMemMediaAccountRepo(taskRepo)
+	accSvc := NewMediaAccountService(accRepo, stubEncryptor{})
+	accSvc.SetHTTPClient(maiAudSrv.Client())
+
+	_, err = accSvc.Create(context.Background(), CreateMediaAccountInput{
+		Name:              "SeedAudio-Forward-Fallback",
+		Modality:          MediaModalityAudio,
+		AdapterType:       VideoAdapterMaiToken,
+		BaseURL:           maiAudSrv.URL,
+		APIKey:            "sk-aud-auth",
+		OutputStorageRule: MediaOutputStorageRuleForwardURL,
+	})
+	require.NoError(t, err)
+
+	svc := NewMediaTaskService(taskRepo, nil, nil, holdSvc, ossSvc, NewMediaProviderRegistry(), nil)
+	svc.SetMediaAccountService(accSvc)
+	svc.SetHTTPClient(cdnSrv.Client())
+	svc.SetAllowLoopbackURLsForTest(true)
+
+	created, err := svc.CreateTask(context.Background(), 1, nil, BillingLedgerContext{Scope: BillingLedgerScopePersonal}, "idem-aud-fb-1", CreateMediaTaskRequest{
+		Modality: MediaModalityAudio,
+		Model:    AudioModelSeedAudio15,
+		Input:    MediaTaskInput{Prompt: "需要鉴权下载兜底的测试配音"},
+		Params:   map[string]any{"scenario": AudioScenarioOmniDubbing},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), created.TaskID))
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), created.TaskID))
+
+	// 上游仅提供鉴权 /content 时，安全回退为网关下载并转存 OSS
+	require.Equal(t, int32(1), ossPutCount.Load())
+	doneTask, err := svc.GetTask(context.Background(), 1, created.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, MediaTaskStatusSucceeded, doneTask.Status)
+	require.Contains(t, doneTask.Outputs[0].ObjectKey, "transit/outputs/")
 }
 
 func TestOSSStorageService_PutOutputObject_RetriesThreeTimes_AccelerateAnd409Idempotency(t *testing.T) {
