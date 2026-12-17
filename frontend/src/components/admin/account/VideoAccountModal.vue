@@ -440,7 +440,7 @@
                   v-model="row.binding.upstream_model"
                   type="text"
                   class="input py-1.5 font-mono text-xs"
-                  :placeholder="row.spec.id"
+                  :placeholder="defaultUpstreamModelFor(row.spec.id)"
                   :aria-label="t('admin.videoAccounts.modal.upstreamModelPlaceholder')"
                 />
               </div>
@@ -756,7 +756,7 @@ const allModels = computed<MediaAdminModelCatalogItem[]>(() => {
 
 const adapterGridColsClass = computed(() => {
   if (adapters.value.length <= 1) return 'grid-cols-1'
-  if (adapters.value.length === 2) return 'md:grid-cols-2'
+  if (adapters.value.length === 2 || adapters.value.length === 4) return 'md:grid-cols-2'
   return 'md:grid-cols-3'
 })
 
@@ -796,11 +796,15 @@ const selectedModelRows = computed(() =>
 const customizedAdvancedCount = computed(() => {
   let count = 0
   for (const row of selectedModelRows.value) {
+    const defaultUpstream = defaultUpstreamModelFor(row.spec.id)
     const customName =
-      row.binding.upstream_model.trim() !== '' && row.binding.upstream_model.trim() !== row.spec.id
+      row.binding.upstream_model.trim() !== '' &&
+      row.binding.upstream_model.trim() !== defaultUpstream
+    const defaultResolutions = defaultResolutionsFor(row.spec)
     const restrictedRes =
       row.binding.allowed_resolutions.length > 0 &&
-      row.binding.allowed_resolutions.length < row.spec.resolutions.length
+      (row.binding.allowed_resolutions.length !== defaultResolutions.length ||
+        row.binding.allowed_resolutions.some((r) => !defaultResolutions.includes(r)))
     if (customName || restrictedRes) {
       count++
     }
@@ -808,13 +812,31 @@ const customizedAdvancedCount = computed(() => {
   return count
 })
 
+function defaultUpstreamModelFor(modelId: string, adapter?: MediaAdapterMeta): string {
+  const target = adapter ?? currentAdapter.value
+  return target?.default_upstream_models?.[modelId] || modelId
+}
+
+function defaultResolutionsFor(spec: MediaAdminModelCatalogItem, adapter?: MediaAdapterMeta): string[] {
+  const target = adapter ?? currentAdapter.value
+  const override = target?.default_model_resolutions?.[spec.id]
+  if (Array.isArray(override) && override.length > 0) {
+    return [...override]
+  }
+  return [...spec.resolutions]
+}
+
 function clearBindings() {
   for (const key of Object.keys(modelBindings)) {
     delete modelBindings[key]
   }
 }
 
-function setModelSelection(modelIds: string[], specs?: MediaAdminModelCatalogItem[]) {
+function setModelSelection(
+  modelIds: string[],
+  specs?: MediaAdminModelCatalogItem[],
+  adapter?: MediaAdapterMeta
+) {
   clearBindings()
   const lookup = specs ? new Map(specs.map((m) => [m.id, m])) : modelMap.value
   for (const id of modelIds) {
@@ -823,7 +845,7 @@ function setModelSelection(modelIds: string[], specs?: MediaAdminModelCatalogIte
     modelBindings[id] = {
       logical_model: id,
       upstream_model: '',
-      allowed_resolutions: [...spec.resolutions],
+      allowed_resolutions: defaultResolutionsFor(spec, adapter),
       enabled: true
     }
   }
@@ -857,7 +879,7 @@ function switchModality(nextModality: MediaModality) {
 
   form.adapter_type = firstAdapter.type
   form.base_url = firstAdapter.default_base_url
-  setModelSelection(firstAdapter.default_models, nextModels)
+  setModelSelection(firstAdapter.default_models, nextModels, firstAdapter)
 }
 
 function selectAdapter(type: MediaAdapterType) {
@@ -868,7 +890,7 @@ function selectAdapter(type: MediaAdapterType) {
   if (!meta) return
   if (!isEdit.value) {
     form.base_url = meta.default_base_url
-    setModelSelection(meta.default_models)
+    setModelSelection(meta.default_models, undefined, meta)
   } else if (!form.base_url.trim()) {
     form.base_url = meta.default_base_url
   }
@@ -885,7 +907,7 @@ function toggleModel(spec: MediaAdminModelCatalogItem) {
     modelBindings[spec.id] = {
       logical_model: spec.id,
       upstream_model: '',
-      allowed_resolutions: [...spec.resolutions],
+      allowed_resolutions: defaultResolutionsFor(spec),
       enabled: true
     }
   }
@@ -950,6 +972,14 @@ function initForm() {
           : mergedCatalog.value.video_models
     const lookup = new Map(targetModels.map((m) => [m.id, m]))
 
+    const accAdapters =
+      accModality === 'image'
+        ? mergedCatalog.value.image_adapters
+        : accModality === 'audio'
+          ? mergedCatalog.value.audio_adapters
+          : mergedCatalog.value.video_adapters
+    const accAdapterMeta = accAdapters.find((a) => a.type === form.adapter_type)
+
     clearBindings()
     for (const item of acc.supported_models ?? []) {
       if (item.enabled === false) continue
@@ -958,12 +988,15 @@ function initForm() {
         Array.isArray(item.allowed_resolutions) && item.allowed_resolutions.length > 0
           ? [...item.allowed_resolutions]
           : spec
-            ? [...spec.resolutions]
+            ? defaultResolutionsFor(spec, accAdapterMeta)
             : []
+      const defaultUpstream = defaultUpstreamModelFor(item.logical_model, accAdapterMeta)
       modelBindings[item.logical_model] = {
         logical_model: item.logical_model,
         upstream_model:
-          item.upstream_model && item.upstream_model !== item.logical_model
+          item.upstream_model &&
+          item.upstream_model !== item.logical_model &&
+          item.upstream_model !== defaultUpstream
             ? item.upstream_model
             : '',
         allowed_resolutions: resolutions,
@@ -1009,7 +1042,7 @@ function initForm() {
     form.status = 'active'
     form.schedulable = true
     form.notes = ''
-    setModelSelection(firstAdapter.default_models, targetModels)
+    setModelSelection(firstAdapter.default_models, targetModels, firstAdapter)
   }
 }
 
@@ -1052,7 +1085,7 @@ function buildSupportedModelsPayload(): MediaAccountSupportedModel[] {
     allowed_resolutions:
       binding.allowed_resolutions.length > 0
         ? [...binding.allowed_resolutions]
-        : [...spec.resolutions],
+        : defaultResolutionsFor(spec),
     enabled: true
   }))
 }
@@ -1234,6 +1267,9 @@ function adapterCardClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') {
     return 'border-indigo-500 bg-indigo-50/50 ring-1 ring-indigo-500/30 dark:border-indigo-400 dark:bg-indigo-950/30'
   }
+  if (type === 'maitoken_sdj') {
+    return 'border-sky-500 bg-sky-50/50 ring-1 ring-sky-500/30 dark:border-sky-400 dark:bg-sky-950/30'
+  }
   if (type === 'maitoken') {
     return 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500/30 dark:border-emerald-400 dark:bg-emerald-950/30'
   }
@@ -1242,12 +1278,14 @@ function adapterCardClass(type: MediaAdapterType): string {
 
 function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') return 'bg-indigo-500'
+  if (type === 'maitoken_sdj') return 'bg-sky-500'
   if (type === 'maitoken') return 'bg-emerald-500'
   return 'bg-amber-500'
 }
 
 function adapterCheckClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') return 'bg-indigo-600 text-white'
+  if (type === 'maitoken_sdj') return 'bg-sky-600 text-white'
   if (type === 'maitoken') return 'bg-emerald-600 text-white'
   return 'bg-amber-500 text-white'
 }
@@ -1255,6 +1293,9 @@ function adapterCheckClass(type: MediaAdapterType): string {
 function adapterBadgeClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') {
     return 'bg-indigo-100/80 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
+  }
+  if (type === 'maitoken_sdj') {
+    return 'bg-sky-100/80 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
   }
   if (type === 'maitoken') {
     return 'bg-emerald-100/80 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'

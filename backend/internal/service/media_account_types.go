@@ -9,6 +9,7 @@ import (
 
 const (
 	VideoAdapterSeedanceOfficial = "seedance_official"
+	VideoAdapterMaiTokenSDJ      = "maitoken_sdj"
 	VideoAdapterMaiToken         = "maitoken"
 	VideoAdapterXingAPI          = "xingapi"
 	ImageAdapterOpenAIImages     = "openai_images"

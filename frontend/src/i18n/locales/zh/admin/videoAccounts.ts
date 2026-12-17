@@ -91,6 +91,10 @@ export default {
         name: 'Seedance 官方协议',
         description: '火山方舟 / NewToken 任务协议（/api/v3/contents/generations/tasks），统一公网 URL 传输',
       },
+      maitoken_sdj: {
+        name: 'MaiToken SDJ',
+        description: 'MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 全系 5 款模型，按实际成片秒数结算',
+      },
       maitoken: {
         name: 'MaiToken',
         description: 'MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan 与 HappyWan Prime 按秒计费',

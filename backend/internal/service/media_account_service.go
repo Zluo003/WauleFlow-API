@@ -60,7 +60,7 @@ func NewMediaAccountService(repo MediaAccountRepository, encryptor SecretEncrypt
 		repo:          repo,
 		encryptor:     encryptor,
 		httpClient:    client,
-		adapters:      make(map[string]VideoUpstreamAdapter, 3),
+		adapters:      make(map[string]VideoUpstreamAdapter, 4),
 		imageAdapters: make(map[string]ImageUpstreamAdapter, 2),
 		audioAdapters: make(map[string]AudioUpstreamAdapter, 1),
 	}
@@ -72,6 +72,7 @@ func (s *MediaAccountService) registerDefaultAdapters(client *http.Client) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.adapters[VideoAdapterSeedanceOfficial] = NewSeedanceOfficialAdapter(client)
+	s.adapters[VideoAdapterMaiTokenSDJ] = NewMaiTokenSDJVideoAdapter(client)
 	s.adapters[VideoAdapterMaiToken] = NewMaiTokenVideoAdapter(client)
 	s.adapters[VideoAdapterXingAPI] = NewXingAPIVideoAdapter(client)
 	s.imageAdapters[VideoAdapterMaiToken] = NewMaiTokenImageAdapter(client)
@@ -359,7 +360,7 @@ func (s *MediaAccountService) Create(ctx context.Context, input CreateMediaAccou
 	if baseURL == "" {
 		baseURL = defaultBaseURL
 	}
-	bindings := normalizeMediaAccountBindingsForModality(modality, input.SupportedModels, defaultModels)
+	bindings := normalizeMediaAccountBindingsForModality(modality, adapterType, input.SupportedModels, defaultModels)
 	concurrency := input.ConcurrencyLimit
 	if concurrency < 1 {
 		concurrency = 5
@@ -459,7 +460,7 @@ func (s *MediaAccountService) Update(ctx context.Context, id int64, input Update
 	}
 	bindings := existing.SupportedModels
 	if input.SupportedModels != nil {
-		bindings = normalizeMediaAccountBindingsForModality(modality, input.SupportedModels, nil)
+		bindings = normalizeMediaAccountBindingsForModality(modality, adapterType, input.SupportedModels, nil)
 	}
 	concurrency := input.ConcurrencyLimit
 	if concurrency < 1 {
@@ -641,7 +642,7 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 
 	adapter := s.GetAdapter(adapterType)
 	if adapter == nil {
-		return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken, or xingapi")
+		return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken, or xingapi")
 	}
 	if baseURL == "" {
 		if meta, ok := GetVideoAdapterCatalogItem(adapterType); ok {
@@ -1205,33 +1206,53 @@ func resolveAdapterDefaults(modality, adapterType string) (string, []string, err
 	default:
 		meta, ok := GetVideoAdapterCatalogItem(adapterType)
 		if !ok {
-			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken, or xingapi")
+			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken, or xingapi")
 		}
 		return meta.DefaultBaseURL, meta.DefaultModels, nil
 	}
 }
 
-func normalizeMediaAccountBindingsForModality(modality string, input []MediaAccountModelBinding, defaultModels []string) []MediaAccountModelBinding {
+func resolveDefaultUpstreamModelForAdapter(modality, adapterType, logicalModel string) string {
+	if strings.EqualFold(strings.TrimSpace(modality), MediaModalityVideo) && strings.EqualFold(strings.TrimSpace(adapterType), VideoAdapterMaiTokenSDJ) {
+		if mapped, ok := DefaultSDJUpstreamModelForLogical(logicalModel); ok {
+			return mapped
+		}
+	}
+	return logicalModel
+}
+
+func resolveDefaultResolutionsForAdapter(modality, adapterType, logicalModel string) []string {
+	normModality := strings.ToLower(strings.TrimSpace(modality))
+	if normModality == MediaModalityImage {
+		if spec, ok := GetBuiltinImageModelSpec(logicalModel); ok {
+			return copyVideoStrings(spec.Resolutions)
+		}
+		return nil
+	}
+	if normModality == MediaModalityAudio {
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(adapterType), VideoAdapterMaiTokenSDJ) {
+		if res, ok := DefaultSDJResolutionsForLogical(logicalModel); ok {
+			return res
+		}
+	}
+	if spec, ok := GetBuiltinVideoModelSpec(logicalModel); ok {
+		return copyVideoStrings(spec.Resolutions)
+	}
+	return nil
+}
+
+func normalizeMediaAccountBindingsForModality(modality, adapterType string, input []MediaAccountModelBinding, defaultModels []string) []MediaAccountModelBinding {
 	normModality := strings.ToLower(strings.TrimSpace(modality))
 	isImage := normModality == MediaModalityImage
-	isAudio := normModality == MediaModalityAudio
 	if len(input) == 0 && len(defaultModels) > 0 {
 		out := make([]MediaAccountModelBinding, 0, len(defaultModels))
 		for _, m := range defaultModels {
-			var res []string
-			if isImage {
-				if spec, ok := GetBuiltinImageModelSpec(m); ok {
-					res = copyVideoStrings(spec.Resolutions)
-				}
-			} else if !isAudio {
-				if spec, ok := GetBuiltinVideoModelSpec(m); ok {
-					res = copyVideoStrings(spec.Resolutions)
-				}
-			}
 			out = append(out, MediaAccountModelBinding{
 				LogicalModel:       m,
-				UpstreamModel:      m,
-				AllowedResolutions: res,
+				UpstreamModel:      resolveDefaultUpstreamModelForAdapter(normModality, adapterType, m),
+				AllowedResolutions: resolveDefaultResolutionsForAdapter(normModality, adapterType, m),
 				Enabled:            true,
 			})
 		}
@@ -1251,7 +1272,7 @@ func normalizeMediaAccountBindingsForModality(modality string, input []MediaAcco
 		seen[logical] = struct{}{}
 		upstream := strings.TrimSpace(item.UpstreamModel)
 		if upstream == "" {
-			upstream = logical
+			upstream = resolveDefaultUpstreamModelForAdapter(normModality, adapterType, logical)
 		}
 		resSet := make(map[string]struct{}, len(item.AllowedResolutions))
 		resList := make([]string, 0, len(item.AllowedResolutions))
@@ -1269,6 +1290,11 @@ func normalizeMediaAccountBindingsForModality(modality string, input []MediaAcco
 			if _, ok := resSet[key]; !ok {
 				resSet[key] = struct{}{}
 				resList = append(resList, rn)
+			}
+		}
+		if len(resList) == 0 && normModality == MediaModalityVideo && strings.EqualFold(strings.TrimSpace(adapterType), VideoAdapterMaiTokenSDJ) {
+			if defaultRes, ok := DefaultSDJResolutionsForLogical(logical); ok {
+				resList = defaultRes
 			}
 		}
 		out = append(out, MediaAccountModelBinding{

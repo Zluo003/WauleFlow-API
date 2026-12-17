@@ -91,6 +91,10 @@ export default {
         name: 'Seedance Official',
         description: 'Volcengine Ark / NewToken task protocol (/api/v3/contents/generations/tasks) via public HTTPS URLs',
       },
+      maitoken_sdj: {
+        name: 'MaiToken SDJ',
+        description: 'MaiToken sdj group protocol (/v1/videos) auto-mapping all 5 Seedance 2.0/2.5 models with per-second settlement',
+      },
       maitoken: {
         name: 'MaiToken',
         description: 'MaiToken omni video protocol (/v1/videos) with native HappyWan & HappyWan Prime per-second billing',

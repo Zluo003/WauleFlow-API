@@ -23,12 +23,14 @@ const (
 
 // VideoAdapterCatalogItem 描述 Admin 端可选视频上游适配器元数据。
 type VideoAdapterCatalogItem struct {
-	Type              string   `json:"type"`
-	Name              string   `json:"name"`
-	Description       string   `json:"description"`
-	DefaultBaseURL    string   `json:"default_base_url"`
-	DefaultModels     []string `json:"default_models"`
-	RecommendedModels []string `json:"recommended_models"`
+	Type                    string              `json:"type"`
+	Name                    string              `json:"name"`
+	Description             string              `json:"description"`
+	DefaultBaseURL          string              `json:"default_base_url"`
+	DefaultModels           []string            `json:"default_models"`
+	RecommendedModels       []string            `json:"recommended_models"`
+	DefaultUpstreamModels   map[string]string   `json:"default_upstream_models,omitempty"`
+	DefaultModelResolutions map[string][]string `json:"default_model_resolutions,omitempty"`
 }
 
 // VideoAdminModelCatalogItem 描述 Admin 端展示的内置视频逻辑模型规格摘要。
@@ -119,6 +121,40 @@ var (
 			},
 		},
 		{
+			Type:           VideoAdapterMaiTokenSDJ,
+			Name:           "MaiToken SDJ",
+			Description:    "MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 全系 5 款模型并支持按实际成片秒数结算",
+			DefaultBaseURL: "https://api.mai-token.com",
+			DefaultModels: []string{
+				VideoModelSeedance20,
+				VideoModelSeedance20Fast,
+				VideoModelSeedance20Mini,
+				VideoModelSeedance25,
+				VideoModelSeedance25Flash,
+			},
+			RecommendedModels: []string{
+				VideoModelSeedance20,
+				VideoModelSeedance20Fast,
+				VideoModelSeedance20Mini,
+				VideoModelSeedance25,
+				VideoModelSeedance25Flash,
+			},
+			DefaultUpstreamModels: map[string]string{
+				VideoModelSeedance20:      SDJUpstreamModel20,
+				VideoModelSeedance20Fast:  SDJUpstreamModel20Fast,
+				VideoModelSeedance20Mini:  SDJUpstreamModel20Mini,
+				VideoModelSeedance25:      SDJUpstreamModel25,
+				VideoModelSeedance25Flash: SDJUpstreamModel25Flash,
+			},
+			DefaultModelResolutions: map[string][]string{
+				VideoModelSeedance20:      {"480p", "720p", "1080p", "4k"},
+				VideoModelSeedance20Fast:  {"480p", "720p"},
+				VideoModelSeedance20Mini:  {"480p", "720p"},
+				VideoModelSeedance25:      {"480p", "720p", "1080p", "4k"},
+				VideoModelSeedance25Flash: {"480p", "720p"},
+			},
+		},
+		{
 			Type:           VideoAdapterMaiToken,
 			Name:           "MaiToken",
 			Description:    "MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan 与 HappyWan Prime 按秒计费",
@@ -181,7 +217,7 @@ var (
 				"4k":    {WithoutVideoRef: 26, WithVideoRef: 16},
 			},
 			PricingSummary:    "480p/720p: 46/28元/M · 1080p: 51/31元/M · 4K: 26/16元/M",
-			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterXingAPI},
+			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterMaiTokenSDJ, VideoAdapterXingAPI},
 		},
 		{
 			ID:                     VideoModelSeedance20Fast,
@@ -207,7 +243,7 @@ var (
 				"720p": {WithoutVideoRef: 37, WithVideoRef: 22},
 			},
 			PricingSummary:    "480p/720p: 37/22元/M",
-			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterXingAPI},
+			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterMaiTokenSDJ, VideoAdapterXingAPI},
 		},
 		{
 			ID:                     VideoModelSeedance20Mini,
@@ -233,7 +269,7 @@ var (
 				"720p": {WithoutVideoRef: 23, WithVideoRef: 14},
 			},
 			PricingSummary:    "480p/720p: 23/14元/M",
-			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterXingAPI},
+			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterMaiTokenSDJ, VideoAdapterXingAPI},
 		},
 		{
 			ID:                     VideoModelSeedance25,
@@ -261,7 +297,7 @@ var (
 				"4k":    {WithoutVideoRef: 31, WithVideoRef: 19},
 			},
 			PricingSummary:    "480p/720p: 70/42元/M · 1080p: 77/46元/M · 4K: 31/19元/M",
-			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterXingAPI},
+			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterMaiTokenSDJ, VideoAdapterXingAPI},
 		},
 		{
 			ID:                     VideoModelSeedance25Flash,
@@ -288,7 +324,7 @@ var (
 				"1080p": {WithoutVideoRef: 51, WithVideoRef: 31},
 			},
 			PricingSummary:    "480p/720p: 46/28元/M · 1080p: 51/31元/M",
-			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterXingAPI},
+			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterMaiTokenSDJ, VideoAdapterXingAPI},
 		},
 		{
 			ID:                     VideoModelHappyWan,
@@ -437,8 +473,30 @@ func GetMediaAccountAdminCatalog() *MediaAccountCatalogResponse {
 
 // GetMediaAccountAdminCatalogByModality 按 modality（video|image）构建 GET /api/v1/admin/media-accounts/catalog 响应体。
 func GetMediaAccountAdminCatalogByModality(modality string) *MediaAccountCatalogResponse {
-	videoAdapters := make([]VideoAdapterCatalogItem, len(builtinVideoAdapters))
-	copy(videoAdapters, builtinVideoAdapters)
+	videoAdapters := make([]VideoAdapterCatalogItem, 0, len(builtinVideoAdapters))
+	for _, item := range builtinVideoAdapters {
+		cp := VideoAdapterCatalogItem{
+			Type:              item.Type,
+			Name:              item.Name,
+			Description:       item.Description,
+			DefaultBaseURL:    item.DefaultBaseURL,
+			DefaultModels:     copyVideoStrings(item.DefaultModels),
+			RecommendedModels: copyVideoStrings(item.RecommendedModels),
+		}
+		if len(item.DefaultUpstreamModels) > 0 {
+			cp.DefaultUpstreamModels = make(map[string]string, len(item.DefaultUpstreamModels))
+			for k, v := range item.DefaultUpstreamModels {
+				cp.DefaultUpstreamModels[k] = v
+			}
+		}
+		if len(item.DefaultModelResolutions) > 0 {
+			cp.DefaultModelResolutions = make(map[string][]string, len(item.DefaultModelResolutions))
+			for k, v := range item.DefaultModelResolutions {
+				cp.DefaultModelResolutions[k] = copyVideoStrings(v)
+			}
+		}
+		videoAdapters = append(videoAdapters, cp)
+	}
 
 	videoModels := make([]VideoAdminModelCatalogItem, 0, len(builtinVideoModelSpecs))
 	for _, spec := range builtinVideoModelSpecs {

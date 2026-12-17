@@ -1621,7 +1621,10 @@ func (s *MediaTaskService) submitVideoTaskViaAccountPool(ctx context.Context, ta
 			lastErr = submitErr
 			var upErr *UpstreamVideoError
 			if errors.As(submitErr, &upErr) {
-				s.mediaAccountSvc.RecordSubmitFailure(ctx, cand.Account.ID, upErr)
+				// 仅当不是“单次能力不兼容透明切换下一渠道”时才记入账号失败状态，避免污染健康账号
+				if !upErr.ShouldFailover || upErr.ShouldCooldown || upErr.HTTPStatus != http.StatusBadRequest {
+					s.mediaAccountSvc.RecordSubmitFailure(ctx, cand.Account.ID, upErr)
+				}
 				if upErr.ShouldFailover && idx < len(candidates)-1 {
 					_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
 						TaskID:    task.TaskID,
@@ -1831,8 +1834,8 @@ func (s *MediaTaskService) fetchVideoOutputsForPersistence(
 				out.SourceURL = ""
 				return []MediaProviderOutputBlob{out}, nil
 			}
-			// 若第三方链接下载失败且适配器支持 /content（如 XingAPI / MaiToken），降级走带鉴权 + 跨域剥离的 /content 端点
-			if adapter.Type() == VideoAdapterXingAPI || adapter.Type() == VideoAdapterMaiToken {
+			// 若第三方链接下载失败且适配器支持 /content（如 XingAPI / MaiToken / MaiToken SDJ），降级走带鉴权 + 跨域剥离的 /content 端点
+			if adapter.Type() == VideoAdapterXingAPI || adapter.Type() == VideoAdapterMaiToken || adapter.Type() == VideoAdapterMaiTokenSDJ {
 				data2, mime2, err2 := adapter.DownloadContent(ctx, creds, task.UpstreamTaskID)
 				if err2 == nil {
 					return []MediaProviderOutputBlob{{
@@ -1963,7 +1966,10 @@ func (s *MediaTaskService) submitImageTaskViaAccountPool(ctx context.Context, ta
 			lastErr = submitErr
 			var upErr *UpstreamVideoError
 			if errors.As(submitErr, &upErr) {
-				s.mediaAccountSvc.RecordSubmitFailure(ctx, cand.Account.ID, upErr)
+				// 仅当不是“单次能力不兼容透明切换下一渠道”时才记入账号失败状态，避免污染健康账号
+				if !upErr.ShouldFailover || upErr.ShouldCooldown || upErr.HTTPStatus != http.StatusBadRequest {
+					s.mediaAccountSvc.RecordSubmitFailure(ctx, cand.Account.ID, upErr)
+				}
 				if upErr.ShouldFailover && idx < len(candidates)-1 {
 					_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
 						TaskID:    task.TaskID,
@@ -2251,7 +2257,10 @@ func (s *MediaTaskService) submitAudioTaskViaAccountPool(ctx context.Context, ta
 			lastErr = submitErr
 			var upErr *UpstreamVideoError
 			if errors.As(submitErr, &upErr) {
-				s.mediaAccountSvc.RecordSubmitFailure(ctx, cand.Account.ID, upErr)
+				// 仅当不是“单次能力不兼容透明切换下一渠道”时才记入账号失败状态，避免污染健康账号
+				if !upErr.ShouldFailover || upErr.ShouldCooldown || upErr.HTTPStatus != http.StatusBadRequest {
+					s.mediaAccountSvc.RecordSubmitFailure(ctx, cand.Account.ID, upErr)
+				}
 				if upErr.ShouldFailover && idx < len(candidates)-1 {
 					_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
 						TaskID:    task.TaskID,
@@ -2541,7 +2550,7 @@ func sanitizePublicErrorText(raw, fallback string) string {
 	}
 	lower := strings.ToLower(msg)
 	// 防止把上游域名、Key、厂商名泄漏给下游客户端
-	for _, sensitive := range []string{"http://", "https://", "sk-", "bearer ", "xingapi", "mai-token", "newtoken", "maitoken"} {
+	for _, sensitive := range []string{"http://", "https://", "sk-", "bearer ", "xingapi", "mai-token", "newtoken", "maitoken", "sdj分组"} {
 		if strings.Contains(lower, sensitive) {
 			return fallback
 		}

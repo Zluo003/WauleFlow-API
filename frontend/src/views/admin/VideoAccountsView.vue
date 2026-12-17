@@ -1109,6 +1109,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') {
     return 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-300 dark:ring-indigo-800/60'
   }
+  if (type === 'maitoken_sdj') {
+    return 'bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200 dark:bg-sky-900/30 dark:text-sky-300 dark:ring-sky-800/60'
+  }
   if (type === 'maitoken') {
     return 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:ring-emerald-800/60'
   }
@@ -1117,6 +1120,7 @@ function adapterBadgeClass(type: MediaAdapterType): string {
 
 function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') return 'bg-indigo-500'
+  if (type === 'maitoken_sdj') return 'bg-sky-500'
   if (type === 'maitoken') return 'bg-emerald-500'
   return 'bg-amber-500'
 }
