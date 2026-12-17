@@ -196,16 +196,17 @@ type MediaProviderSubmitResult struct {
 	BillingMeta    map[string]any
 }
 
-// MediaProviderOutputBlob 描述上游驱动产出的字节或临时下载 URL（由 MediaTaskWorker 转存至自有 OSS transit/outputs/）。
+// MediaProviderOutputBlob 描述上游驱动产出的字节或临时下载 URL（由 MediaTaskWorker 按账号存储规则转存 OSS 或直接转发 URL）。
 type MediaProviderOutputBlob struct {
-	Index      int
-	MimeType   string
-	Data       []byte
-	SourceURL  string
-	Width      int
-	Height     int
-	DurationMS int64
-	Layer      *MediaImageLayerMeta
+	Index            int
+	MimeType         string
+	Data             []byte
+	SourceURL        string
+	ForwardDirectURL bool
+	Width            int
+	Height           int
+	DurationMS       int64
+	Layer            *MediaImageLayerMeta
 }
 
 // MediaProviderPollResult 描述轮询上游任务状态的标准化结果。

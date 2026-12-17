@@ -127,7 +127,15 @@ export default {
       priority: '优先级（小优先）',
       weight: '权重',
       rateMultiplier: '计费倍率',
+      outputStorageRule: '产物存储规则',
       notes: '备注',
+    },
+    storageRules: {
+      hint: '控制该账号生成产物返回给客户端的方式',
+      followGlobal: '跟随全局',
+      followGlobalDesc: '由网关下载上游产物并按全局存储配置（如 OSS 加速存储）转存后下发给客户端',
+      forwardUrl: '转发 URL',
+      forwardUrlDesc: '跳过网关下载与转存，直接把上游返回的产物直链 URL 下发给客户端下载',
     },
     placeholders: {
       name: '例如：MaiToken-HappyWan 主力',

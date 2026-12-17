@@ -479,6 +479,25 @@
                   <div class="mt-1.5 font-mono text-xs text-gray-500 dark:text-gray-400">
                     P{{ row.priority }} · W{{ row.weight }} · {{ formatRate(row.rate_multiplier) }}
                   </div>
+                  <div
+                    v-if="activeModality === 'video' || activeModality === 'image'"
+                    class="mt-1.5"
+                  >
+                    <span
+                      class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                      :class="
+                        row.output_storage_rule === 'forward_url'
+                          ? 'bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200 dark:bg-sky-900/30 dark:text-sky-300 dark:ring-sky-800/60'
+                          : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+                      "
+                    >
+                      {{
+                        row.output_storage_rule === 'forward_url'
+                          ? t('admin.videoAccounts.storageRules.forwardUrl')
+                          : t('admin.videoAccounts.storageRules.followGlobal')
+                      }}
+                    </span>
+                  </div>
                 </td>
 
                 <!-- Health & Schedulable Toggle -->

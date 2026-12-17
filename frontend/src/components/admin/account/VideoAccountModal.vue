@@ -533,6 +533,81 @@
             </div>
           </div>
 
+          <div
+            v-if="form.modality === 'video' || form.modality === 'image'"
+            class="mt-3.5 border-t border-gray-200/70 pt-3.5 dark:border-dark-700/70"
+          >
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <label class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                {{ t('admin.videoAccounts.fields.outputStorageRule') }}
+              </label>
+              <span class="text-[11px] text-gray-400 dark:text-gray-500">
+                {{ t('admin.videoAccounts.storageRules.hint') }}
+              </span>
+            </div>
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                class="flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all"
+                :class="
+                  form.output_storage_rule === 'follow_global'
+                    ? 'border-primary-500 bg-primary-50/60 ring-1 ring-primary-500/20 dark:border-primary-500/70 dark:bg-primary-900/20'
+                    : 'border-gray-200 bg-white hover:border-gray-300 dark:border-dark-700 dark:bg-dark-800 dark:hover:border-dark-600'
+                "
+                @click="form.output_storage_rule = 'follow_global'"
+              >
+                <span
+                  class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                  :class="
+                    form.output_storage_rule === 'follow_global'
+                      ? 'border-primary-600 bg-primary-600 text-white'
+                      : 'border-gray-300 dark:border-dark-500'
+                  "
+                >
+                  <Icon v-if="form.output_storage_rule === 'follow_global'" name="check" size="xs" />
+                </span>
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-semibold text-gray-900 dark:text-white">
+                    {{ t('admin.videoAccounts.storageRules.followGlobal') }}
+                  </div>
+                  <div class="mt-0.5 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
+                    {{ t('admin.videoAccounts.storageRules.followGlobalDesc') }}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                class="flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all"
+                :class="
+                  form.output_storage_rule === 'forward_url'
+                    ? 'border-sky-500 bg-sky-50/60 ring-1 ring-sky-500/20 dark:border-sky-500/70 dark:bg-sky-900/20'
+                    : 'border-gray-200 bg-white hover:border-gray-300 dark:border-dark-700 dark:bg-dark-800 dark:hover:border-dark-600'
+                "
+                @click="form.output_storage_rule = 'forward_url'"
+              >
+                <span
+                  class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                  :class="
+                    form.output_storage_rule === 'forward_url'
+                      ? 'border-sky-600 bg-sky-600 text-white'
+                      : 'border-gray-300 dark:border-dark-500'
+                  "
+                >
+                  <Icon v-if="form.output_storage_rule === 'forward_url'" name="check" size="xs" />
+                </span>
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-semibold text-gray-900 dark:text-white">
+                    {{ t('admin.videoAccounts.storageRules.forwardUrl') }}
+                  </div>
+                  <div class="mt-0.5 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
+                    {{ t('admin.videoAccounts.storageRules.forwardUrlDesc') }}
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+
           <div class="mt-3">
             <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
               {{ t('admin.videoAccounts.fields.notes') }}
@@ -663,6 +738,7 @@ import {
   type MediaAdapterType,
   type MediaAdminModelCatalogItem,
   type MediaModality,
+  type MediaOutputStorageRule,
   type TestMediaAccountResponse
 } from '@/api/admin/mediaAccounts'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -707,6 +783,7 @@ const form = reactive({
   priority: 50,
   weight: 100,
   rate_multiplier: 1.0,
+  output_storage_rule: 'follow_global' as MediaOutputStorageRule,
   status: 'active' as 'active' | 'disabled',
   schedulable: true,
   notes: ''
@@ -879,6 +956,7 @@ function switchModality(nextModality: MediaModality) {
 
   form.adapter_type = firstAdapter.type
   form.base_url = firstAdapter.default_base_url
+  form.output_storage_rule = 'follow_global'
   setModelSelection(firstAdapter.default_models, nextModels, firstAdapter)
 }
 
@@ -960,6 +1038,8 @@ function initForm() {
     form.priority = acc.priority ?? 50
     form.weight = acc.weight ?? 100
     form.rate_multiplier = acc.rate_multiplier || 1.0
+    form.output_storage_rule =
+      acc.output_storage_rule === 'forward_url' ? 'forward_url' : 'follow_global'
     form.status = acc.status || 'active'
     form.schedulable = acc.schedulable ?? true
     form.notes = acc.notes || ''
@@ -1039,6 +1119,7 @@ function initForm() {
     form.priority = 50
     form.weight = 100
     form.rate_multiplier = 1.0
+    form.output_storage_rule = 'follow_global'
     form.status = 'active'
     form.schedulable = true
     form.notes = ''
@@ -1162,6 +1243,10 @@ async function handleSubmit() {
       priority: Math.max(1, Math.floor(Number(form.priority) || 50)),
       weight: Math.max(1, Math.floor(Number(form.weight) || 100)),
       rate_multiplier: Math.max(0.001, Number(form.rate_multiplier) || 1.0),
+      output_storage_rule:
+        form.modality === 'video' || form.modality === 'image'
+          ? form.output_storage_rule
+          : undefined,
       status: form.status,
       schedulable: form.schedulable,
       notes: form.notes.trim()

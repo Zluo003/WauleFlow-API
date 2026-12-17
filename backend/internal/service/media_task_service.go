@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -1667,8 +1668,14 @@ func (s *MediaTaskService) submitVideoTaskViaAccountPool(ctx context.Context, ta
 		s.mediaAccountSvc.RecordSubmitSuccess(ctx, accID)
 
 		if submitRes.Status == MediaTaskStatusSucceeded {
+			blobs := submitRes.Outputs
+			if cand.Account.ShouldForwardOutputURL() {
+				if forwarded, ok := tryPrepareForwardURLOutputs(blobs, MediaModalityVideo); ok {
+					blobs = forwarded
+				}
+			}
 			actualCost := s.resolveVideoActualCost(ctx, task, &cand.Account, submitRes.Usage, 0, "")
-			return true, s.persistOutputsAndSettle(ctx, task, submitRes.Outputs, actualCost)
+			return true, s.persistOutputsAndSettle(ctx, task, blobs, actualCost)
 		}
 
 		nextPoll := now.Add(5 * time.Second)
@@ -1757,7 +1764,7 @@ func (s *MediaTaskService) pollVideoTaskViaLockedAccount(ctx context.Context, ta
 
 	switch poll.Status {
 	case MediaTaskStatusSucceeded:
-		blobs, dlErr := s.fetchVideoOutputsForPersistence(ctx, task, creds, adapter, poll)
+		blobs, dlErr := s.fetchVideoOutputsForPersistence(ctx, task, acc, creds, adapter, poll)
 		if dlErr != nil {
 			var upErr *UpstreamVideoError
 			if errors.As(dlErr, &upErr) && upErr.Transient && task.RetryCount < 6 {
@@ -1816,10 +1823,16 @@ func (s *MediaTaskService) schedulePollBackoff(ctx context.Context, task *MediaT
 func (s *MediaTaskService) fetchVideoOutputsForPersistence(
 	ctx context.Context,
 	task *MediaTaskRecord,
+	acc *MediaAccountRecord,
 	creds VideoAccountCredentials,
 	adapter VideoUpstreamAdapter,
 	poll *MediaProviderPollResult,
 ) ([]MediaProviderOutputBlob, error) {
+	if acc.ShouldForwardOutputURL() && !poll.NeedsContentDownload && len(poll.Outputs) > 0 {
+		if forwarded, ok := tryPrepareForwardURLOutputs(poll.Outputs, MediaModalityVideo); ok {
+			return forwarded, nil
+		}
+	}
 	if !poll.NeedsContentDownload && len(poll.Outputs) > 0 {
 		out := poll.Outputs[0]
 		if len(out.Data) > 0 {
@@ -2010,7 +2023,7 @@ func (s *MediaTaskService) submitImageTaskViaAccountPool(ctx context.Context, ta
 		s.mediaAccountSvc.RecordSubmitSuccess(ctx, accID)
 
 		if submitRes.Status == MediaTaskStatusSucceeded {
-			blobs, dlErr := s.fetchImageOutputsForPersistence(ctx, task, cand.Creds, cand.Adapter, &MediaProviderPollResult{Outputs: submitRes.Outputs})
+			blobs, dlErr := s.fetchImageOutputsForPersistence(ctx, task, &cand.Account, cand.Creds, cand.Adapter, &MediaProviderPollResult{Outputs: submitRes.Outputs})
 			if dlErr != nil {
 				return true, s.failTaskAndRelease(ctx, task, "IMAGE_PERSIST_FAILED", "failed to download generated image output")
 			}
@@ -2074,7 +2087,7 @@ func (s *MediaTaskService) pollImageTaskViaLockedAccount(ctx context.Context, ta
 
 	switch poll.Status {
 	case MediaTaskStatusSucceeded:
-		blobs, dlErr := s.fetchImageOutputsForPersistence(ctx, task, creds, adapter, poll)
+		blobs, dlErr := s.fetchImageOutputsForPersistence(ctx, task, acc, creds, adapter, poll)
 		if dlErr != nil {
 			var upErr *UpstreamVideoError
 			if errors.As(dlErr, &upErr) && upErr.Transient && task.RetryCount < 6 {
@@ -2121,10 +2134,16 @@ func (s *MediaTaskService) pollImageTaskViaLockedAccount(ctx context.Context, ta
 func (s *MediaTaskService) fetchImageOutputsForPersistence(
 	ctx context.Context,
 	task *MediaTaskRecord,
+	acc *MediaAccountRecord,
 	creds VideoAccountCredentials,
 	adapter ImageUpstreamAdapter,
 	poll *MediaProviderPollResult,
 ) ([]MediaProviderOutputBlob, error) {
+	if acc.ShouldForwardOutputURL() && !poll.NeedsContentDownload && len(poll.Outputs) > 0 {
+		if forwarded, ok := tryPrepareForwardURLOutputs(poll.Outputs, MediaModalityImage); ok {
+			return forwarded, nil
+		}
+	}
 	if !poll.NeedsContentDownload && len(poll.Outputs) > 0 {
 		out := make([]MediaProviderOutputBlob, 0, len(poll.Outputs))
 		for i, item := range poll.Outputs {
@@ -2602,16 +2621,92 @@ func (s *MediaTaskService) applyPollResult(ctx context.Context, task *MediaTaskR
 	}
 }
 
+func isForwardableOutputURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	return scheme == "https" || scheme == "http"
+}
+
+func defaultMimeTypeForModality(modality string) string {
+	switch strings.ToLower(strings.TrimSpace(modality)) {
+	case MediaModalityVideo:
+		return "video/mp4"
+	case MediaModalityImage:
+		return "image/png"
+	case MediaModalityAudio:
+		return "audio/mpeg"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func tryPrepareForwardURLOutputs(blobs []MediaProviderOutputBlob, modality string) ([]MediaProviderOutputBlob, bool) {
+	if len(blobs) == 0 {
+		return nil, false
+	}
+	out := make([]MediaProviderOutputBlob, 0, len(blobs))
+	for i, item := range blobs {
+		if len(item.Data) > 0 || !isForwardableOutputURL(item.SourceURL) {
+			return nil, false
+		}
+		blob := item
+		if blob.Index == 0 && i > 0 {
+			blob.Index = i
+		}
+		blob.SourceURL = strings.TrimSpace(blob.SourceURL)
+		if strings.TrimSpace(blob.MimeType) == "" {
+			blob.MimeType = defaultMimeTypeForModality(modality)
+		}
+		blob.ForwardDirectURL = true
+		out = append(out, blob)
+	}
+	return out, true
+}
+
 func (s *MediaTaskService) persistOutputsAndSettle(ctx context.Context, task *MediaTaskRecord, blobs []MediaProviderOutputBlob, actualCost float64) error {
 	from := task.Status
-	task.Status = MediaTaskStatusPersisting
-	_ = s.repo.UpdateTaskState(ctx, task)
+	allForwarded := len(blobs) > 0
+	for _, b := range blobs {
+		if !b.ForwardDirectURL || !isForwardableOutputURL(b.SourceURL) {
+			allForwarded = false
+			break
+		}
+	}
+	if !allForwarded {
+		task.Status = MediaTaskStatusPersisting
+		_ = s.repo.UpdateTaskState(ctx, task)
+	}
 
 	outputs := make([]MediaTaskOutput, 0, len(blobs))
 	for i, blob := range blobs {
 		idx := blob.Index
 		if idx == 0 && i > 0 {
 			idx = i
+		}
+		if blob.ForwardDirectURL && isForwardableOutputURL(blob.SourceURL) {
+			mimeType := strings.TrimSpace(blob.MimeType)
+			if mimeType == "" {
+				mimeType = defaultMimeTypeForModality(task.Modality)
+			}
+			outputs = append(outputs, MediaTaskOutput{
+				Index:       idx,
+				ObjectKey:   "",
+				DownloadURL: strings.TrimSpace(blob.SourceURL),
+				MimeType:    mimeType,
+				SizeBytes:   0,
+				Width:       blob.Width,
+				Height:      blob.Height,
+				DurationMS:  blob.DurationMS,
+				Layer:       blob.Layer,
+			})
+			continue
 		}
 		data := blob.Data
 		mimeType := strings.TrimSpace(blob.MimeType)
@@ -2665,13 +2760,21 @@ func (s *MediaTaskService) persistOutputsAndSettle(ctx context.Context, task *Me
 	if err := s.repo.UpdateTaskState(ctx, task); err != nil {
 		return err
 	}
+	storageMode := MediaOutputStorageRuleFollowGlobal
+	if allForwarded {
+		storageMode = MediaOutputStorageRuleForwardURL
+	}
 	_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
 		TaskID:     task.TaskID,
 		EventType:  "succeeded",
 		FromStatus: from,
 		ToStatus:   MediaTaskStatusSucceeded,
 		Message:    "task succeeded and outputs persisted",
-		Payload:    map[string]any{"actual_cost": actualCost, "output_count": len(outputs)},
+		Payload: map[string]any{
+			"actual_cost":         actualCost,
+			"output_count":        len(outputs),
+			"output_storage_rule": storageMode,
+		},
 	})
 
 	if task.HoldID != "" {

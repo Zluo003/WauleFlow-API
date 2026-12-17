@@ -127,7 +127,15 @@ export default {
       priority: 'Priority (Lower First)',
       weight: 'Weight',
       rateMultiplier: 'Rate Multiplier',
+      outputStorageRule: 'Output Storage Rule',
       notes: 'Notes',
+    },
+    storageRules: {
+      hint: 'Controls how generated outputs from this account are delivered to clients',
+      followGlobal: 'Follow Global',
+      followGlobalDesc: 'Download upstream outputs on the gateway and handle them via global storage config (e.g. OSS)',
+      forwardUrl: 'Forward URL',
+      forwardUrlDesc: 'Bypass gateway download/re-upload and forward the upstream direct output URL to clients',
     },
     placeholders: {
       name: 'e.g. MaiToken-HappyWan Primary',

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -17,7 +18,24 @@ const (
 	MediaAccountStatusActive   = "active"
 	MediaAccountStatusDisabled = "disabled"
 	MediaAccountStatusError    = "error"
+
+	MediaOutputStorageRuleFollowGlobal = "follow_global"
+	MediaOutputStorageRuleForwardURL   = "forward_url"
+
+	mediaAccountExtraKeyOutputStorageRule = "output_storage_rule"
 )
+
+// NormalizeMediaOutputStorageRule 校验并规范化视频/图片账号产物存储规则（空值默认 follow_global）。
+func NormalizeMediaOutputStorageRule(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", MediaOutputStorageRuleFollowGlobal:
+		return MediaOutputStorageRuleFollowGlobal, nil
+	case MediaOutputStorageRuleForwardURL:
+		return MediaOutputStorageRuleForwardURL, nil
+	default:
+		return "", infraerrors.BadRequest("INVALID_OUTPUT_STORAGE_RULE", "output_storage_rule must be follow_global or forward_url")
+	}
+}
 
 var (
 	ErrMediaAccountNotFound = infraerrors.NotFound("MEDIA_ACCOUNT_NOT_FOUND", "media account not found")
@@ -49,6 +67,7 @@ type MediaAccountRecord struct {
 	Weight                  int                        `json:"weight"`
 	RateMultiplier          float64                    `json:"rate_multiplier"`
 	PricingOverride         map[string]any             `json:"pricing_override"`
+	OutputStorageRule       string                     `json:"output_storage_rule"`
 	Status                  string                     `json:"status"`
 	Schedulable             bool                       `json:"schedulable"`
 	TempUnschedulableUntil  *time.Time                 `json:"temp_unschedulable_until"`
@@ -59,6 +78,36 @@ type MediaAccountRecord struct {
 	Extra                   map[string]any             `json:"-"`
 	CreatedAt               time.Time                  `json:"created_at"`
 	UpdatedAt               time.Time                  `json:"updated_at"`
+}
+
+// ResolveOutputStorageRule 解析账号生效的产物存储规则（优先顶层字段，其次 extra，默认 follow_global）。
+func (r *MediaAccountRecord) ResolveOutputStorageRule() string {
+	if r == nil {
+		return MediaOutputStorageRuleFollowGlobal
+	}
+	if strings.EqualFold(strings.TrimSpace(r.OutputStorageRule), MediaOutputStorageRuleForwardURL) {
+		return MediaOutputStorageRuleForwardURL
+	}
+	if r.Extra != nil {
+		if raw, ok := r.Extra[mediaAccountExtraKeyOutputStorageRule].(string); ok {
+			if strings.EqualFold(strings.TrimSpace(raw), MediaOutputStorageRuleForwardURL) {
+				return MediaOutputStorageRuleForwardURL
+			}
+		}
+	}
+	return MediaOutputStorageRuleFollowGlobal
+}
+
+// ShouldForwardOutputURL 判断账号是否配置为直接向客户端转发上游产物 URL（仅对视频与图片账号生效）。
+func (r *MediaAccountRecord) ShouldForwardOutputURL() bool {
+	if r == nil {
+		return false
+	}
+	modality := strings.ToLower(strings.TrimSpace(r.Modality))
+	if modality != "" && modality != MediaModalityVideo && modality != MediaModalityImage {
+		return false
+	}
+	return r.ResolveOutputStorageRule() == MediaOutputStorageRuleForwardURL
 }
 
 // MediaAccountListFilter 描述 Admin 账号列表查询过滤条件。
@@ -91,38 +140,40 @@ type MediaAccountListResponse struct {
 
 // CreateMediaAccountInput 对应 POST /api/v1/admin/media-accounts 请求体。
 type CreateMediaAccountInput struct {
-	Name             string                     `json:"name"`
-	Modality         string                     `json:"modality"`
-	AdapterType      string                     `json:"adapter_type"`
-	BaseURL          string                     `json:"base_url"`
-	APIKey           string                     `json:"api_key"`
-	SupportedModels  []MediaAccountModelBinding `json:"supported_models"`
-	ConcurrencyLimit int                        `json:"concurrency_limit"`
-	Priority         int                        `json:"priority"`
-	Weight           int                        `json:"weight"`
-	RateMultiplier   float64                    `json:"rate_multiplier"`
-	PricingOverride  map[string]any             `json:"pricing_override"`
-	Status           string                     `json:"status"`
-	Schedulable      *bool                      `json:"schedulable"`
-	Notes            string                     `json:"notes"`
+	Name              string                     `json:"name"`
+	Modality          string                     `json:"modality"`
+	AdapterType       string                     `json:"adapter_type"`
+	BaseURL           string                     `json:"base_url"`
+	APIKey            string                     `json:"api_key"`
+	SupportedModels   []MediaAccountModelBinding `json:"supported_models"`
+	ConcurrencyLimit  int                        `json:"concurrency_limit"`
+	Priority          int                        `json:"priority"`
+	Weight            int                        `json:"weight"`
+	RateMultiplier    float64                    `json:"rate_multiplier"`
+	PricingOverride   map[string]any             `json:"pricing_override"`
+	OutputStorageRule string                     `json:"output_storage_rule"`
+	Status            string                     `json:"status"`
+	Schedulable       *bool                      `json:"schedulable"`
+	Notes             string                     `json:"notes"`
 }
 
 // UpdateMediaAccountInput 对应 PUT /api/v1/admin/media-accounts/:id 请求体（api_key 为空保持原密钥不变）。
 type UpdateMediaAccountInput struct {
-	Name             string                     `json:"name"`
-	Modality         string                     `json:"modality"`
-	AdapterType      string                     `json:"adapter_type"`
-	BaseURL          string                     `json:"base_url"`
-	APIKey           string                     `json:"api_key"`
-	SupportedModels  []MediaAccountModelBinding `json:"supported_models"`
-	ConcurrencyLimit int                        `json:"concurrency_limit"`
-	Priority         int                        `json:"priority"`
-	Weight           int                        `json:"weight"`
-	RateMultiplier   float64                    `json:"rate_multiplier"`
-	PricingOverride  map[string]any             `json:"pricing_override"`
-	Status           string                     `json:"status"`
-	Schedulable      *bool                      `json:"schedulable"`
-	Notes            string                     `json:"notes"`
+	Name              string                     `json:"name"`
+	Modality          string                     `json:"modality"`
+	AdapterType       string                     `json:"adapter_type"`
+	BaseURL           string                     `json:"base_url"`
+	APIKey            string                     `json:"api_key"`
+	SupportedModels   []MediaAccountModelBinding `json:"supported_models"`
+	ConcurrencyLimit  int                        `json:"concurrency_limit"`
+	Priority          int                        `json:"priority"`
+	Weight            int                        `json:"weight"`
+	RateMultiplier    float64                    `json:"rate_multiplier"`
+	PricingOverride   map[string]any             `json:"pricing_override"`
+	OutputStorageRule string                     `json:"output_storage_rule"`
+	Status            string                     `json:"status"`
+	Schedulable       *bool                      `json:"schedulable"`
+	Notes             string                     `json:"notes"`
 }
 
 // UpdateMediaAccountStatusInput 对应 PATCH /api/v1/admin/media-accounts/:id/status 请求体。

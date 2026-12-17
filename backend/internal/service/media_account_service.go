@@ -150,8 +150,9 @@ func (s *MediaAccountService) List(ctx context.Context, filter MediaAccountListF
 	}
 	if len(items) > 0 {
 		ids := make([]int64, 0, len(items))
-		for _, item := range items {
-			ids = append(ids, item.ID)
+		for i := range items {
+			items[i].OutputStorageRule = items[i].ResolveOutputStorageRule()
+			ids = append(ids, items[i].ID)
 		}
 		if activeMap, cntErr := s.repo.CountActiveTasksByAccountIDs(ctx, ids); cntErr == nil {
 			for i := range items {
@@ -388,25 +389,39 @@ func (s *MediaAccountService) Create(ctx context.Context, input CreateMediaAccou
 	if input.Schedulable != nil {
 		schedulable = *input.Schedulable
 	}
+	storageRule := MediaOutputStorageRuleFollowGlobal
+	if modality == MediaModalityVideo || modality == MediaModalityImage {
+		var ruleErr error
+		storageRule, ruleErr = NormalizeMediaOutputStorageRule(input.OutputStorageRule)
+		if ruleErr != nil {
+			return nil, ruleErr
+		}
+	}
+
+	extra := map[string]any{}
+	if modality == MediaModalityVideo || modality == MediaModalityImage {
+		extra[mediaAccountExtraKeyOutputStorageRule] = storageRule
+	}
 
 	rec := &MediaAccountRecord{
-		Name:             name,
-		Modality:         modality,
-		AdapterType:      adapterType,
-		BaseURL:          baseURL,
-		APIKeyEncrypted:  encrypted,
-		APIKeyConfigured: true,
-		APIKeyMasked:     masked,
-		SupportedModels:  bindings,
-		ConcurrencyLimit: concurrency,
-		Priority:         priority,
-		Weight:           weight,
-		RateMultiplier:   rate,
-		PricingOverride:  nonNilAnyMap(input.PricingOverride),
-		Status:           status,
-		Schedulable:      schedulable,
-		Notes:            strings.TrimSpace(input.Notes),
-		Extra:            map[string]any{},
+		Name:              name,
+		Modality:          modality,
+		AdapterType:       adapterType,
+		BaseURL:           baseURL,
+		APIKeyEncrypted:   encrypted,
+		APIKeyConfigured:  true,
+		APIKeyMasked:      masked,
+		SupportedModels:   bindings,
+		ConcurrencyLimit:  concurrency,
+		Priority:          priority,
+		Weight:            weight,
+		RateMultiplier:    rate,
+		PricingOverride:   nonNilAnyMap(input.PricingOverride),
+		OutputStorageRule: storageRule,
+		Status:            status,
+		Schedulable:       schedulable,
+		Notes:             strings.TrimSpace(input.Notes),
+		Extra:             extra,
 	}
 	if err := s.repo.Create(ctx, rec); err != nil {
 		return nil, err
@@ -493,6 +508,22 @@ func (s *MediaAccountService) Update(ctx context.Context, id int64, input Update
 	if input.PricingOverride != nil {
 		pricingOverride = input.PricingOverride
 	}
+	storageRule := existing.ResolveOutputStorageRule()
+	if modality == MediaModalityVideo || modality == MediaModalityImage {
+		if strings.TrimSpace(input.OutputStorageRule) != "" {
+			var ruleErr error
+			storageRule, ruleErr = NormalizeMediaOutputStorageRule(input.OutputStorageRule)
+			if ruleErr != nil {
+				return nil, ruleErr
+			}
+		}
+	} else {
+		storageRule = MediaOutputStorageRuleFollowGlobal
+	}
+	extra := nonNilAnyMap(existing.Extra)
+	if modality == MediaModalityVideo || modality == MediaModalityImage {
+		extra[mediaAccountExtraKeyOutputStorageRule] = storageRule
+	}
 
 	existing.Name = name
 	existing.Modality = modality
@@ -507,6 +538,8 @@ func (s *MediaAccountService) Update(ctx context.Context, id int64, input Update
 	existing.Weight = weight
 	existing.RateMultiplier = rate
 	existing.PricingOverride = nonNilAnyMap(pricingOverride)
+	existing.OutputStorageRule = storageRule
+	existing.Extra = extra
 	existing.Status = status
 	existing.Schedulable = schedulable
 	existing.Notes = strings.TrimSpace(input.Notes)
@@ -536,6 +569,7 @@ func (s *MediaAccountService) UpdateStatus(ctx context.Context, id int64, input 
 		return nil, err
 	}
 	if rec != nil {
+		rec.OutputStorageRule = rec.ResolveOutputStorageRule()
 		if cnt, cntErr := s.repo.CountActiveTasksByAccountID(ctx, rec.ID); cntErr == nil {
 			rec.ActiveTasks = cnt
 		}

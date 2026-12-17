@@ -8,6 +8,7 @@ import { apiClient } from '../client'
 export type MediaModality = 'video' | 'image' | 'audio'
 export type MediaAdapterType = 'seedance_official' | 'maitoken_sdj' | 'maitoken' | 'xingapi' | 'openai_images'
 export type MediaAccountStatus = 'active' | 'disabled'
+export type MediaOutputStorageRule = 'follow_global' | 'forward_url'
 
 export interface MediaAdapterMeta {
   type: MediaAdapterType
@@ -100,6 +101,7 @@ export interface MediaAccount {
   weight: number
   rate_multiplier: number
   pricing_override: Record<string, unknown>
+  output_storage_rule?: MediaOutputStorageRule
   status: MediaAccountStatus
   schedulable: boolean
   temp_unschedulable_until: string | null
@@ -148,6 +150,7 @@ export interface CreateMediaAccountRequest {
   weight: number
   rate_multiplier: number
   pricing_override?: Record<string, unknown>
+  output_storage_rule?: MediaOutputStorageRule
   status?: MediaAccountStatus
   schedulable?: boolean
   notes?: string
@@ -165,6 +168,7 @@ export interface UpdateMediaAccountRequest {
   weight: number
   rate_multiplier: number
   pricing_override?: Record<string, unknown>
+  output_storage_rule?: MediaOutputStorageRule
   status?: MediaAccountStatus
   schedulable?: boolean
   notes?: string

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/aliyunoss"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/google/uuid"
 )
 
@@ -37,6 +38,10 @@ const (
 	defaultMultipartThresholdBytes      = int64(20971520)                       // 20 MB
 	minMultipartPartBytes               = int64(8 * 1024 * 1024)                // 8 MB
 	maxMultipartParts                   = 10000                                 // 阿里云 OSS 官方最大分片数
+
+	defaultPutOutputTimeout      = 180 * time.Second
+	defaultPutOutputMaxRetries   = 3 // 初次上传 + 3 次重试 = 共 4 次尝试
+	defaultPutOutputRetryBackoff = 1 * time.Second
 )
 
 var (
@@ -195,11 +200,13 @@ type OSSConfigInvalidator interface {
 
 // OSSStorageService 管理阿里云 OSS 热配置、三通道客户端缓存及客户端 100% 直传控制面。
 type OSSStorageService struct {
-	settingRepo SettingRepository
-	encryptor   SecretEncryptor
-	sessionRepo OSSUploadSessionRepository
-	invalidator OSSConfigInvalidator
-	httpClient  *http.Client
+	settingRepo           SettingRepository
+	encryptor             SecretEncryptor
+	sessionRepo           OSSUploadSessionRepository
+	invalidator           OSSConfigInvalidator
+	httpClient            *http.Client
+	customHTTPClientSet   bool
+	putOutputRetryBackoff time.Duration
 
 	mu           sync.RWMutex
 	cachedCfg    *aliyunoss.Config
@@ -215,11 +222,12 @@ func NewOSSStorageService(
 	invalidator OSSConfigInvalidator,
 ) *OSSStorageService {
 	s := &OSSStorageService{
-		settingRepo: settingRepo,
-		encryptor:   encryptor,
-		sessionRepo: sessionRepo,
-		invalidator: invalidator,
-		httpClient:  &http.Client{Timeout: 30 * time.Second},
+		settingRepo:           settingRepo,
+		encryptor:             encryptor,
+		sessionRepo:           sessionRepo,
+		invalidator:           invalidator,
+		httpClient:            &http.Client{Timeout: 30 * time.Second},
+		putOutputRetryBackoff: defaultPutOutputRetryBackoff,
 	}
 	if invalidator != nil {
 		s.stopSub = invalidator.SubscribeOSSConfigInvalidation(context.Background(), s.InvalidateCache)
@@ -243,7 +251,18 @@ func (s *OSSStorageService) SetHTTPClient(client *http.Client) {
 	}
 	s.mu.Lock()
 	s.httpClient = client
+	s.customHTTPClientSet = true
 	s.cachedClient = nil
+	s.mu.Unlock()
+}
+
+// SetPutOutputRetryBackoffForTest 允许单元测试缩短上传重试退避间隔以加快测试执行。
+func (s *OSSStorageService) SetPutOutputRetryBackoffForTest(d time.Duration) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.putOutputRetryBackoff = d
 	s.mu.Unlock()
 }
 
@@ -895,15 +914,122 @@ func (s *OSSStorageService) HeadObject(ctx context.Context, objectKey string) (*
 }
 
 // PutOutputObject 服务端通道将上游产物写入 transit/outputs/ 前缀。
+// 优先内网通道；未配内网端点但开启上行加速时自动走全球加速端点；单次使用长超时并至少重试 3 次（共 4 次尝试），
+// 遇超时后的 409 FileAlreadyExists 会通过 HeadObject 核验对象大小实现安全幂等。
 func (s *OSSStorageService) PutOutputObject(ctx context.Context, objectKey, contentType string, body []byte) (string, error) {
 	if !strings.HasPrefix(objectKey, "transit/outputs/") {
 		return "", infraerrors.BadRequest("INVALID_OUTPUT_KEY", "output object_key must be under transit/outputs/")
 	}
-	_, client, err := s.resolveRuntimeConfig(ctx)
+	cfg, client, err := s.resolveRuntimeConfig(ctx)
 	if err != nil {
 		return "", err
 	}
-	return client.PutObject(ctx, objectKey, contentType, body, true)
+
+	uploadClient := s.buildPutOutputHTTPClient()
+	primaryEP, fallbackEP := resolvePutOutputEndpoints(cfg, client)
+
+	s.mu.RLock()
+	baseBackoff := s.putOutputRetryBackoff
+	s.mu.RUnlock()
+	if baseBackoff < 0 {
+		baseBackoff = defaultPutOutputRetryBackoff
+	}
+
+	var lastErr error
+	for attempt := 0; attempt <= defaultPutOutputMaxRetries; attempt++ {
+		if attempt > 0 {
+			wait := baseBackoff * time.Duration(1<<(attempt-1))
+			if wait > 0 {
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					if lastErr != nil {
+						return "", lastErr
+					}
+					return "", ctx.Err()
+				case <-timer.C:
+				}
+			}
+		}
+
+		targetEP := primaryEP
+		// 若优先走了全球加速端点且前几次均失败，最后一次尝试回退到标准端点做双通道兜底
+		if attempt == defaultPutOutputMaxRetries && fallbackEP != "" {
+			targetEP = fallbackEP
+		}
+
+		etag, putErr := client.PutObjectWithOptions(ctx, targetEP, objectKey, contentType, body, true, uploadClient)
+		if putErr == nil {
+			return etag, nil
+		}
+		lastErr = putErr
+
+		var statusErr *aliyunoss.OSSStatusError
+		if errors.As(putErr, &statusErr) {
+			// 重试阶段若收到 409 FileAlreadyExists（上次超时前 OSS 可能已实际落盘），通过 HeadObject 核验大小实现幂等成功
+			if attempt > 0 && statusErr.StatusCode == http.StatusConflict {
+				if headRes, headErr := client.HeadObjectWithOptions(ctx, targetEP, objectKey, uploadClient); headErr == nil && headRes != nil && headRes.Exists && headRes.SizeBytes == int64(len(body)) {
+					return headRes.ETag, nil
+				}
+			}
+			// 确定性鉴权或参数错误（除 408/429 外）无需继续重试
+			if statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusForbidden {
+				return "", putErr
+			}
+		}
+
+		if ctx.Err() != nil {
+			return "", putErr
+		}
+		if attempt < defaultPutOutputMaxRetries {
+			logger.LegacyPrintf("service.oss_storage", "[oss] put output attempt %d/%d failed (key=%s, bytes=%d, endpoint=%s): %v; retrying",
+				attempt+1, defaultPutOutputMaxRetries+1, objectKey, len(body), targetEP, putErr)
+		}
+	}
+	return "", lastErr
+}
+
+func resolvePutOutputEndpoints(cfg *aliyunoss.Config, client *aliyunoss.Client) (string, string) {
+	serverEP := client.ServerEndpoint()
+	if cfg == nil || !cfg.UplinkAccelerateEnabled {
+		return serverEP, ""
+	}
+	uplinkEP := strings.TrimSpace(client.UplinkEndpoint())
+	if uplinkEP == "" || strings.EqualFold(uplinkEP, serverEP) {
+		return serverEP, ""
+	}
+	// 若已显式配置真实的 ECS 内网端点（含 -internal），继续优先内网并可将加速端点作为兜底；
+	// 否则（未配内网，或内网填成了与公网相同的普通端点）优先走全球加速端点，末次重试回退标准公网端点。
+	internalRaw := strings.ToLower(strings.TrimSpace(cfg.InternalEndpoint))
+	if internalRaw != "" && strings.Contains(internalRaw, "-internal") {
+		return serverEP, uplinkEP
+	}
+	return uplinkEP, serverEP
+}
+
+func (s *OSSStorageService) buildPutOutputHTTPClient() *http.Client {
+	s.mu.RLock()
+	base := s.httpClient
+	customSet := s.customHTTPClientSet
+	s.mu.RUnlock()
+
+	timeout := defaultPutOutputTimeout
+	var transport http.RoundTripper
+	var checkRedirect func(req *http.Request, via []*http.Request) error
+	if base != nil {
+		transport = base.Transport
+		checkRedirect = base.CheckRedirect
+		// 若测试显式注入了带特定超时的自定义客户端，尊重其超时以便测试超时重试；生产默认 30s 放宽至 180s
+		if customSet && base.Timeout > 0 {
+			timeout = base.Timeout
+		}
+	}
+	return &http.Client{
+		Transport:     transport,
+		CheckRedirect: checkRedirect,
+		Timeout:       timeout,
+	}
 }
 
 // IsEnabled 返回当前 OSS 加速存储是否已开启配置。

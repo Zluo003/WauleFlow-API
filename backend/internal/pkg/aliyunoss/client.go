@@ -111,7 +111,7 @@ func NewClient(cfg Config, httpClient *http.Client) (*Client, error) {
 	if stdEndpoint == "" {
 		return nil, errors.New("oss endpoint is required")
 	}
-	serverEP := normalizeEndpointURL(cfg.InternalEndpoint, cfg.Region)
+	serverEP := normalizeEndpointURL(cfg.InternalEndpoint, "")
 	if serverEP == "" {
 		serverEP = stdEndpoint
 	}
@@ -480,6 +480,24 @@ func (c *Client) PresignRelayGet(objectKey string, expiry time.Duration) (*Presi
 	return c.PresignGet(objectKey, expiry)
 }
 
+// OSSStatusError 表示 OSS HTTP 接口返回的非 2xx 响应，携带原始状态码以便上层精确区分重试与幂等策略。
+type OSSStatusError struct {
+	Operation  string
+	StatusCode int
+	Body       string
+}
+
+func (e *OSSStatusError) Error() string {
+	if e == nil {
+		return ""
+	}
+	op := strings.TrimSpace(e.Operation)
+	if op == "" {
+		op = "oss request"
+	}
+	return fmt.Sprintf("%s failed (%d): %s", op, e.StatusCode, strings.TrimSpace(e.Body))
+}
+
 // doServerRequest 经 serverClient 通道（优先内网）执行 OSS V4 签名 HTTP 请求。
 func (c *Client) doServerRequest(
 	ctx context.Context,
@@ -489,13 +507,32 @@ func (c *Client) doServerRequest(
 	extraHeaders map[string]string,
 	body []byte,
 ) (*http.Response, error) {
+	return c.doEndpointRequest(ctx, c.serverEndpoint, method, objectKey, queryParams, extraHeaders, body, c.httpClient)
+}
+
+func (c *Client) doEndpointRequest(
+	ctx context.Context,
+	endpoint string,
+	method string,
+	objectKey string,
+	queryParams map[string]string,
+	extraHeaders map[string]string,
+	body []byte,
+	httpClient *http.Client,
+) (*http.Response, error) {
+	if strings.TrimSpace(endpoint) == "" {
+		endpoint = c.serverEndpoint
+	}
+	if httpClient == nil {
+		httpClient = c.httpClient
+	}
 	now := c.nowFunc().UTC()
 	dateStamp := now.Format("20060102")
 	isoDate := now.Format("20060102T150405Z")
 	shortRegion := NormalizeShortRegion(c.cfg.Region)
 	scope := fmt.Sprintf("%s/%s/oss/%s", dateStamp, shortRegion, ossV4RequestType)
 
-	baseURL, hostHeader, canonicalURI, err := c.buildTargetURL(c.serverEndpoint, objectKey)
+	baseURL, hostHeader, canonicalURI, err := c.buildTargetURL(endpoint, objectKey)
 	if err != nil {
 		return nil, err
 	}
@@ -562,12 +599,17 @@ func (c *Client) doServerRequest(
 	}
 	req.Header.Set("Authorization", authValue)
 
-	return c.httpClient.Do(req)
+	return httpClient.Do(req)
 }
 
 // HeadObject 服务端核验对象是否存在及实际大小/ETag。
 func (c *Client) HeadObject(ctx context.Context, objectKey string) (*HeadObjectResult, error) {
-	resp, err := c.doServerRequest(ctx, http.MethodHead, objectKey, nil, nil, nil)
+	return c.HeadObjectWithOptions(ctx, c.serverEndpoint, objectKey, c.httpClient)
+}
+
+// HeadObjectWithOptions 经指定端点与 HTTP 客户端核验对象是否存在及实际大小/ETag。
+func (c *Client) HeadObjectWithOptions(ctx context.Context, endpoint, objectKey string, httpClient *http.Client) (*HeadObjectResult, error) {
+	resp, err := c.doEndpointRequest(ctx, endpoint, http.MethodHead, objectKey, nil, nil, nil, httpClient)
 	if err != nil {
 		return nil, err
 	}
@@ -592,6 +634,18 @@ func (c *Client) HeadObject(ctx context.Context, objectKey string) (*HeadObjectR
 
 // PutObject 经服务端通道写入对象（用于上游成片转存至 transit/outputs/）。
 func (c *Client) PutObject(ctx context.Context, objectKey, contentType string, body []byte, forbidOverwrite bool) (string, error) {
+	return c.PutObjectWithOptions(ctx, c.serverEndpoint, objectKey, contentType, body, forbidOverwrite, c.httpClient)
+}
+
+// PutObjectWithOptions 经指定端点与 HTTP 客户端写入对象（支持全球加速端点与大文件上传独立超时）。
+func (c *Client) PutObjectWithOptions(
+	ctx context.Context,
+	endpoint string,
+	objectKey, contentType string,
+	body []byte,
+	forbidOverwrite bool,
+	httpClient *http.Client,
+) (string, error) {
 	if strings.TrimSpace(contentType) == "" {
 		contentType = "application/octet-stream"
 	}
@@ -601,14 +655,18 @@ func (c *Client) PutObject(ctx context.Context, objectKey, contentType string, b
 	if forbidOverwrite {
 		headers["x-oss-forbid-overwrite"] = "true"
 	}
-	resp, err := c.doServerRequest(ctx, http.MethodPut, objectKey, nil, headers, body)
+	resp, err := c.doEndpointRequest(ctx, endpoint, http.MethodPut, objectKey, nil, headers, body, httpClient)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("oss put object failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+		return "", &OSSStatusError{
+			Operation:  "oss put object",
+			StatusCode: resp.StatusCode,
+			Body:       strings.TrimSpace(string(errBody)),
+		}
 	}
 	return strings.Trim(resp.Header.Get("ETag"), "\""), nil
 }

@@ -401,5 +401,6 @@ func scanMediaAccountRow(scanner holdRowScanner) (*service.MediaAccountRecord, e
 	if len(extraRaw) > 0 {
 		_ = json.Unmarshal(extraRaw, &rec.Extra)
 	}
+	rec.OutputStorageRule = rec.ResolveOutputStorageRule()
 	return &rec, nil
 }
