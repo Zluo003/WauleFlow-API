@@ -77,6 +77,7 @@ export interface YingzoAdminVideoModelItem {
   id: string
   label: string
   resolutions: string[]
+  output_duration_only_billing?: boolean
 }
 
 export interface YingzoAdminAudioModelItem {

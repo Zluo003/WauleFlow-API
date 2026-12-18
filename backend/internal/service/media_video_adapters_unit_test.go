@@ -230,10 +230,10 @@ func newTestOSSServiceForVideo(t *testing.T) (*OSSStorageService, *httptest.Serv
 }
 
 func TestVideoCatalogAndRefPlaceholderTranslationAndValidation(t *testing.T) {
-	// 1. 9 模型内置目录、切片结构与 task_type/camera_fixed/seed 规则（零 omni_reference_task_type 暴露）
+	// 1. 11 模型内置目录、切片结构与 task_type/camera_fixed/seed 规则（零 omni_reference_task_type 暴露）
 	adminCat := GetMediaAccountAdminCatalog()
 	require.Len(t, adminCat.Adapters, 5)
-	require.Len(t, adminCat.Models, 9)
+	require.Len(t, adminCat.Models, 11)
 
 	taskRepo := newMemMediaTaskRepo()
 	accRepo := newMemMediaAccountRepo(taskRepo)

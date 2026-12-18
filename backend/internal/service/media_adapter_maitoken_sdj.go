@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,17 +18,22 @@ const (
 	SDJUpstreamModel20Mini  = "sdj-2.0-mini"
 	SDJUpstreamModel25      = "sdj-2.5"
 	SDJUpstreamModel25Flash = "sdj-2.5-flash"
+	SDJUpstreamModel26      = "sdj-2.6"
+	SDJUpstreamModel26Flash = "sdj-2.6-flash"
 )
 
 type sdjModelCapabilities struct {
-	UpstreamModel        string
-	AllowedResolutions   []string
-	MinDuration          int
-	MinDurationWithVideo int
-	MaxDuration          int
-	SupportsTaskType     bool
-	SupportsEdit         bool
-	SupportsExtend       bool
+	UpstreamModel             string
+	AllowedResolutions        []string
+	MinDuration               int
+	MinDurationWithVideo      int
+	MaxDuration               int
+	SupportsTaskType          bool
+	SupportsReferenceTaskType bool
+	SupportsEdit              bool
+	SupportsExtend            bool
+	SupportsAutoDuration      bool
+	SupportsAdaptiveRatio     bool
 }
 
 var (
@@ -37,6 +43,8 @@ var (
 		VideoModelSeedance20Mini:  SDJUpstreamModel20Mini,
 		VideoModelSeedance25:      SDJUpstreamModel25,
 		VideoModelSeedance25Flash: SDJUpstreamModel25Flash,
+		VideoModelSeedance26:      SDJUpstreamModel26,
+		VideoModelSeedance26Flash: SDJUpstreamModel26Flash,
 	}
 
 	sdjDefaultModelResolutions = map[string][]string{
@@ -45,58 +53,101 @@ var (
 		VideoModelSeedance20Mini:  {"480p", "720p"},
 		VideoModelSeedance25:      {"480p", "720p", "1080p", "4k"},
 		VideoModelSeedance25Flash: {"480p", "720p"},
+		VideoModelSeedance26:      {"720p", "1080p", "4k"},
+		VideoModelSeedance26Flash: {"720p", "1080p"},
 	}
 
 	sdjCapabilitiesByUpstream = map[string]sdjModelCapabilities{
 		SDJUpstreamModel20: {
-			UpstreamModel:        SDJUpstreamModel20,
-			AllowedResolutions:   []string{"480p", "720p", "1080p", "4k"},
-			MinDuration:          4,
-			MinDurationWithVideo: 4,
-			MaxDuration:          15,
-			SupportsTaskType:     false,
-			SupportsEdit:         false,
-			SupportsExtend:       false,
+			UpstreamModel:             SDJUpstreamModel20,
+			AllowedResolutions:        []string{"480p", "720p", "1080p", "4k"},
+			MinDuration:               4,
+			MinDurationWithVideo:      4,
+			MaxDuration:               15,
+			SupportsTaskType:          false,
+			SupportsReferenceTaskType: false,
+			SupportsEdit:              false,
+			SupportsExtend:            false,
+			SupportsAutoDuration:      true,
+			SupportsAdaptiveRatio:     true,
 		},
 		SDJUpstreamModel20Fast: {
-			UpstreamModel:        SDJUpstreamModel20Fast,
-			AllowedResolutions:   []string{"480p", "720p"},
-			MinDuration:          4,
-			MinDurationWithVideo: 4,
-			MaxDuration:          15,
-			SupportsTaskType:     false,
-			SupportsEdit:         false,
-			SupportsExtend:       false,
+			UpstreamModel:             SDJUpstreamModel20Fast,
+			AllowedResolutions:        []string{"480p", "720p"},
+			MinDuration:               4,
+			MinDurationWithVideo:      4,
+			MaxDuration:               15,
+			SupportsTaskType:          false,
+			SupportsReferenceTaskType: false,
+			SupportsEdit:              false,
+			SupportsExtend:            false,
+			SupportsAutoDuration:      true,
+			SupportsAdaptiveRatio:     true,
 		},
 		SDJUpstreamModel20Mini: {
-			UpstreamModel:        SDJUpstreamModel20Mini,
-			AllowedResolutions:   []string{"480p", "720p"},
-			MinDuration:          4,
-			MinDurationWithVideo: 5,
-			MaxDuration:          15,
-			SupportsTaskType:     false,
-			SupportsEdit:         false,
-			SupportsExtend:       false,
+			UpstreamModel:             SDJUpstreamModel20Mini,
+			AllowedResolutions:        []string{"480p", "720p"},
+			MinDuration:               4,
+			MinDurationWithVideo:      5,
+			MaxDuration:               15,
+			SupportsTaskType:          false,
+			SupportsReferenceTaskType: false,
+			SupportsEdit:              false,
+			SupportsExtend:            false,
+			SupportsAutoDuration:      true,
+			SupportsAdaptiveRatio:     true,
 		},
 		SDJUpstreamModel25: {
-			UpstreamModel:        SDJUpstreamModel25,
-			AllowedResolutions:   []string{"480p", "720p", "1080p", "4k"},
-			MinDuration:          4,
-			MinDurationWithVideo: 4,
-			MaxDuration:          30,
-			SupportsTaskType:     true,
-			SupportsEdit:         true,
-			SupportsExtend:       true,
+			UpstreamModel:             SDJUpstreamModel25,
+			AllowedResolutions:        []string{"480p", "720p", "1080p", "4k"},
+			MinDuration:               4,
+			MinDurationWithVideo:      4,
+			MaxDuration:               30,
+			SupportsTaskType:          true,
+			SupportsReferenceTaskType: false,
+			SupportsEdit:              true,
+			SupportsExtend:            true,
+			SupportsAutoDuration:      true,
+			SupportsAdaptiveRatio:     true,
 		},
 		SDJUpstreamModel25Flash: {
-			UpstreamModel:        SDJUpstreamModel25Flash,
-			AllowedResolutions:   []string{"480p", "720p"},
-			MinDuration:          4,
-			MinDurationWithVideo: 4,
-			MaxDuration:          30,
-			SupportsTaskType:     true,
-			SupportsEdit:         true,
-			SupportsExtend:       false,
+			UpstreamModel:             SDJUpstreamModel25Flash,
+			AllowedResolutions:        []string{"480p", "720p"},
+			MinDuration:               4,
+			MinDurationWithVideo:      4,
+			MaxDuration:               30,
+			SupportsTaskType:          true,
+			SupportsReferenceTaskType: false,
+			SupportsEdit:              true,
+			SupportsExtend:            false,
+			SupportsAutoDuration:      true,
+			SupportsAdaptiveRatio:     true,
+		},
+		SDJUpstreamModel26: {
+			UpstreamModel:             SDJUpstreamModel26,
+			AllowedResolutions:        []string{"720p", "1080p", "4k"},
+			MinDuration:               4,
+			MinDurationWithVideo:      4,
+			MaxDuration:               30,
+			SupportsTaskType:          true,
+			SupportsReferenceTaskType: true,
+			SupportsEdit:              true,
+			SupportsExtend:            true,
+			SupportsAutoDuration:      false,
+			SupportsAdaptiveRatio:     false,
+		},
+		SDJUpstreamModel26Flash: {
+			UpstreamModel:             SDJUpstreamModel26Flash,
+			AllowedResolutions:        []string{"720p", "1080p"},
+			MinDuration:               4,
+			MinDurationWithVideo:      4,
+			MaxDuration:               30,
+			SupportsTaskType:          true,
+			SupportsReferenceTaskType: true,
+			SupportsEdit:              true,
+			SupportsExtend:            true,
+			SupportsAutoDuration:      false,
+			SupportsAdaptiveRatio:     false,
 		},
 	}
 )
@@ -154,20 +205,23 @@ func resolveSDJModelAndCapabilities(logicalModel, upstreamModel string) (string,
 
 	fallbackModel := firstNonEmpty(upTrim, strings.TrimSpace(logicalModel))
 	return fallbackModel, sdjModelCapabilities{
-		UpstreamModel:        fallbackModel,
-		AllowedResolutions:   []string{"480p", "720p", "1080p", "4k"},
-		MinDuration:          4,
-		MinDurationWithVideo: 4,
-		MaxDuration:          30,
-		SupportsTaskType:     true,
-		SupportsEdit:         true,
-		SupportsExtend:       true,
+		UpstreamModel:             fallbackModel,
+		AllowedResolutions:        []string{"480p", "720p", "1080p", "4k"},
+		MinDuration:               4,
+		MinDurationWithVideo:      4,
+		MaxDuration:               30,
+		SupportsTaskType:          true,
+		SupportsReferenceTaskType: false,
+		SupportsEdit:              true,
+		SupportsExtend:            true,
+		SupportsAutoDuration:      true,
+		SupportsAdaptiveRatio:     true,
 	}
 }
 
-// MaiTokenSDJVideoAdapter 适配 MaiToken sdj分组 视频生成协议（/v1/videos），覆盖 Seedance 2.0 / 2.5 全系 5 款模型。
+// MaiTokenSDJVideoAdapter 适配 MaiToken sdj分组 视频生成协议（/v1/videos），覆盖 Seedance 2.0 / 2.5 / 2.6 全系 7 款模型。
 // 铁律：纯 content[] 提交（绝不混发顶层 referenceImages）、绝不发 draft、严禁 asset://、严格按模型隔离
-// resolution / duration / omni_reference_task_type，对下游保持 Seedance 标准逻辑模型名与协议完全不变。
+// resolution / ratio / duration / omni_reference_task_type，对下游保持 Seedance 标准逻辑模型名与协议完全不变。
 type MaiTokenSDJVideoAdapter struct {
 	httpClient *http.Client
 }
@@ -232,6 +286,7 @@ func (a *MaiTokenSDJVideoAdapter) Submit(ctx context.Context, creds VideoAccount
 		}
 	}
 
+	hasRefAssets := len(spec.ImageURLs) > 0 || len(spec.VideoURLs) > 0 || len(spec.AudioURLs) > 0
 	hasRefVideos := len(spec.VideoURLs) > 0
 	taskType := strings.ToLower(strings.TrimSpace(spec.TaskType))
 
@@ -239,8 +294,13 @@ func (a *MaiTokenSDJVideoAdapter) Submit(ctx context.Context, creds VideoAccount
 	// - sdj-2.0 / 2.0-fast / 2.0-mini 传入任何 omni_reference_task_type 均会返回 HTTP 400，必须省略
 	// - sdj-2.5-flash 仅支持 auto/edit，不支持 extend（传 extend 会 400）
 	// - sdj-2.5 支持 auto/edit/extend（edit/extend 需携带参考视频）
+	// - sdj-2.6 / sdj-2.6-flash 支持 reference（至少 1 份参考素材）/ edit / extend（edit/extend 需携带参考视频）
 	var upstreamTaskType string
 	switch taskType {
+	case VideoTaskTypeReference:
+		if caps.SupportsTaskType && caps.SupportsReferenceTaskType && hasRefAssets {
+			upstreamTaskType = VideoTaskTypeReference
+		}
 	case VideoTaskTypeEdit:
 		if !caps.SupportsEdit {
 			return nil, &UpstreamVideoError{
@@ -311,7 +371,10 @@ func (a *MaiTokenSDJVideoAdapter) Submit(ctx context.Context, creds VideoAccount
 	}
 
 	duration := resolveSDJDuration(spec, caps, hasRefVideos, upstreamTaskType)
-	ratio := resolveSDJRatio(spec.Ratio, hasRefVideos, upstreamTaskType)
+	ratio, err := resolveSDJRatio(spec.Ratio, caps, hasRefVideos, upstreamTaskType, spec.InputMeta)
+	if err != nil {
+		return nil, err
+	}
 
 	body := map[string]any{
 		"model":      upstreamModel,
@@ -386,8 +449,8 @@ func resolveSDJDuration(spec *UnifiedVideoJobSpec, caps sdjModelCapabilities, ha
 		maxDur = 15
 	}
 
-	// 全系 5 款模型携带参考视频时均支持 -1 自动匹配首段参考视频真实时长；不带参考视频严禁发送 -1
-	if hasRefVideos {
+	// 仅支持 -1 自动时长的模型（2.0 / 2.5）携带参考视频时允许发送 -1；2.6 / 2.6-flash 绝不发送 -1
+	if caps.SupportsAutoDuration && hasRefVideos {
 		if spec.Duration < 0 {
 			return -1
 		}
@@ -398,7 +461,12 @@ func resolveSDJDuration(spec *UnifiedVideoJobSpec, caps sdjModelCapabilities, ha
 
 	dur := spec.Duration
 	if dur <= 0 {
-		dur = 5
+		if !caps.SupportsAutoDuration && len(spec.InputVideoDurations) > 0 && spec.InputVideoDurations[0] > 0 &&
+			!math.IsNaN(spec.InputVideoDurations[0]) && !math.IsInf(spec.InputVideoDurations[0], 0) {
+			dur = int(math.Round(spec.InputVideoDurations[0]))
+		} else {
+			dur = 5
+		}
 	}
 	if dur < minDur {
 		dur = minDur
@@ -409,18 +477,41 @@ func resolveSDJDuration(spec *UnifiedVideoJobSpec, caps sdjModelCapabilities, ha
 	return dur
 }
 
-func resolveSDJRatio(rawRatio string, hasRefVideos bool, upstreamTaskType string) string {
+func resolveSDJRatio(rawRatio string, caps sdjModelCapabilities, hasRefVideos bool, upstreamTaskType string, inputMeta map[string]any) (string, error) {
 	r := strings.ToLower(strings.TrimSpace(rawRatio))
+	if !caps.SupportsAdaptiveRatio {
+		if r == "" {
+			if inputMeta != nil {
+				w, okW := toFloat64(inputMeta["width"])
+				h, okH := toFloat64(inputMeta["height"])
+				if okW && okH && w > 0 && h > 0 && !math.IsNaN(w) && !math.IsInf(w, 0) && !math.IsNaN(h) && !math.IsInf(h, 0) {
+					return nearestStandardVideoRatio(w / h), nil
+				}
+			}
+			return "16:9", nil
+		}
+		if !videoStringsContainsIgnoreCase(noAdaptiveVideoRatios, r) {
+			return "", &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_RATIO",
+				Message:        fmt.Sprintf("ratio %q is not supported by upstream model %s", r, caps.UpstreamModel),
+				ShouldFailover: false,
+				ShouldCooldown: false,
+			}
+		}
+		return r, nil
+	}
+
 	if r == "auto" {
 		r = "adaptive"
 	}
 	if r != "" {
-		return r
+		return r, nil
 	}
 	if hasRefVideos && (upstreamTaskType == VideoTaskTypeEdit || upstreamTaskType == VideoTaskTypeExtend) {
-		return "adaptive"
+		return "adaptive", nil
 	}
-	return ""
+	return "", nil
 }
 
 func (a *MaiTokenSDJVideoAdapter) Poll(ctx context.Context, creds VideoAccountCredentials, upstreamTaskID string, _ *UnifiedVideoJobSpec) (*MediaProviderPollResult, error) {

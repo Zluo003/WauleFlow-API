@@ -231,35 +231,43 @@ export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
     modality: 'video',
     name: 'MaiToken SDJ',
     description:
-      'MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 全系 5 款模型并按实际成片秒数结算',
+      'MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 / 2.6 全系 7 款模型并支持按实际成片秒数结算',
     default_base_url: 'https://api.mai-token.com',
     default_models: [
       'doubao-seedance-2-0-260128',
       'doubao-seedance-2-0-fast-260128',
       'doubao-seedance-2-0-mini-260615',
       'doubao-seedance-2-5-260628',
-      'doubao-seedance-2-5-flash-261115'
+      'doubao-seedance-2-5-flash-261115',
+      'seedance-2.6',
+      'seedance-2.6-flash'
     ],
     recommended_models: [
       'doubao-seedance-2-0-260128',
       'doubao-seedance-2-0-fast-260128',
       'doubao-seedance-2-0-mini-260615',
       'doubao-seedance-2-5-260628',
-      'doubao-seedance-2-5-flash-261115'
+      'doubao-seedance-2-5-flash-261115',
+      'seedance-2.6',
+      'seedance-2.6-flash'
     ],
     default_upstream_models: {
       'doubao-seedance-2-0-260128': 'sdj-2.0',
       'doubao-seedance-2-0-fast-260128': 'sdj-2.0-fast',
       'doubao-seedance-2-0-mini-260615': 'sdj-2.0-mini',
       'doubao-seedance-2-5-260628': 'sdj-2.5',
-      'doubao-seedance-2-5-flash-261115': 'sdj-2.5-flash'
+      'doubao-seedance-2-5-flash-261115': 'sdj-2.5-flash',
+      'seedance-2.6': 'sdj-2.6',
+      'seedance-2.6-flash': 'sdj-2.6-flash'
     },
     default_model_resolutions: {
       'doubao-seedance-2-0-260128': ['480p', '720p', '1080p', '4k'],
       'doubao-seedance-2-0-fast-260128': ['480p', '720p'],
       'doubao-seedance-2-0-mini-260615': ['480p', '720p'],
       'doubao-seedance-2-5-260628': ['480p', '720p', '1080p', '4k'],
-      'doubao-seedance-2-5-flash-261115': ['480p', '720p']
+      'doubao-seedance-2-5-flash-261115': ['480p', '720p'],
+      'seedance-2.6': ['720p', '1080p', '4k'],
+      'seedance-2.6-flash': ['720p', '1080p']
     }
   },
   {
@@ -412,6 +420,38 @@ export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
     supports_audio: true,
     pricing_summary: '480p/720p: 46/28元/M · 1080p: 51/31元/M',
     supported_adapters: ['seedance_official', 'maitoken_sdj', 'xingapi']
+  },
+  {
+    id: 'seedance-2.6',
+    label: 'Seedance 2.6',
+    modality: 'video',
+    family: 'seedance',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 30,
+    resolutions: ['720p', '1080p', '4k'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    supports_retake: true,
+    supports_audio: true,
+    pricing_summary: '720p: ¥0.338/0.494/秒 · 1080p: ¥1.235/2.47/秒 · 4K: ¥1.95/3.90/秒',
+    supported_adapters: ['maitoken_sdj']
+  },
+  {
+    id: 'seedance-2.6-flash',
+    label: 'Seedance 2.6 Flash',
+    modality: 'video',
+    family: 'seedance',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 30,
+    resolutions: ['720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    supports_retake: true,
+    supports_audio: true,
+    pricing_summary: '720p: ¥0.078/0.156/秒 · 1080p: ¥0.351/0.689/秒',
+    supported_adapters: ['maitoken_sdj']
   },
   {
     id: 'happywan',

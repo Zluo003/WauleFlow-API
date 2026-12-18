@@ -24,7 +24,7 @@ export default {
       compact: '启用后自动归入 yingzo 统一全模态网关调度池，客户端登录即同步',
     },
     coverage: {
-      title: '7 模型供应商覆盖',
+      title: '视频模型供应商覆盖',
       imageTitle: '图片模型供应商覆盖',
       audioTitle: '音频模型供应商覆盖',
       filtering: '已筛选：{model}',
@@ -93,7 +93,7 @@ export default {
       },
       maitoken_sdj: {
         name: 'MaiToken SDJ',
-        description: 'MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 全系 5 款模型，按实际成片秒数结算',
+        description: 'MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 / 2.6 全系 7 款模型，按实际成片秒数结算',
       },
       maitoken_kling: {
         name: 'MaiToken Kling',

@@ -522,7 +522,8 @@
                 <p class="text-xs text-gray-500 dark:text-gray-400">
                   全系视频模型按分辨率以秒为单位计费：
                   <strong class="text-gray-700 dark:text-gray-200">无参考视频</strong> = 输出秒数 × 无参考单价；
-                  <strong class="text-gray-700 dark:text-gray-200">有参考视频</strong> = (输出秒数 + 四舍五入输入参考视频秒数) × 有参考单价。
+                  <strong class="text-gray-700 dark:text-gray-200">有参考视频</strong> = (输出秒数 + 四舍五入输入参考视频秒数) × 有参考单价；
+                  标注「仅按输出秒数结算」的模型在含参考视频时仅按输出秒数 × 有参考单价结算。
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
@@ -557,6 +558,12 @@
                 </h4>
                 <span class="rounded bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">
                   {{ vid.id }}
+                </span>
+                <span
+                  v-if="vid.output_duration_only_billing"
+                  class="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-700 dark:bg-sky-900/30 dark:text-sky-300"
+                >
+                  仅按输出秒数结算
                 </span>
                 <span class="text-xs text-gray-400">支持分辨率：{{ vid.resolutions.map(formatVideoResLabel).join(' / ') }}</span>
               </div>
@@ -600,7 +607,7 @@
                           :value="getVideoPrice(vid.id, res, 'without_video_ref')"
                           type="number"
                           min="0"
-                          step="0.05"
+                          step="0.001"
                           class="input pl-7 text-right font-mono text-sm"
                           @input="setVideoPrice(vid.id, res, 'without_video_ref', ($event.target as HTMLInputElement).value)"
                         />
@@ -613,15 +620,21 @@
                           :value="getVideoPrice(vid.id, res, 'with_video_ref')"
                           type="number"
                           min="0"
-                          step="0.05"
+                          step="0.001"
                           class="input pl-7 text-right font-mono text-sm"
                           @input="setVideoPrice(vid.id, res, 'with_video_ref', ($event.target as HTMLInputElement).value)"
                         />
                       </div>
                     </td>
                     <td class="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">
-                      无参考：¥{{ (getVideoPrice(vid.id, res, 'without_video_ref') * 5).toFixed(2) }}
-                      · 含 5s 参考：¥{{ (getVideoPrice(vid.id, res, 'with_video_ref') * 10).toFixed(2) }}
+                      无参考：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'without_video_ref') * 5) }}
+                      ·
+                      <template v-if="vid.output_duration_only_billing">
+                        含参考(仅按输出5s)：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'with_video_ref') * 5) }}
+                      </template>
+                      <template v-else>
+                        含 5s 参考：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'with_video_ref') * 10) }}
+                      </template>
                     </td>
                   </tr>
                 </tbody>
@@ -916,6 +929,14 @@ function formatCny6(val: number | undefined): string {
   if (parts[1].length === 0) return `¥${parts[0]}.00`
   if (parts[1].length === 1) return `¥${parts[0]}.${parts[1]}0`
   return `¥${s}`
+}
+
+function formatVideoExampleCny(val: number): string {
+  if (!Number.isFinite(val)) return '¥0.00'
+  const rounded = Math.round(val * 1000) / 1000
+  const normalized = Math.abs(rounded) < 1e-9 ? 0 : rounded
+  const s = normalized.toFixed(3)
+  return `¥${s.endsWith('0') ? s.slice(0, -1) : s}`
 }
 
 function formatVideoResLabel(res: string): string {
@@ -1285,8 +1306,8 @@ function applyDiscountFromDefault() {
     const resPrices: Record<string, { without_video_ref: number; with_video_ref: number }> = {}
     for (const [res, p] of Object.entries(vid.resolution_prices || {})) {
       resPrices[res] = {
-        without_video_ref: roundPrice(p.without_video_ref * ratio, 2),
-        with_video_ref: roundPrice(p.with_video_ref * ratio, 2)
+        without_video_ref: roundPrice(p.without_video_ref * ratio, 3),
+        with_video_ref: roundPrice(p.with_video_ref * ratio, 3)
       }
     }
     target.videos[modelKey] = { resolution_prices: resPrices }

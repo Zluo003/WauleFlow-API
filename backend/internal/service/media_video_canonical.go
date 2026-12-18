@@ -723,9 +723,12 @@ func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 
 	hasFirst := strings.TrimSpace(req.Input.FirstFrameKey) != ""
 	hasLast := strings.TrimSpace(req.Input.LastFrameKey) != ""
-	hasRefImages := len(compactNonEmptyStrings(req.Input.InputObjectKeys)) > 0
-	hasRefVideos := len(compactNonEmptyStrings(req.Input.VideosKeys)) > 0
-	hasRefAudios := len(compactNonEmptyStrings(req.Input.AudiosKeys)) > 0
+	refImageCount := len(compactNonEmptyStrings(req.Input.InputObjectKeys))
+	refVideoCount := len(compactNonEmptyStrings(req.Input.VideosKeys))
+	refAudioCount := len(compactNonEmptyStrings(req.Input.AudiosKeys))
+	hasRefImages := refImageCount > 0
+	hasRefVideos := refVideoCount > 0
+	hasRefAudios := refAudioCount > 0
 
 	if hasLast && !hasFirst {
 		return infraerrors.BadRequest("FIRST_FRAME_REQUIRED", "last_frame requires first_frame")
@@ -752,11 +755,6 @@ func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 			} else if res != "" && res != "1080p" {
 				return infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("regular mode for %s only supports 1080p resolution; enable draft=true for 480p preview", spec.ID))
 			}
-			if ratio := strings.ToLower(strings.TrimSpace(firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio")))); ratio != "" {
-				if !videoStringsContainsIgnoreCase(spec.Ratios, ratio) {
-					return infraerrors.BadRequest("INVALID_RATIO", fmt.Sprintf("ratio %q is not supported by model %s", ratio, spec.ID))
-				}
-			}
 			if taskType == VideoTaskTypeEdit || taskType == VideoTaskTypeExtend {
 				return infraerrors.BadRequest("UNSUPPORTED_TASK_TYPE", fmt.Sprintf("task_type %q is not supported by model %s", taskType, spec.ID))
 			}
@@ -765,16 +763,32 @@ func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 				return infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("resolution %q is not supported by model %s", res, spec.ID))
 			}
 		}
-		if len(compactNonEmptyStrings(req.Input.InputObjectKeys)) > spec.MaxRefImages {
+		if len(spec.Ratios) > 0 {
+			if ratio := strings.ToLower(strings.TrimSpace(firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio")))); ratio != "" {
+				allowed := videoStringsContainsIgnoreCase(spec.Ratios, ratio) ||
+					(ratio == "auto" && videoStringsContainsIgnoreCase(spec.Ratios, "adaptive"))
+				if !allowed {
+					return infraerrors.BadRequest("INVALID_RATIO", fmt.Sprintf("ratio %q is not supported by model %s", ratio, spec.ID))
+				}
+			}
+		}
+		if refImageCount > spec.MaxRefImages {
 			return infraerrors.BadRequest("TOO_MANY_REFERENCE_IMAGES", fmt.Sprintf("model %s supports at most %d reference images", spec.ID, spec.MaxRefImages))
 		}
-		if len(compactNonEmptyStrings(req.Input.VideosKeys)) > spec.MaxRefVideos {
+		if refVideoCount > spec.MaxRefVideos {
 			return infraerrors.BadRequest("TOO_MANY_REFERENCE_VIDEOS", fmt.Sprintf("model %s supports at most %d reference videos", spec.ID, spec.MaxRefVideos))
 		}
-		if len(compactNonEmptyStrings(req.Input.AudiosKeys)) > spec.MaxRefAudios {
+		if refAudioCount > spec.MaxRefAudios {
 			return infraerrors.BadRequest("TOO_MANY_REFERENCE_AUDIOS", fmt.Sprintf("model %s supports at most %d reference audios", spec.ID, spec.MaxRefAudios))
 		}
-		if dur, explicit := optionalIntFromParams(req.Params, "duration"); explicit {
+		if spec.MaxTotalRefs > 0 && refImageCount+refVideoCount+refAudioCount > spec.MaxTotalRefs {
+			return infraerrors.BadRequest("TOO_MANY_REFERENCE_ASSETS", fmt.Sprintf("model %s supports at most %d total reference assets", spec.ID, spec.MaxTotalRefs))
+		}
+		dur, explicit := optionalIntFromParams(req.Params, "duration")
+		if !explicit {
+			dur, explicit = optionalIntFromParams(req.Params, "seconds")
+		}
+		if explicit {
 			// edit 模式允许传 <=0（如 -1），由不同模型适配器自动翻译
 			if dur > 0 && (dur < spec.MinDuration || dur > spec.MaxDuration) {
 				return infraerrors.BadRequest("INVALID_DURATION", fmt.Sprintf("duration must be between %d and %d seconds for model %s", spec.MinDuration, spec.MaxDuration, spec.ID))

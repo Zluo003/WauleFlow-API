@@ -24,7 +24,7 @@ export default {
       compact: 'Auto-routed via unified yingzo gateway pool once enabled',
     },
     coverage: {
-      title: '7-Model Provider Coverage',
+      title: 'Video Model Provider Coverage',
       imageTitle: 'Image Model Provider Coverage',
       audioTitle: 'Audio Model Provider Coverage',
       filtering: 'Filtered: {model}',
@@ -93,7 +93,7 @@ export default {
       },
       maitoken_sdj: {
         name: 'MaiToken SDJ',
-        description: 'MaiToken sdj group protocol (/v1/videos) auto-mapping all 5 Seedance 2.0/2.5 models with per-second settlement',
+        description: 'MaiToken sdj group protocol (/v1/videos) auto-mapping all 7 Seedance 2.0/2.5/2.6 models with per-second settlement',
       },
       maitoken_kling: {
         name: 'MaiToken Kling',

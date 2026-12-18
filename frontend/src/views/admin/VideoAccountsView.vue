@@ -732,6 +732,8 @@ const SHORT_MODEL_LABELS: Record<string, string> = {
   'doubao-seedance-2-0-mini-260615': '2.0 Mini',
   'doubao-seedance-2-5-260628': '2.5',
   'doubao-seedance-2-5-flash-261115': '2.5 Flash',
+  'seedance-2.6': '2.6',
+  'seedance-2.6-flash': '2.6 Flash',
   happywan: 'HappyWan',
   'happywan-prime': 'HappyWan Prime',
   'magi-2': 'Magi-2',

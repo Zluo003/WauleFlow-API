@@ -16,6 +16,8 @@ const (
 	VideoModelSeedance20Mini  = "doubao-seedance-2-0-mini-260615"
 	VideoModelSeedance25      = "doubao-seedance-2-5-260628"
 	VideoModelSeedance25Flash = "doubao-seedance-2-5-flash-261115"
+	VideoModelSeedance26      = "seedance-2.6"
+	VideoModelSeedance26Flash = "seedance-2.6-flash"
 	VideoModelHappyWan        = "happywan"
 	VideoModelHappyWanPrime   = "happywan-prime"
 	VideoModelMagi2           = "magi-2"
@@ -89,18 +91,22 @@ type BuiltinVideoModelSpec struct {
 	SupportsAudio          bool
 	SupportsReferenceOrder bool
 	SupportsDraftMode      bool
-	MaxRefImages           int
-	MaxRefVideos           int
-	MaxRefAudios           int
-	TokenPricePerMillion   map[string]VideoTokenTierPrice
-	PricePerSecond         map[string]float64
-	PricingSummary         string
-	SupportedAdapters      []string
+	MaxRefImages               int
+	MaxRefVideos               int
+	MaxRefAudios               int
+	MaxTotalRefs               int
+	TokenPricePerMillion       map[string]VideoTokenTierPrice
+	PricePerSecond             map[string]float64
+	PricePerSecondWithVideoRef map[string]float64
+	OutputDurationOnlyBilling  bool
+	PricingSummary             string
+	SupportedAdapters          []string
 }
 
 var (
-	standardVideoRatios = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"}
-	klingVideoRatios    = []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}
+	standardVideoRatios   = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"}
+	noAdaptiveVideoRatios = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}
+	klingVideoRatios      = []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}
 
 	builtinVideoAdapters = []VideoAdapterCatalogItem{
 		{
@@ -127,7 +133,7 @@ var (
 		{
 			Type:           VideoAdapterMaiTokenSDJ,
 			Name:           "MaiToken SDJ",
-			Description:    "MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 全系 5 款模型并支持按实际成片秒数结算",
+			Description:    "MaiToken sdj分组协议（/v1/videos），自动映射 Seedance 2.0 / 2.5 / 2.6 全系 7 款模型并支持按实际成片秒数结算",
 			DefaultBaseURL: "https://api.mai-token.com",
 			DefaultModels: []string{
 				VideoModelSeedance20,
@@ -135,6 +141,8 @@ var (
 				VideoModelSeedance20Mini,
 				VideoModelSeedance25,
 				VideoModelSeedance25Flash,
+				VideoModelSeedance26,
+				VideoModelSeedance26Flash,
 			},
 			RecommendedModels: []string{
 				VideoModelSeedance20,
@@ -142,6 +150,8 @@ var (
 				VideoModelSeedance20Mini,
 				VideoModelSeedance25,
 				VideoModelSeedance25Flash,
+				VideoModelSeedance26,
+				VideoModelSeedance26Flash,
 			},
 			DefaultUpstreamModels: map[string]string{
 				VideoModelSeedance20:      SDJUpstreamModel20,
@@ -149,6 +159,8 @@ var (
 				VideoModelSeedance20Mini:  SDJUpstreamModel20Mini,
 				VideoModelSeedance25:      SDJUpstreamModel25,
 				VideoModelSeedance25Flash: SDJUpstreamModel25Flash,
+				VideoModelSeedance26:      SDJUpstreamModel26,
+				VideoModelSeedance26Flash: SDJUpstreamModel26Flash,
 			},
 			DefaultModelResolutions: map[string][]string{
 				VideoModelSeedance20:      {"480p", "720p", "1080p", "4k"},
@@ -156,6 +168,8 @@ var (
 				VideoModelSeedance20Mini:  {"480p", "720p"},
 				VideoModelSeedance25:      {"480p", "720p", "1080p", "4k"},
 				VideoModelSeedance25Flash: {"480p", "720p"},
+				VideoModelSeedance26:      {"720p", "1080p", "4k"},
+				VideoModelSeedance26Flash: {"720p", "1080p"},
 			},
 		},
 		{
@@ -349,6 +363,72 @@ var (
 			SupportedAdapters: []string{VideoAdapterSeedanceOfficial, VideoAdapterMaiTokenSDJ, VideoAdapterXingAPI},
 		},
 		{
+			ID:                        VideoModelSeedance26,
+			Label:                     "Seedance 2.6",
+			Family:                    "seedance",
+			Description:               "高清旗舰多模态视频生成模型，支持 720p/1080p/4K、4-30 秒直出、最多 30 图/10 视频/10 音频参考及视频编辑与延长",
+			BillingMode:               VideoBillingModePerSecond,
+			Currency:                  "CNY",
+			MinDuration:               4,
+			MaxDuration:               30,
+			DefaultDuration:           5,
+			DefaultResolution:         "720p",
+			Resolutions:               []string{"720p", "1080p", "4k"},
+			Ratios:                    noAdaptiveVideoRatios,
+			SupportsRetake:            true,
+			SupportsAudio:             true,
+			SupportsReferenceOrder:    true,
+			MaxRefImages:              30,
+			MaxRefVideos:              10,
+			MaxRefAudios:              10,
+			MaxTotalRefs:              50,
+			OutputDurationOnlyBilling: true,
+			PricePerSecond: map[string]float64{
+				"720p":  0.338,
+				"1080p": 1.235,
+				"4k":    1.95,
+			},
+			PricePerSecondWithVideoRef: map[string]float64{
+				"720p":  0.494,
+				"1080p": 2.47,
+				"4k":    3.90,
+			},
+			PricingSummary:    "720p: ¥0.338/0.494/秒 · 1080p: ¥1.235/2.47/秒 · 4K: ¥1.95/3.90/秒",
+			SupportedAdapters: []string{VideoAdapterMaiTokenSDJ},
+		},
+		{
+			ID:                        VideoModelSeedance26Flash,
+			Label:                     "Seedance 2.6 Flash",
+			Family:                    "seedance",
+			Description:               "极速高性价比多模态视频生成模型，支持 720p/1080p、4-30 秒直出、最多 10 图/5 视频/5 音频参考及视频编辑与延长",
+			BillingMode:               VideoBillingModePerSecond,
+			Currency:                  "CNY",
+			MinDuration:               4,
+			MaxDuration:               30,
+			DefaultDuration:           5,
+			DefaultResolution:         "720p",
+			Resolutions:               []string{"720p", "1080p"},
+			Ratios:                    noAdaptiveVideoRatios,
+			SupportsRetake:            true,
+			SupportsAudio:             true,
+			SupportsReferenceOrder:    true,
+			MaxRefImages:              10,
+			MaxRefVideos:              5,
+			MaxRefAudios:              5,
+			MaxTotalRefs:              20,
+			OutputDurationOnlyBilling: true,
+			PricePerSecond: map[string]float64{
+				"720p":  0.078,
+				"1080p": 0.351,
+			},
+			PricePerSecondWithVideoRef: map[string]float64{
+				"720p":  0.156,
+				"1080p": 0.689,
+			},
+			PricingSummary:    "720p: ¥0.078/0.156/秒 · 1080p: ¥0.351/0.689/秒",
+			SupportedAdapters: []string{VideoAdapterMaiTokenSDJ},
+		},
+		{
 			ID:                     VideoModelHappyWan,
 			Label:                  "HappyWan",
 			Family:                 "happywan",
@@ -494,6 +574,10 @@ func GetBuiltinVideoModelSpec(modelID string) (BuiltinVideoModelSpec, bool) {
 		normalized = VideoModelSeedance25
 	case "seedance-2.5-flash", "seedance-2-5-flash", "doubao-seedance-2-5-flash":
 		normalized = VideoModelSeedance25Flash
+	case "seedance-2-6", "doubao-seedance-2-6", "doubao-seedance-2.6", "sdj-2.6":
+		normalized = VideoModelSeedance26
+	case "seedance-2-6-flash", "doubao-seedance-2-6-flash", "doubao-seedance-2.6-flash", "sdj-2.6-flash":
+		normalized = VideoModelSeedance26Flash
 	case "happywan_prime":
 		normalized = VideoModelHappyWanPrime
 	case "sand-magi-2", "magi-2-video", "magi_2":
@@ -778,18 +862,28 @@ func CalculateBuiltinVideoQuote(
 	switch spec.BillingMode {
 	case VideoBillingModePerSecond:
 		refRounded := int(math.Round(inputVideoSum))
-		billingSec := duration + refRounded
+		billingSec := duration
+		if !spec.OutputDurationOnlyBilling {
+			billingSec = duration + refRounded
+		}
 		if billingSec < 1 {
 			billingSec = duration
 		}
 		usage.BillingSeconds = billingSec
-		unitPrice := resolvePerSecondUnitPrice(spec, res, pricingOverride)
+		unitPrice := resolvePerSecondUnitPrice(spec, res, hasRefVideo, pricingOverride)
 		effectiveUnit := unitPrice * rateMultiplier
 		estimated = QuantizeUsageBillingAmount(float64(billingSec) * effectiveUnit)
-		if refRounded > 0 {
-			rule = fmt.Sprintf("按秒计费（%s）：输出 %d 秒 + 参考视频 %d 秒，¥%.2f/秒", resLabel, duration, refRounded, effectiveUnit)
+		priceStr := formatVideoUnitPrice(effectiveUnit)
+		if spec.OutputDurationOnlyBilling {
+			if hasRefVideo {
+				rule = fmt.Sprintf("按秒计费（%s，含参考视频，仅按输出时长结算）：输出 %d 秒 × ¥%s/秒", resLabel, duration, priceStr)
+			} else {
+				rule = fmt.Sprintf("按秒计费（%s，无参考视频）：输出 %d 秒 × ¥%s/秒", resLabel, duration, priceStr)
+			}
+		} else if refRounded > 0 {
+			rule = fmt.Sprintf("按秒计费（%s）：输出 %d 秒 + 参考视频 %d 秒，¥%s/秒", resLabel, duration, refRounded, priceStr)
 		} else {
-			rule = fmt.Sprintf("按秒计费（%s）：输出 %d 秒 × ¥%.2f/秒", resLabel, duration, effectiveUnit)
+			rule = fmt.Sprintf("按秒计费（%s）：输出 %d 秒 × ¥%s/秒", resLabel, duration, priceStr)
 		}
 	default:
 		totalSec := float64(duration) + inputVideoSum
@@ -863,15 +957,23 @@ func CalculateBuiltinVideoActualCost(
 
 	switch spec.BillingMode {
 	case VideoBillingModePerSecond:
-		billingSec := outUsage.BillingSeconds
-		if billingSec <= 0 {
-			billingSec = outUsage.DurationSeconds + int(math.Round(outUsage.InputVideoSeconds))
-		}
-		if billingSec < 1 {
-			billingSec = duration
+		var billingSec int
+		if spec.OutputDurationOnlyBilling {
+			billingSec = outUsage.DurationSeconds
+			if billingSec < 1 {
+				billingSec = duration
+			}
+		} else {
+			billingSec = outUsage.BillingSeconds
+			if billingSec <= 0 {
+				billingSec = outUsage.DurationSeconds + int(math.Round(outUsage.InputVideoSeconds))
+			}
+			if billingSec < 1 {
+				billingSec = duration
+			}
 		}
 		outUsage.BillingSeconds = billingSec
-		unitPrice := resolvePerSecondUnitPrice(spec, res, pricingOverride)
+		unitPrice := resolvePerSecondUnitPrice(spec, res, hasRefVideo, pricingOverride)
 		cost := QuantizeUsageBillingAmount(float64(billingSec) * unitPrice * rateMultiplier)
 		return cost, outUsage
 	default:
@@ -886,7 +988,20 @@ func CalculateBuiltinVideoActualCost(
 	}
 }
 
-func resolvePerSecondUnitPrice(spec BuiltinVideoModelSpec, res string, override map[string]any) float64 {
+func resolvePerSecondUnitPrice(spec BuiltinVideoModelSpec, res string, hasRefVideo bool, override map[string]any) float64 {
+	if hasRefVideo {
+		if v, ok := lookupPricingOverrideFloat(override, spec.ID, res, "with_video_ref"); ok && v > 0 {
+			return v
+		}
+		if p, ok := spec.PricePerSecondWithVideoRef[res]; ok && p > 0 {
+			return p
+		}
+		if p, ok := spec.PricePerSecondWithVideoRef[spec.DefaultResolution]; ok && p > 0 {
+			return p
+		}
+	} else if v, ok := lookupPricingOverrideFloat(override, spec.ID, res, "without_video_ref"); ok && v > 0 {
+		return v
+	}
 	if v, ok := lookupPricingOverrideFloat(override, spec.ID, res, "per_second"); ok && v > 0 {
 		return v
 	}
@@ -897,6 +1012,21 @@ func resolvePerSecondUnitPrice(spec BuiltinVideoModelSpec, res string, override 
 		return p
 	}
 	return 0.60
+}
+
+func formatVideoUnitPrice(v float64) string {
+	rounded := math.Round(v*10000) / 10000
+	s := fmt.Sprintf("%.4f", rounded)
+	s = strings.TrimRight(s, "0")
+	if dot := strings.IndexByte(s, '.'); dot >= 0 {
+		fracLen := len(s) - dot - 1
+		if fracLen < 2 {
+			s += strings.Repeat("0", 2-fracLen)
+		}
+	} else {
+		s += ".00"
+	}
+	return s
 }
 
 func resolveTokenPricePerMillion(spec BuiltinVideoModelSpec, res string, hasRefVideo bool, override map[string]any) float64 {
