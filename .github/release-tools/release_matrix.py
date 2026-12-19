@@ -106,7 +106,9 @@ def generate_config(args):
         data['before'] = {'hooks': []}
         data['builds'] = [{'id': project_name, 'skip': True}]
         data['archives'] = []
-        extra = [{'glob': f'release-input/{project_name}_*.tar.gz'}, {'glob': f'release-input/{project_name}_*.zip'}]
+        extra = [{'glob': f'release-input/{project_name}_*.tar.gz'}]
+        if any(target['goos'] == 'windows' for target in targets()):
+            extra.append({'glob': f'release-input/{project_name}_*.zip'})
         if args.simple:
             data['checksum'] = {'disable': True}
         else:
