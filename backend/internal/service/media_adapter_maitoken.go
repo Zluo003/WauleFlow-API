@@ -11,8 +11,9 @@ import (
 	"time"
 )
 
-// MaiTokenVideoAdapter 适配 MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan / HappyWan Prime。
-// 铁律：纯 content[] 提交（绝不混发顶层 referenceImages）、绝不发 draft、绝不发 duration=-1、无参考视频绝不发 adaptive。
+// MaiTokenVideoAdapter 适配 MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan / HappyWan Prime（content[] 协议）与 Muse Video 2.0（扁平协议）。
+// HappyWan 铁律：纯 content[] 提交（绝不混发顶层 referenceImages）、绝不发 draft、绝不发 duration=-1、无参考视频绝不发 adaptive。
+// Muse Video 2.0 铁律：扁平 prompt/duration(4..60)/resolution(720p) 提交，首尾帧使用 first_image/last_image 且严禁发 ratio，多参考使用 referenceImages/referenceVideos/referenceAudios。
 type MaiTokenVideoAdapter struct {
 	httpClient *http.Client
 }
@@ -55,74 +56,79 @@ func (a *MaiTokenVideoAdapter) Submit(ctx context.Context, creds VideoAccountCre
 		return nil, err
 	}
 
-	content := make([]map[string]any, 0, 1+len(spec.ImageURLs)+len(spec.VideoURLs)+len(spec.AudioURLs)+2)
-	content = append(content, map[string]any{
-		"type": "text",
-		"text": spec.TranslatedPrompt,
-	})
-	if spec.FirstFrameURL != "" {
+	var body map[string]any
+	if isMuseVideo20Spec(spec) {
+		body = buildMuseSubmitBody(spec)
+	} else {
+		content := make([]map[string]any, 0, 1+len(spec.ImageURLs)+len(spec.VideoURLs)+len(spec.AudioURLs)+2)
 		content = append(content, map[string]any{
-			"type":      "image_url",
-			"role":      "first_frame",
-			"image_url": map[string]any{"url": spec.FirstFrameURL},
+			"type": "text",
+			"text": spec.TranslatedPrompt,
 		})
-	}
-	if spec.LastFrameURL != "" {
-		content = append(content, map[string]any{
-			"type":      "image_url",
-			"role":      "last_frame",
-			"image_url": map[string]any{"url": spec.LastFrameURL},
-		})
-	}
-	for _, imgURL := range spec.ImageURLs {
-		content = append(content, map[string]any{
-			"type":      "image_url",
-			"role":      "reference_image",
-			"image_url": map[string]any{"url": imgURL},
-		})
-	}
-	for _, vidURL := range spec.VideoURLs {
-		content = append(content, map[string]any{
-			"type":      "video_url",
-			"role":      "reference_video",
-			"video_url": map[string]any{"url": vidURL},
-		})
-	}
-	for _, audURL := range spec.AudioURLs {
-		content = append(content, map[string]any{
-			"type":      "audio_url",
-			"role":      "reference_audio",
-			"audio_url": map[string]any{"url": audURL},
-		})
-	}
+		if spec.FirstFrameURL != "" {
+			content = append(content, map[string]any{
+				"type":      "image_url",
+				"role":      "first_frame",
+				"image_url": map[string]any{"url": spec.FirstFrameURL},
+			})
+		}
+		if spec.LastFrameURL != "" {
+			content = append(content, map[string]any{
+				"type":      "image_url",
+				"role":      "last_frame",
+				"image_url": map[string]any{"url": spec.LastFrameURL},
+			})
+		}
+		for _, imgURL := range spec.ImageURLs {
+			content = append(content, map[string]any{
+				"type":      "image_url",
+				"role":      "reference_image",
+				"image_url": map[string]any{"url": imgURL},
+			})
+		}
+		for _, vidURL := range spec.VideoURLs {
+			content = append(content, map[string]any{
+				"type":      "video_url",
+				"role":      "reference_video",
+				"video_url": map[string]any{"url": vidURL},
+			})
+		}
+		for _, audURL := range spec.AudioURLs {
+			content = append(content, map[string]any{
+				"type":      "audio_url",
+				"role":      "reference_audio",
+				"audio_url": map[string]any{"url": audURL},
+			})
+		}
 
-	res := NormalizeVideoResolution(spec.Resolution, "720p")
-	if res == "4k" {
-		res = "1080p"
-	}
-	duration := ResolveHappyWanDuration(spec)
-	ratio := ResolveSafeRatioForNonVideoAdaptive(spec.Ratio, len(spec.VideoURLs) > 0, spec.InputMeta)
+		res := NormalizeVideoResolution(spec.Resolution, "720p")
+		if res == "4k" {
+			res = "1080p"
+		}
+		duration := ResolveHappyWanDuration(spec)
+		ratio := ResolveSafeRatioForNonVideoAdaptive(spec.Ratio, len(spec.VideoURLs) > 0, spec.InputMeta)
 
-	body := map[string]any{
-		"model":      spec.UpstreamModel,
-		"content":    content,
-		"resolution": res,
-		"duration":   duration,
-	}
-	if ratio != "" {
-		body["ratio"] = ratio
-	}
-	if spec.TaskType != "" && spec.TaskType != VideoTaskTypeAuto {
-		body["omni_reference_task_type"] = spec.TaskType
-	}
-	if spec.GenerateAudio != nil {
-		body["generate_audio"] = *spec.GenerateAudio
-	}
-	if spec.Seed != nil && *spec.Seed >= 0 {
-		body["seed"] = *spec.Seed
-	}
-	if spec.Watermark != nil {
-		body["watermark"] = *spec.Watermark
+		body = map[string]any{
+			"model":      spec.UpstreamModel,
+			"content":    content,
+			"resolution": res,
+			"duration":   duration,
+		}
+		if ratio != "" {
+			body["ratio"] = ratio
+		}
+		if spec.TaskType != "" && spec.TaskType != VideoTaskTypeAuto {
+			body["omni_reference_task_type"] = spec.TaskType
+		}
+		if spec.GenerateAudio != nil {
+			body["generate_audio"] = *spec.GenerateAudio
+		}
+		if spec.Seed != nil && *spec.Seed >= 0 {
+			body["seed"] = *spec.Seed
+		}
+		if spec.Watermark != nil {
+			body["watermark"] = *spec.Watermark
+		}
 	}
 
 	headers := map[string]string{}
@@ -155,6 +161,77 @@ func (a *MaiTokenVideoAdapter) Submit(ctx context.Context, creds VideoAccountCre
 		UpstreamTaskID: upstreamID,
 		Status:         MediaTaskStatusSubmitted,
 	}, nil
+}
+
+func isMuseVideo20Spec(spec *UnifiedVideoJobSpec) bool {
+	if spec == nil {
+		return false
+	}
+	if builtin, ok := GetBuiltinVideoModelSpec(spec.LogicalModel); ok && builtin.ID == VideoModelMuseVideo20 {
+		return true
+	}
+	if builtin, ok := GetBuiltinVideoModelSpec(spec.UpstreamModel); ok && builtin.ID == VideoModelMuseVideo20 {
+		return true
+	}
+	return false
+}
+
+func resolveMuseDuration(spec *UnifiedVideoJobSpec) int {
+	dur := spec.Duration
+	if dur <= 0 {
+		dur = 5
+	}
+	if dur < 4 {
+		dur = 4
+	}
+	if dur > 60 {
+		dur = 60
+	}
+	return dur
+}
+
+func resolveMuseRatio(raw string) string {
+	r := strings.ToLower(strings.TrimSpace(raw))
+	if r == "auto" {
+		return "adaptive"
+	}
+	if r != "" && videoStringsContainsIgnoreCase(standardVideoRatios, r) {
+		return r
+	}
+	return "16:9"
+}
+
+func buildMuseSubmitBody(spec *UnifiedVideoJobSpec) map[string]any {
+	upstreamModel := firstNonEmpty(strings.TrimSpace(spec.UpstreamModel), VideoModelMuseVideo20)
+	prompt := firstNonEmpty(strings.TrimSpace(spec.TranslatedPrompt), strings.TrimSpace(spec.Prompt))
+	body := map[string]any{
+		"model":      upstreamModel,
+		"prompt":     prompt,
+		"duration":   resolveMuseDuration(spec),
+		"resolution": "720p",
+	}
+	hasFrames := spec.FirstFrameURL != "" || spec.LastFrameURL != ""
+	if hasFrames {
+		// 首尾帧模式下严禁发送 ratio，且与多参考素材互斥
+		if spec.FirstFrameURL != "" {
+			body["first_image"] = spec.FirstFrameURL
+		}
+		if spec.LastFrameURL != "" {
+			body["last_image"] = spec.LastFrameURL
+		}
+		return body
+	}
+	body["ratio"] = resolveMuseRatio(spec.Ratio)
+	if len(spec.ImageURLs) > 0 {
+		body["referenceImages"] = spec.ImageURLs
+	}
+	if len(spec.VideoURLs) > 0 {
+		body["referenceVideos"] = spec.VideoURLs
+	}
+	if len(spec.AudioURLs) > 0 {
+		body["referenceAudios"] = spec.AudioURLs
+	}
+	return body
 }
 
 func (a *MaiTokenVideoAdapter) Poll(ctx context.Context, creds VideoAccountCredentials, upstreamTaskID string, _ *UnifiedVideoJobSpec) (*MediaProviderPollResult, error) {
@@ -210,12 +287,18 @@ func (a *MaiTokenVideoAdapter) Poll(ctx context.Context, creds VideoAccountCrede
 	case "completed", "succeeded", "success", "done", "finished":
 		res.Status = MediaTaskStatusSucceeded
 		res.Progress = 100
+		resultObj := videoAsMap(parsed["result"])
 		metaObj := videoAsMap(parsed["metadata"])
 		contentObj := videoAsMap(parsed["content"])
 		videoURL := firstNonEmpty(
 			videoAsString(parsed["video_url"]),
+			videoAsString(parsed["url"]),
+			videoAsString(resultObj["video_url"]),
+			videoAsString(resultObj["url"]),
 			videoAsString(metaObj["url"]),
+			videoAsString(metaObj["video_url"]),
 			videoAsString(contentObj["video_url"]),
+			videoAsString(contentObj["url"]),
 		)
 		if videoURL != "" {
 			res.Outputs = []MediaProviderOutputBlob{{
@@ -249,8 +332,13 @@ func (a *MaiTokenVideoAdapter) Poll(ctx context.Context, creds VideoAccountCrede
 	case "failed", "failure", "error":
 		res.Status = MediaTaskStatusFailed
 		errObj := videoAsMap(parsed["error"])
-		res.ErrorCode = firstNonEmpty(videoAsString(errObj["code"]), "UPSTREAM_FAILED")
-		res.ErrorMessage = firstNonEmpty(videoAsString(errObj["message"]), videoAsString(parsed["message"]), "upstream task failed")
+		res.ErrorCode = firstNonEmpty(videoAsString(errObj["code"]), videoAsString(parsed["code"]), "UPSTREAM_FAILED")
+		res.ErrorMessage = firstNonEmpty(
+			videoAsString(errObj["message"]),
+			videoAsString(parsed["error"]),
+			videoAsString(parsed["message"]),
+			"upstream task failed",
+		)
 	case "cancelled", "canceled", "expired":
 		res.Status = MediaTaskStatusCancelled
 		res.ErrorMessage = "upstream task cancelled"

@@ -22,6 +22,7 @@ const (
 	VideoModelHappyWanPrime   = "happywan-prime"
 	VideoModelMagi2           = "magi-2"
 	VideoModelKling45Preview  = "kling-4.5-preview"
+	VideoModelMuseVideo20     = "muse-video-2.0"
 )
 
 // VideoAdapterCatalogItem 描述 Admin 端可选视频上游适配器元数据。
@@ -38,20 +39,21 @@ type VideoAdapterCatalogItem struct {
 
 // VideoAdminModelCatalogItem 描述 Admin 端展示的内置视频逻辑模型规格摘要。
 type VideoAdminModelCatalogItem struct {
-	ID                string   `json:"id"`
-	Label             string   `json:"label"`
-	Family            string   `json:"family"`
-	BillingMode       string   `json:"billing_mode"`
-	Currency          string   `json:"currency"`
-	MinDuration       int      `json:"min_duration"`
-	MaxDuration       int      `json:"max_duration"`
-	Resolutions       []string `json:"resolutions"`
-	Ratios            []string `json:"ratios"`
-	SupportsRetake    bool     `json:"supports_retake"`
-	SupportsAudio     bool     `json:"supports_audio"`
-	SupportsDraftMode bool     `json:"supports_draft_mode,omitempty"`
-	PricingSummary    string   `json:"pricing_summary"`
-	SupportedAdapters []string `json:"supported_adapters"`
+	ID                  string   `json:"id"`
+	Label               string   `json:"label"`
+	Family              string   `json:"family"`
+	BillingMode         string   `json:"billing_mode"`
+	Currency            string   `json:"currency"`
+	MinDuration         int      `json:"min_duration"`
+	MaxDuration         int      `json:"max_duration"`
+	Resolutions         []string `json:"resolutions"`
+	Ratios              []string `json:"ratios"`
+	SupportsRetake      bool     `json:"supports_retake"`
+	SupportsAudio       bool     `json:"supports_audio"`
+	SupportsDraftMode   bool     `json:"supports_draft_mode,omitempty"`
+	FrameModeOmitsRatio bool     `json:"frame_mode_omits_ratio,omitempty"`
+	PricingSummary      string   `json:"pricing_summary"`
+	SupportedAdapters   []string `json:"supported_adapters"`
 }
 
 // MediaAccountCatalogResponse 对应 GET /api/v1/admin/media-accounts/catalog?modality=video|image|audio 响应 data。
@@ -75,22 +77,23 @@ type VideoTokenTierPrice struct {
 
 // BuiltinVideoModelSpec 描述一个内置标准视频逻辑模型的完整能力、约束与基准定价。
 type BuiltinVideoModelSpec struct {
-	ID                     string
-	Label                  string
-	Family                 string // "seedance" | "happywan"
-	Description            string
-	BillingMode            string // "token" | "per_second"
-	Currency               string // "CNY"
-	MinDuration            int
-	MaxDuration            int
-	DefaultDuration        int
-	DefaultResolution      string
-	Resolutions            []string
-	Ratios                 []string
-	SupportsRetake         bool
-	SupportsAudio          bool
-	SupportsReferenceOrder bool
-	SupportsDraftMode      bool
+	ID                         string
+	Label                      string
+	Family                     string // "seedance" | "happywan"
+	Description                string
+	BillingMode                string // "token" | "per_second"
+	Currency                   string // "CNY"
+	MinDuration                int
+	MaxDuration                int
+	DefaultDuration            int
+	DefaultResolution          string
+	Resolutions                []string
+	Ratios                     []string
+	SupportsRetake             bool
+	SupportsAudio              bool
+	SupportsReferenceOrder     bool
+	SupportsDraftMode          bool
+	FrameModeOmitsRatio        bool
 	MaxRefImages               int
 	MaxRefVideos               int
 	MaxRefAudios               int
@@ -193,15 +196,17 @@ var (
 		{
 			Type:           VideoAdapterMaiToken,
 			Name:           "MaiToken",
-			Description:    "MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan 与 HappyWan Prime 按秒计费",
+			Description:    "MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan、HappyWan Prime 与 Muse Video 2.0 按秒计费",
 			DefaultBaseURL: "https://api.mai-token.com",
 			DefaultModels: []string{
 				VideoModelHappyWan,
 				VideoModelHappyWanPrime,
+				VideoModelMuseVideo20,
 			},
 			RecommendedModels: []string{
 				VideoModelHappyWan,
 				VideoModelHappyWanPrime,
+				VideoModelMuseVideo20,
 				VideoModelMagi2,
 			},
 		},
@@ -534,6 +539,38 @@ var (
 			PricingSummary:    "480p 样片: 0.40元/秒 · 1080p 正片: 1.20元/秒",
 			SupportedAdapters: []string{VideoAdapterMaiTokenKling},
 		},
+		{
+			ID:                        VideoModelMuseVideo20,
+			Label:                     "Muse Video 2.0",
+			Family:                    "muse",
+			Description:               "720p 超长视频与多模态参考模型，支持 4-60 秒输出（原生至 30 秒，超过 30 秒自动智能体拼接）、最多 30 个参考素材（20 图/5 视频/5 音频）与首尾帧过渡",
+			BillingMode:               VideoBillingModePerSecond,
+			Currency:                  "CNY",
+			MinDuration:               4,
+			MaxDuration:               60,
+			DefaultDuration:           5,
+			DefaultResolution:         "720p",
+			Resolutions:               []string{"720p"},
+			Ratios:                    standardVideoRatios,
+			SupportsRetake:            false,
+			SupportsAudio:             false,
+			SupportsReferenceOrder:    true,
+			SupportsDraftMode:         false,
+			FrameModeOmitsRatio:       true,
+			MaxRefImages:              20,
+			MaxRefVideos:              5,
+			MaxRefAudios:              5,
+			MaxTotalRefs:              30,
+			OutputDurationOnlyBilling: true,
+			PricePerSecond: map[string]float64{
+				"720p": 0.07,
+			},
+			PricePerSecondWithVideoRef: map[string]float64{
+				"720p": 0.07,
+			},
+			PricingSummary:    "720p: 0.07元/秒",
+			SupportedAdapters: []string{VideoAdapterMaiToken},
+		},
 	}
 
 	builtinVideoModelMap = func() map[string]BuiltinVideoModelSpec {
@@ -584,6 +621,8 @@ func GetBuiltinVideoModelSpec(modelID string) (BuiltinVideoModelSpec, bool) {
 		normalized = VideoModelMagi2
 	case "kling-4.5", "kling-4-5-preview", "kling_4_5_preview", "kling4.5", "kling4.5-preview":
 		normalized = VideoModelKling45Preview
+	case "muse-video-2", "muse-video-2-0", "muse_video_2_0", "muse-video-2.0-video":
+		normalized = VideoModelMuseVideo20
 	}
 	spec, ok := builtinVideoModelMap[normalized]
 	return spec, ok
@@ -636,20 +675,21 @@ func GetMediaAccountAdminCatalogByModality(modality string) *MediaAccountCatalog
 	videoModels := make([]VideoAdminModelCatalogItem, 0, len(builtinVideoModelSpecs))
 	for _, spec := range builtinVideoModelSpecs {
 		videoModels = append(videoModels, VideoAdminModelCatalogItem{
-			ID:                spec.ID,
-			Label:             spec.Label,
-			Family:            spec.Family,
-			BillingMode:       spec.BillingMode,
-			Currency:          spec.Currency,
-			MinDuration:       spec.MinDuration,
-			MaxDuration:       spec.MaxDuration,
-			Resolutions:       copyVideoStrings(spec.Resolutions),
-			Ratios:            copyVideoStrings(spec.Ratios),
-			SupportsRetake:    spec.SupportsRetake,
-			SupportsAudio:     spec.SupportsAudio,
-			SupportsDraftMode: spec.SupportsDraftMode,
-			PricingSummary:    spec.PricingSummary,
-			SupportedAdapters: copyVideoStrings(spec.SupportedAdapters),
+			ID:                  spec.ID,
+			Label:               spec.Label,
+			Family:              spec.Family,
+			BillingMode:         spec.BillingMode,
+			Currency:            spec.Currency,
+			MinDuration:         spec.MinDuration,
+			MaxDuration:         spec.MaxDuration,
+			Resolutions:         copyVideoStrings(spec.Resolutions),
+			Ratios:              copyVideoStrings(spec.Ratios),
+			SupportsRetake:      spec.SupportsRetake,
+			SupportsAudio:       spec.SupportsAudio,
+			SupportsDraftMode:   spec.SupportsDraftMode,
+			FrameModeOmitsRatio: spec.FrameModeOmitsRatio,
+			PricingSummary:      spec.PricingSummary,
+			SupportedAdapters:   copyVideoStrings(spec.SupportedAdapters),
 		})
 	}
 
@@ -736,7 +776,7 @@ func (spec BuiltinVideoModelSpec) BuildCatalogMediaModel(allowedResolutions []st
 			"title": "添加水印",
 			"value": false,
 		})
-	} else {
+	} else if spec.Family != "muse" {
 		rules = append(rules, map[string]any{
 			"type":  "inputNumber",
 			"field": "seed",
@@ -763,6 +803,7 @@ func (spec BuiltinVideoModelSpec) BuildCatalogMediaModel(allowedResolutions []st
 		SupportsReferenceOrder: spec.SupportsReferenceOrder,
 		SupportsRetake:         spec.SupportsRetake,
 		SupportsDraftMode:      spec.SupportsDraftMode,
+		FrameModeOmitsRatio:    spec.FrameModeOmitsRatio,
 		DurationResolutionMap: []VideoDurationResolutionRule{
 			{
 				Duration:   durations,

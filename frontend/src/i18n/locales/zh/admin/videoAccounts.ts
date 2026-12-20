@@ -101,7 +101,7 @@ export default {
       },
       maitoken: {
         name: 'MaiToken',
-        description: 'MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan 与 HappyWan Prime 按秒计费',
+        description: 'MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan、HappyWan Prime 与 Muse Video 2.0 按秒计费',
       },
       xingapi: {
         name: 'XingAPI',

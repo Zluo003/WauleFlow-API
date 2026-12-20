@@ -485,6 +485,11 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 					"1080p": {WithoutVideoRef: 1.20, WithVideoRef: 1.20},
 				},
 			},
+			VideoModelMuseVideo20: {
+				ResolutionPrices: map[string]YingzoVideoTierPrice{
+					"720p": {WithoutVideoRef: 0.07, WithVideoRef: 0.07},
+				},
+			},
 		},
 		Audios: map[string]YingzoAudioModelPricing{
 			AudioModelSeedAudio15: {

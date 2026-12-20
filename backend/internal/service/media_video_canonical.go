@@ -56,6 +56,9 @@ type UnifiedVideoRequest struct {
 	Images          []string         `json:"images,omitempty"`
 	Videos          []string         `json:"videos,omitempty"`
 	Audios          []string         `json:"audios,omitempty"`
+	ReferenceImages []string         `json:"referenceImages,omitempty"`
+	ReferenceVideos []string         `json:"referenceVideos,omitempty"`
+	ReferenceAudios []string         `json:"referenceAudios,omitempty"`
 	ReferenceOrder  []any            `json:"reference_order,omitempty"`
 	InputMeta       map[string]any   `json:"input_meta,omitempty"`
 	Params          map[string]any   `json:"params,omitempty"`
@@ -341,14 +344,27 @@ func (r UnifiedVideoRequest) ToCreateMediaTaskRequest() CreateMediaTaskRequest {
 		params["task_type"] = strings.ToLower(tt)
 	}
 
+	images := compactNonEmptyStrings(r.Images)
+	if len(images) == 0 {
+		images = compactNonEmptyStrings(r.ReferenceImages)
+	}
+	videos := compactNonEmptyStrings(r.Videos)
+	if len(videos) == 0 {
+		videos = compactNonEmptyStrings(r.ReferenceVideos)
+	}
+	audios := compactNonEmptyStrings(r.Audios)
+	if len(audios) == 0 {
+		audios = compactNonEmptyStrings(r.ReferenceAudios)
+	}
+
 	input := MediaTaskInput{
 		Prompt:          strings.TrimSpace(r.Prompt),
 		NegativePrompt:  strings.TrimSpace(r.NegativePrompt),
 		FirstFrameKey:   firstNonEmpty(r.FirstFrame, r.FirstImage),
 		LastFrameKey:    firstNonEmpty(r.LastFrame, r.LastImage),
-		InputObjectKeys: compactNonEmptyStrings(r.Images),
-		VideosKeys:      compactNonEmptyStrings(r.Videos),
-		AudiosKeys:      compactNonEmptyStrings(r.Audios),
+		InputObjectKeys: images,
+		VideosKeys:      videos,
+		AudiosKeys:      audios,
 		ReferenceOrder:  r.ReferenceOrder,
 	}
 	// 兼容标准 content[] 格式（text / image_url[role=first_frame|last_frame|reference_image] / draft_task）
@@ -736,7 +752,7 @@ func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 	if (hasFirst || hasLast) && (hasRefImages || hasRefVideos || hasRefAudios) {
 		return infraerrors.BadRequest("CONFLICTING_FRAME_AND_REFERENCES", "first_frame/last_frame cannot be mixed with reference images/videos/audios")
 	}
-	if hasRefAudios && !hasRefImages && !hasRefVideos {
+	if hasRefAudios && !hasRefImages && !hasRefVideos && (!isBuiltin || spec.Family != "muse") {
 		return infraerrors.BadRequest("AUDIO_REQUIRES_VISUAL_REFERENCE", "reference audio must be accompanied by reference image or reference video")
 	}
 
@@ -763,7 +779,7 @@ func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 				return infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("resolution %q is not supported by model %s", res, spec.ID))
 			}
 		}
-		if len(spec.Ratios) > 0 {
+		if len(spec.Ratios) > 0 && !(spec.FrameModeOmitsRatio && (hasFirst || hasLast)) {
 			if ratio := strings.ToLower(strings.TrimSpace(firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio")))); ratio != "" {
 				allowed := videoStringsContainsIgnoreCase(spec.Ratios, ratio) ||
 					(ratio == "auto" && videoStringsContainsIgnoreCase(spec.Ratios, "adaptive"))
@@ -789,11 +805,11 @@ func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 			dur, explicit = optionalIntFromParams(req.Params, "seconds")
 		}
 		if explicit {
-			// edit 模式允许传 <=0（如 -1），由不同模型适配器自动翻译
+			// edit 模式允许传 <=0（如 -1），由不同模型适配器自动翻译；Muse 系列严格校验 4..60 整数
 			if dur > 0 && (dur < spec.MinDuration || dur > spec.MaxDuration) {
 				return infraerrors.BadRequest("INVALID_DURATION", fmt.Sprintf("duration must be between %d and %d seconds for model %s", spec.MinDuration, spec.MaxDuration, spec.ID))
 			}
-			if dur <= 0 && taskType != VideoTaskTypeEdit {
+			if dur <= 0 && (taskType != VideoTaskTypeEdit || spec.Family == "muse") {
 				return infraerrors.BadRequest("INVALID_DURATION", fmt.Sprintf("duration must be between %d and %d seconds for model %s", spec.MinDuration, spec.MaxDuration, spec.ID))
 			}
 		}
@@ -886,6 +902,9 @@ func BuildUnifiedVideoJobSpec(
 	}
 	if spec.LastFrameURL, err = ResolveMediaAssetURL(ctx, ossService, task.Input.LastFrameKey, allowLoopbackForTest); err != nil {
 		return nil, err
+	}
+	if hasBuiltin && builtinSpec.FrameModeOmitsRatio && (spec.FirstFrameURL != "" || spec.LastFrameURL != "") {
+		spec.Ratio = ""
 	}
 	for _, k := range compactNonEmptyStrings(task.Input.InputObjectKeys) {
 		u, err := ResolveMediaAssetURL(ctx, ossService, k, allowLoopbackForTest)
@@ -1100,9 +1119,6 @@ func ExtractDraftMetaFromBillingMeta(meta map[string]any) *MediaTaskDraftMeta {
 		}
 		out = parsed
 	default:
-		return nil
-	}
-	if out == nil {
 		return nil
 	}
 	if out.UpgradedTaskID != "" {

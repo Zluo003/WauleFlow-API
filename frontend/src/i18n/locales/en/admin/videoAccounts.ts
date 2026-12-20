@@ -101,7 +101,7 @@ export default {
       },
       maitoken: {
         name: 'MaiToken',
-        description: 'MaiToken omni video protocol (/v1/videos) with native HappyWan & HappyWan Prime per-second billing',
+        description: 'MaiToken omni video protocol (/v1/videos) with native HappyWan, HappyWan Prime & Muse Video 2.0 per-second billing',
       },
       xingapi: {
         name: 'XingAPI',

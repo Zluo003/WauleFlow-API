@@ -70,6 +70,7 @@ type CatalogMediaModel struct {
 	SupportsReferenceOrder bool                                 `json:"supports_reference_order"`
 	SupportsRetake         bool                                 `json:"supports_retake"`
 	SupportsDraftMode      bool                                 `json:"supports_draft_mode,omitempty"`
+	FrameModeOmitsRatio    bool                                 `json:"frame_mode_omits_ratio,omitempty"`
 	ImageSizes             []string                             `json:"image_sizes,omitempty"`
 	ImageRatios            []string                             `json:"image_ratios,omitempty"`
 	DurationResolutionMap  []VideoDurationResolutionRule        `json:"duration_resolution_map,omitempty"`

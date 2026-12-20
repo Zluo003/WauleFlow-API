@@ -738,6 +738,7 @@ const SHORT_MODEL_LABELS: Record<string, string> = {
   'happywan-prime': 'HappyWan Prime',
   'magi-2': 'Magi-2',
   'kling-4.5-preview': 'Kling 4.5',
+  'muse-video-2.0': 'Muse 2.0',
   'seedream-5.5': 'Seedream 5.5',
   'seed-audio-1.5': 'Seed Audio 1.5'
 }

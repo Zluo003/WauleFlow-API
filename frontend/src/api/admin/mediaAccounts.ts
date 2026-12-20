@@ -42,6 +42,7 @@ export interface MediaAdminModelCatalogItem {
   supports_retake?: boolean
   supports_audio?: boolean
   supports_draft_mode?: boolean
+  frame_mode_omits_ratio?: boolean
   max_ref_images?: number
   max_ref_audios?: number
   max_ref_videos?: number
@@ -290,10 +291,10 @@ export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
     type: 'maitoken',
     modality: 'video',
     name: 'MaiToken',
-    description: 'MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan 与 HappyWan Prime 按秒计费',
+    description: 'MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan、HappyWan Prime 与 Muse Video 2.0 按秒计费',
     default_base_url: 'https://api.mai-token.com',
-    default_models: ['happywan', 'happywan-prime'],
-    recommended_models: ['happywan', 'happywan-prime']
+    default_models: ['happywan', 'happywan-prime', 'muse-video-2.0'],
+    recommended_models: ['happywan', 'happywan-prime', 'magi-2', 'muse-video-2.0']
   },
   {
     type: 'xingapi',
@@ -501,6 +502,24 @@ export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
     supports_draft_mode: true,
     pricing_summary: '480p 样片: 0.40元/秒 · 1080p 正片: 1.20元/秒',
     supported_adapters: ['maitoken_kling']
+  },
+  {
+    id: 'muse-video-2.0',
+    label: 'Muse Video 2.0',
+    modality: 'video',
+    family: 'muse',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 60,
+    resolutions: ['720p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: false,
+    supports_audio: false,
+    supports_draft_mode: false,
+    frame_mode_omits_ratio: true,
+    pricing_summary: '720p: 0.07元/秒',
+    supported_adapters: ['maitoken']
   }
 ]
 
