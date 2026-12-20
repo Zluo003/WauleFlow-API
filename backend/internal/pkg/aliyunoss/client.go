@@ -619,7 +619,12 @@ func (c *Client) HeadObjectWithOptions(ctx context.Context, endpoint, objectKey 
 		return &HeadObjectResult{Exists: false, StatusCode: resp.StatusCode}, nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("oss head object failed with status %d", resp.StatusCode)
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return nil, &OSSStatusError{
+			Operation:  "oss head object",
+			StatusCode: resp.StatusCode,
+			Body:       strings.TrimSpace(string(errBody)),
+		}
 	}
 	size, _ := strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64)
 	return &HeadObjectResult{
@@ -677,6 +682,16 @@ type initiateMultipartResultXML struct {
 
 // InitiateMultipartUpload 经服务端通道初始化 OSS 分片上传会话。
 func (c *Client) InitiateMultipartUpload(ctx context.Context, objectKey, contentType string) (string, error) {
+	return c.InitiateMultipartUploadWithOptions(ctx, c.serverEndpoint, objectKey, contentType, c.httpClient)
+}
+
+// InitiateMultipartUploadWithOptions 经指定端点与 HTTP 客户端初始化 OSS 分片上传会话。
+func (c *Client) InitiateMultipartUploadWithOptions(
+	ctx context.Context,
+	endpoint string,
+	objectKey, contentType string,
+	httpClient *http.Client,
+) (string, error) {
 	if strings.TrimSpace(contentType) == "" {
 		contentType = "application/octet-stream"
 	}
@@ -684,14 +699,18 @@ func (c *Client) InitiateMultipartUpload(ctx context.Context, objectKey, content
 		"Content-Type":           contentType,
 		"x-oss-forbid-overwrite": "true",
 	}
-	resp, err := c.doServerRequest(ctx, http.MethodPost, objectKey, map[string]string{"uploads": ""}, headers, nil)
+	resp, err := c.doEndpointRequest(ctx, endpoint, http.MethodPost, objectKey, map[string]string{"uploads": ""}, headers, nil, httpClient)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("oss initiate multipart failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", &OSSStatusError{
+			Operation:  "oss initiate multipart",
+			StatusCode: resp.StatusCode,
+			Body:       strings.TrimSpace(string(body)),
+		}
 	}
 	var parsed initiateMultipartResultXML
 	if err := xml.Unmarshal(body, &parsed); err != nil || strings.TrimSpace(parsed.UploadID) == "" {
@@ -702,6 +721,18 @@ func (c *Client) InitiateMultipartUpload(ctx context.Context, objectKey, content
 
 // UploadPart 经服务端通道上传单个分片并返回去除引号的 ETag。
 func (c *Client) UploadPart(ctx context.Context, objectKey, uploadID string, partNumber int, body []byte) (string, error) {
+	return c.UploadPartWithOptions(ctx, c.serverEndpoint, objectKey, uploadID, partNumber, body, c.httpClient)
+}
+
+// UploadPartWithOptions 经指定端点与 HTTP 客户端上传单个分片并返回去除引号的 ETag。
+func (c *Client) UploadPartWithOptions(
+	ctx context.Context,
+	endpoint string,
+	objectKey, uploadID string,
+	partNumber int,
+	body []byte,
+	httpClient *http.Client,
+) (string, error) {
 	if strings.TrimSpace(objectKey) == "" || strings.TrimSpace(uploadID) == "" {
 		return "", errors.New("object_key and upload_id are required")
 	}
@@ -711,8 +742,9 @@ func (c *Client) UploadPart(ctx context.Context, objectKey, uploadID string, par
 	if len(body) == 0 {
 		return "", errors.New("part body cannot be empty")
 	}
-	resp, err := c.doServerRequest(
+	resp, err := c.doEndpointRequest(
 		ctx,
+		endpoint,
 		http.MethodPut,
 		objectKey,
 		map[string]string{
@@ -723,6 +755,7 @@ func (c *Client) UploadPart(ctx context.Context, objectKey, uploadID string, par
 			"Content-Type": "application/octet-stream",
 		},
 		body,
+		httpClient,
 	)
 	if err != nil {
 		return "", err
@@ -730,7 +763,11 @@ func (c *Client) UploadPart(ctx context.Context, objectKey, uploadID string, par
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("oss upload part %d failed (%d): %s", partNumber, resp.StatusCode, strings.TrimSpace(string(errBody)))
+		return "", &OSSStatusError{
+			Operation:  fmt.Sprintf("oss upload part %d", partNumber),
+			StatusCode: resp.StatusCode,
+			Body:       strings.TrimSpace(string(errBody)),
+		}
 	}
 	return strings.Trim(resp.Header.Get("ETag"), "\""), nil
 }
@@ -751,6 +788,17 @@ type completeMultipartResultXML struct {
 
 // CompleteMultipartUpload 经服务端通道合并分片并完成对象落盘。
 func (c *Client) CompleteMultipartUpload(ctx context.Context, objectKey, uploadID string, parts []CompletedPart) (string, error) {
+	return c.CompleteMultipartUploadWithOptions(ctx, c.serverEndpoint, objectKey, uploadID, parts, c.httpClient)
+}
+
+// CompleteMultipartUploadWithOptions 经指定端点与 HTTP 客户端合并分片并完成对象落盘。
+func (c *Client) CompleteMultipartUploadWithOptions(
+	ctx context.Context,
+	endpoint string,
+	objectKey, uploadID string,
+	parts []CompletedPart,
+	httpClient *http.Client,
+) (string, error) {
 	if len(parts) == 0 {
 		return "", errors.New("multipart parts cannot be empty")
 	}
@@ -771,13 +819,15 @@ func (c *Client) CompleteMultipartUpload(ctx context.Context, objectKey, uploadI
 	if err != nil {
 		return "", err
 	}
-	resp, err := c.doServerRequest(
+	resp, err := c.doEndpointRequest(
 		ctx,
+		endpoint,
 		http.MethodPost,
 		objectKey,
 		map[string]string{"uploadId": uploadID},
 		map[string]string{"Content-Type": "application/xml"},
 		payload,
+		httpClient,
 	)
 	if err != nil {
 		return "", err
@@ -785,7 +835,11 @@ func (c *Client) CompleteMultipartUpload(ctx context.Context, objectKey, uploadI
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("oss complete multipart failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", &OSSStatusError{
+			Operation:  "oss complete multipart",
+			StatusCode: resp.StatusCode,
+			Body:       strings.TrimSpace(string(body)),
+		}
 	}
 	var parsed completeMultipartResultXML
 	if err := xml.Unmarshal(body, &parsed); err == nil && parsed.ETag != "" {

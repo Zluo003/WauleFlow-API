@@ -263,7 +263,7 @@
                 上传安装包 / 升级包并发布新版本
               </h3>
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                支持一键导入构建目录下的全部文件（自动解析 <code class="rounded bg-gray-100 px-1 dark:bg-dark-700">*-update.json</code> 与 <code class="rounded bg-gray-100 px-1 dark:bg-dark-700">*-checksum.json</code>）。优先浏览器直传独立 OSS，若 Bucket 未配 CORS 将自动无缝走网关分片中继。
+                支持一键导入构建目录下的全部文件（自动解析 <code class="rounded bg-gray-100 px-1 dark:bg-dark-700">*-update.json</code> 与 <code class="rounded bg-gray-100 px-1 dark:bg-dark-700">*-checksum.json</code>）。优先浏览器单文件直传独立 OSS（不分片、不依赖 ETag），若 Bucket 未配 CORS 或网络受阻将自动降级为网关 4MB 分片中继。
               </p>
             </div>
             <button
@@ -1025,8 +1025,12 @@ const uploadProgressLabel = computed(() => {
   const s = uploadProgressState.value
   if (!s) return ''
   if (s.phase === 'hashing') return '正在本地计算 SHA-256 校验值'
-  if (s.phase === 'completing') return '正在合并分片并核验 OSS 对象'
-  return s.transport === 'relay' ? '经网关分片中继写入独立 OSS' : '浏览器直传独立 OSS'
+  if (s.phase === 'completing') {
+    return s.transport === 'relay' ? '正在合并分片并核验 OSS 对象' : '正在核验独立 OSS 对象'
+  }
+  return s.transport === 'relay'
+    ? '经网关 4MB 分片中继写入独立 OSS'
+    : '浏览器单文件直传独立 OSS'
 })
 
 // ==================== Dedicated OSS Form State ====================
@@ -1166,7 +1170,7 @@ function buildOssPayload(): UpdateClientReleaseOSSConfigRequest {
       Math.floor(Number(ossForm.presign_get_expiry_seconds) || 3600)
     ),
     multipart_threshold_bytes: Math.max(
-      8 * 1024 * 1024,
+      4 * 1024 * 1024,
       Math.floor(Number(ossForm.multipart_threshold_bytes) || 16 * 1024 * 1024)
     )
   }

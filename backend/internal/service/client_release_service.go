@@ -3,11 +3,14 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/aliyunoss"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/google/uuid"
 )
 
@@ -31,10 +35,15 @@ const (
 	defaultClientReleaseObjectPrefix   = "client-releases"
 	defaultClientReleasePutExpirySec   = 1800
 	defaultClientReleaseGetExpirySec   = 3600
-	defaultClientReleaseMultipartBytes = int64(16 * 1024 * 1024) // 16 MB
-	clientReleasePartBytes             = int64(8 * 1024 * 1024)  // 8 MB（兼顾直传与网关中继低内存）
-	maxClientReleaseRelayPartBytes     = int64(32 * 1024 * 1024) // 32 MB 单片硬上限
+	defaultClientReleaseMultipartBytes = int64(16 * 1024 * 1024)       // 16 MB
+	clientReleasePartBytes             = int64(4 * 1024 * 1024)        // 4 MB（抗弱网与反代限制，兼顾中继低内存）
+	maxClientReleaseRelayPartBytes     = int64(32 * 1024 * 1024)       // 32 MB 单片硬上限
+	maxClientReleaseSinglePutBytes     = int64(5 * 1024 * 1024 * 1024) // 5 GB（阿里云 OSS 单次 PutObject 上限）
 	clientReleaseSessionTTL            = 2 * time.Hour
+
+	defaultClientReleaseUploadTimeout      = defaultPutOutputTimeout      // 180s
+	defaultClientReleaseUploadMaxRetries   = defaultPutOutputMaxRetries   // 初次 + 3 次重试 = 共 4 次尝试
+	defaultClientReleaseUploadRetryBackoff = defaultPutOutputRetryBackoff // 1s 指数退避基数
 )
 
 var (
@@ -200,12 +209,13 @@ type ClientReleaseAdminOverview struct {
 
 // InitClientReleaseUploadInput 初始化客户端安装包/升级包上传会话。
 type InitClientReleaseUploadInput struct {
-	Target    string `json:"target"`
-	Version   string `json:"version"`
-	Filename  string `json:"filename"`
-	MimeType  string `json:"mime_type"`
-	SizeBytes int64  `json:"size_bytes"`
-	SHA256    string `json:"sha256"`
+	Target     string `json:"target"`
+	Version    string `json:"version"`
+	Filename   string `json:"filename"`
+	MimeType   string `json:"mime_type"`
+	SizeBytes  int64  `json:"size_bytes"`
+	SHA256     string `json:"sha256"`
+	PreferMode string `json:"prefer_mode,omitempty"` // "" | "single" | "multipart"
 }
 
 // InitClientReleaseUploadResponse 返回直传预签名信息与网关分片中继会话 ID。
@@ -308,9 +318,11 @@ type clientReleaseUploadSession struct {
 
 // ClientReleaseService 管理客户端下载与热升级分发（使用独立 OSS Bucket 配置，绝不复用素材存储 Bucket）。
 type ClientReleaseService struct {
-	settingRepo SettingRepository
-	encryptor   SecretEncryptor
-	httpClient  *http.Client
+	settingRepo         SettingRepository
+	encryptor           SecretEncryptor
+	httpClient          *http.Client
+	customHTTPClientSet bool
+	uploadRetryBackoff  time.Duration
 
 	mu           sync.RWMutex
 	cachedCfg    *aliyunoss.Config
@@ -327,10 +339,11 @@ func NewClientReleaseService(
 	encryptor SecretEncryptor,
 ) *ClientReleaseService {
 	return &ClientReleaseService{
-		settingRepo:    settingRepo,
-		encryptor:      encryptor,
-		httpClient:     &http.Client{Timeout: 60 * time.Second},
-		uploadSessions: make(map[string]*clientReleaseUploadSession),
+		settingRepo:        settingRepo,
+		encryptor:          encryptor,
+		httpClient:         &http.Client{Timeout: 60 * time.Second},
+		uploadRetryBackoff: defaultClientReleaseUploadRetryBackoff,
+		uploadSessions:     make(map[string]*clientReleaseUploadSession),
 	}
 }
 
@@ -340,8 +353,40 @@ func (s *ClientReleaseService) SetHTTPClient(client *http.Client) {
 	}
 	s.mu.Lock()
 	s.httpClient = client
+	s.customHTTPClientSet = true
 	s.cachedClient = nil
 	s.mu.Unlock()
+}
+
+// SetUploadRetryBackoff 允许单元测试缩短客户端发版 OSS 上传重试退避间隔。
+func (s *ClientReleaseService) SetUploadRetryBackoff(backoff time.Duration) {
+	s.mu.Lock()
+	s.uploadRetryBackoff = backoff
+	s.mu.Unlock()
+}
+
+func (s *ClientReleaseService) buildUploadHTTPClient() *http.Client {
+	s.mu.RLock()
+	base := s.httpClient
+	customSet := s.customHTTPClientSet
+	s.mu.RUnlock()
+
+	timeout := defaultClientReleaseUploadTimeout
+	var transport http.RoundTripper
+	var checkRedirect func(req *http.Request, via []*http.Request) error
+	if base != nil {
+		transport = base.Transport
+		checkRedirect = base.CheckRedirect
+		// 若测试显式注入了带特定超时的自定义客户端，尊重其超时以便测试超时重试；生产默认放宽至 180s
+		if customSet && base.Timeout > 0 {
+			timeout = base.Timeout
+		}
+	}
+	return &http.Client{
+		Transport:     transport,
+		CheckRedirect: checkRedirect,
+		Timeout:       timeout,
+	}
 }
 
 func (s *ClientReleaseService) InvalidateCache() {
@@ -488,26 +533,34 @@ func (s *ClientReleaseService) decryptSecret(encrypted string) (string, error) {
 	return s.encryptor.Decrypt(enc)
 }
 
-func (s *ClientReleaseService) resolveOSSRuntime(ctx context.Context) (storedClientReleaseOSSConfig, *aliyunoss.Client, error) {
+func clientReleaseSecretDecryptError(cause error) error {
+	return infraerrors.InternalServer(
+		"CLIENT_RELEASE_OSS_SECRET_DECRYPT_FAILED",
+		"客户端专用 OSS 密钥解密失败，请重新保存 AccessKey Secret 并确认已固定 TOTP_ENCRYPTION_KEY",
+	).WithCause(cause)
+}
+
+func (s *ClientReleaseService) resolveOSSRuntime(ctx context.Context) (storedClientReleaseOSSConfig, *aliyunoss.Config, *aliyunoss.Client, error) {
 	s.mu.RLock()
-	if s.cachedStored != nil && s.cachedClient != nil && s.cachedStored.Enabled {
+	if s.cachedStored != nil && s.cachedCfg != nil && s.cachedClient != nil && s.cachedStored.Enabled {
 		storedCopy := *s.cachedStored
+		cfgCopy := *s.cachedCfg
 		client := s.cachedClient
 		s.mu.RUnlock()
-		return storedCopy, client, nil
+		return storedCopy, &cfgCopy, client, nil
 	}
 	s.mu.RUnlock()
 
 	stored, err := s.loadStoredOSSConfig(ctx)
 	if err != nil {
-		return storedClientReleaseOSSConfig{}, nil, err
+		return storedClientReleaseOSSConfig{}, nil, nil, err
 	}
 	if !stored.Enabled {
-		return stored, nil, ErrClientReleaseOSSNotConfigured
+		return stored, nil, nil, ErrClientReleaseOSSNotConfigured
 	}
 	secret, err := s.decryptSecret(stored.AccessKeySecretEncrypted)
 	if err != nil {
-		return stored, nil, fmt.Errorf("decrypt client release oss secret: %w", err)
+		return stored, nil, nil, clientReleaseSecretDecryptError(err)
 	}
 	runtimeCfg := aliyunoss.Config{
 		Enabled:                   stored.Enabled,
@@ -530,16 +583,209 @@ func (s *ClientReleaseService) resolveOSSRuntime(ctx context.Context) (storedCli
 
 	client, err := aliyunoss.NewClient(runtimeCfg, httpClient)
 	if err != nil {
-		return stored, nil, ErrClientReleaseOSSNotConfigured.WithCause(err)
+		return stored, nil, nil, ErrClientReleaseOSSNotConfigured.WithCause(err)
 	}
 
 	s.mu.Lock()
-	s.cachedCfg = &runtimeCfg
+	cfgCopy := runtimeCfg
+	s.cachedCfg = &cfgCopy
 	s.cachedClient = client
 	storedCopy := stored
 	s.cachedStored = &storedCopy
 	s.mu.Unlock()
-	return stored, client, nil
+	return stored, &runtimeCfg, client, nil
+}
+
+type ossErrorSummaryXML struct {
+	Code    string `xml:"Code"`
+	Message string `xml:"Message"`
+}
+
+func sanitizeOSSEndpointHost(endpoint string) string {
+	raw := strings.TrimSpace(endpoint)
+	if raw == "" {
+		return "unknown"
+	}
+	if parsed, err := url.Parse(raw); err == nil && parsed.Host != "" {
+		return parsed.Host
+	}
+	if idx := strings.IndexAny(raw, "?#"); idx >= 0 {
+		raw = raw[:idx]
+	}
+	return strings.TrimRight(raw, "/")
+}
+
+func isClientReleaseTimeoutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func isRetryableClientReleaseOSSError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var statusErr *aliyunoss.OSSStatusError
+	if errors.As(err, &statusErr) {
+		// 401/403 及其他确定性 4xx 不重试；408/429/5xx 可重试
+		return statusErr.StatusCode == http.StatusRequestTimeout ||
+			statusErr.StatusCode == http.StatusTooManyRequests ||
+			statusErr.StatusCode >= http.StatusInternalServerError
+	}
+	return true
+}
+
+func sanitizeClientReleaseErrorText(raw string) string {
+	clean := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	if clean == "" {
+		return ""
+	}
+	lower := strings.ToLower(clean)
+	for _, sensitive := range []string{"accesskey", "credential=", "signature=", "x-oss-signature", "authorization"} {
+		if strings.Contains(lower, sensitive) {
+			return "请检查独立 OSS 凭据、权限与网络配置"
+		}
+	}
+	runes := []rune(clean)
+	if len(runes) > 160 {
+		return string(runes[:160]) + "..."
+	}
+	return clean
+}
+
+func summarizeClientReleaseOSSBody(body string) string {
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return "上游未返回详细说明"
+	}
+	var parsed ossErrorSummaryXML
+	if err := xml.Unmarshal([]byte(trimmed), &parsed); err == nil && (strings.TrimSpace(parsed.Code) != "" || strings.TrimSpace(parsed.Message) != "") {
+		parts := make([]string, 0, 2)
+		if code := strings.TrimSpace(parsed.Code); code != "" {
+			parts = append(parts, code)
+		}
+		if msg := strings.TrimSpace(parsed.Message); msg != "" {
+			parts = append(parts, msg)
+		}
+		if summary := sanitizeClientReleaseErrorText(strings.Join(parts, ": ")); summary != "" {
+			return summary
+		}
+	}
+	if summary := sanitizeClientReleaseErrorText(trimmed); summary != "" {
+		return summary
+	}
+	return "上游返回异常响应"
+}
+
+func summarizeClientReleaseNetworkError(err error) string {
+	if err == nil {
+		return "未知网络错误"
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		if summary := sanitizeClientReleaseErrorText(urlErr.Err.Error()); summary != "" {
+			return summary
+		}
+	}
+	if summary := sanitizeClientReleaseErrorText(err.Error()); summary != "" {
+		return summary
+	}
+	return "网络请求异常"
+}
+
+func wrapClientReleaseOSSError(stageLabel, endpoint string, err error) error {
+	if err == nil {
+		return nil
+	}
+	host := sanitizeOSSEndpointHost(endpoint)
+	if isClientReleaseTimeoutError(err) {
+		return infraerrors.New(
+			http.StatusGatewayTimeout,
+			"CLIENT_RELEASE_OSS_TIMEOUT",
+			fmt.Sprintf("独立 OSS %s 超时（目标端点：%s），请检查服务器到 OSS 的网络链路或在独立 OSS 配置中开启上行传输加速后重试", stageLabel, host),
+		).WithCause(err)
+	}
+	var statusErr *aliyunoss.OSSStatusError
+	if errors.As(err, &statusErr) {
+		summary := summarizeClientReleaseOSSBody(statusErr.Body)
+		return infraerrors.New(
+			http.StatusBadGateway,
+			"CLIENT_RELEASE_OSS_UPLOAD_FAILED",
+			fmt.Sprintf("独立 OSS %s 失败（目标端点：%s，HTTP %d：%s）", stageLabel, host, statusErr.StatusCode, summary),
+		).WithCause(err)
+	}
+	return infraerrors.New(
+		http.StatusBadGateway,
+		"CLIENT_RELEASE_OSS_UPLOAD_FAILED",
+		fmt.Sprintf("独立 OSS %s 失败（目标端点：%s）：%s", stageLabel, host, summarizeClientReleaseNetworkError(err)),
+	).WithCause(err)
+}
+
+func runClientReleaseOSSWithRetry[T any](
+	ctx context.Context,
+	s *ClientReleaseService,
+	runtimeCfg *aliyunoss.Config,
+	client *aliyunoss.Client,
+	stageLabel string,
+	fn func(endpoint string, uploadClient *http.Client, attempt int) (T, error),
+) (T, error) {
+	var zero T
+	uploadClient := s.buildUploadHTTPClient()
+	primaryEP, fallbackEP := resolvePutOutputEndpoints(runtimeCfg, client)
+
+	s.mu.RLock()
+	baseBackoff := s.uploadRetryBackoff
+	s.mu.RUnlock()
+	if baseBackoff < 0 {
+		baseBackoff = defaultClientReleaseUploadRetryBackoff
+	}
+
+	var lastErr error
+	lastEP := primaryEP
+	for attempt := 0; attempt <= defaultClientReleaseUploadMaxRetries; attempt++ {
+		if attempt > 0 {
+			wait := baseBackoff * time.Duration(1<<(attempt-1))
+			if wait > 0 {
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					if lastErr != nil {
+						return zero, wrapClientReleaseOSSError(stageLabel, lastEP, lastErr)
+					}
+					return zero, wrapClientReleaseOSSError(stageLabel, lastEP, ctx.Err())
+				case <-timer.C:
+				}
+			}
+		}
+
+		targetEP := primaryEP
+		// 若优先通道前几次均失败且配置了回退端点，最后一次尝试切换双通道兜底
+		if attempt == defaultClientReleaseUploadMaxRetries && fallbackEP != "" {
+			targetEP = fallbackEP
+		}
+		lastEP = targetEP
+
+		res, err := fn(targetEP, uploadClient, attempt)
+		if err == nil {
+			return res, nil
+		}
+		lastErr = err
+
+		if !isRetryableClientReleaseOSSError(err) || ctx.Err() != nil {
+			return zero, wrapClientReleaseOSSError(stageLabel, targetEP, err)
+		}
+		if attempt < defaultClientReleaseUploadMaxRetries {
+			logger.LegacyPrintf("service.client_release", "[client-release-oss] %s attempt %d/%d failed (endpoint=%s): %v; retrying",
+				stageLabel, attempt+1, defaultClientReleaseUploadMaxRetries+1, sanitizeOSSEndpointHost(targetEP), err)
+		}
+	}
+	return zero, wrapClientReleaseOSSError(stageLabel, lastEP, lastErr)
 }
 
 // GetOSSAdminConfig 读取客户端专用 OSS 脱敏配置。
@@ -606,7 +852,7 @@ func (s *ClientReleaseService) UpdateOSSAdminConfig(ctx context.Context, input U
 		if secretToCheck == "" {
 			secretToCheck, err = s.decryptSecret(next.AccessKeySecretEncrypted)
 			if err != nil {
-				return nil, fmt.Errorf("decrypt stored secret: %w", err)
+				return nil, clientReleaseSecretDecryptError(err)
 			}
 		}
 		if _, err := aliyunoss.NewClient(aliyunoss.Config{
@@ -646,7 +892,7 @@ func (s *ClientReleaseService) TestOSSAdminConfig(ctx context.Context, input Upd
 	if plainSecret == "" && existing.AccessKeySecretEncrypted != "" {
 		plainSecret, err = s.decryptSecret(existing.AccessKeySecretEncrypted)
 		if err != nil {
-			return nil, fmt.Errorf("decrypt stored secret: %w", err)
+			return nil, clientReleaseSecretDecryptError(err)
 		}
 	}
 
@@ -849,8 +1095,12 @@ func (s *ClientReleaseService) InitUpload(ctx context.Context, input InitClientR
 	if mimeType == "" {
 		mimeType = "application/octet-stream"
 	}
+	preferMode := strings.ToLower(strings.TrimSpace(input.PreferMode))
+	if preferMode != "" && preferMode != "single" && preferMode != "multipart" {
+		return nil, clientReleaseBadRequest("prefer_mode must be single or multipart")
+	}
 
-	storedCfg, client, err := s.resolveOSSRuntime(ctx)
+	storedCfg, runtimeCfg, client, err := s.resolveOSSRuntime(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -885,10 +1135,20 @@ func (s *ClientReleaseService) InitUpload(ctx context.Context, input InitClientR
 		Accelerated: storedCfg.UplinkAccelerateEnabled,
 	}
 
-	if input.SizeBytes <= storedCfg.MultipartThresholdBytes {
+	var useSingle bool
+	switch preferMode {
+	case "single":
+		useSingle = input.SizeBytes <= maxClientReleaseSinglePutBytes
+	case "multipart":
+		useSingle = false
+	default:
+		useSingle = input.SizeBytes <= storedCfg.MultipartThresholdBytes
+	}
+
+	if useSingle {
 		presigned, signErr := client.PresignPut(objectKey, mimeType, input.SizeBytes, putExpiry)
 		if signErr != nil {
-			return nil, fmt.Errorf("presign client release put failed: %w", signErr)
+			return nil, wrapClientReleaseOSSError("签发直传地址", client.UplinkEndpoint(), signErr)
 		}
 		sess.UploadMode = "single"
 		sess.PartSize = input.SizeBytes
@@ -906,9 +1166,11 @@ func (s *ClientReleaseService) InitUpload(ctx context.Context, input InitClientR
 			partSize = ((minByMaxParts + align - 1) / align) * align
 		}
 		partCount := int(math.Ceil(float64(input.SizeBytes) / float64(partSize)))
-		uploadID, initErr := client.InitiateMultipartUpload(ctx, objectKey, mimeType)
+		uploadID, initErr := runClientReleaseOSSWithRetry(ctx, s, runtimeCfg, client, "初始化分片上传", func(endpoint string, uploadClient *http.Client, _ int) (string, error) {
+			return client.InitiateMultipartUploadWithOptions(ctx, endpoint, objectKey, mimeType, uploadClient)
+		})
 		if initErr != nil {
-			return nil, fmt.Errorf("initiate client release multipart upload failed: %w", initErr)
+			return nil, initErr
 		}
 		partURLs := make([]UploadPartSignature, 0, partCount)
 		for partNo := 1; partNo <= partCount; partNo++ {
@@ -919,7 +1181,7 @@ func (s *ClientReleaseService) InitUpload(ctx context.Context, input InitClientR
 			}
 			partPresign, signErr := client.PresignUploadPart(objectKey, uploadID, partNo, curSize, putExpiry)
 			if signErr != nil {
-				return nil, fmt.Errorf("presign client release part %d failed: %w", partNo, signErr)
+				return nil, wrapClientReleaseOSSError(fmt.Sprintf("签发第 %d 分片直传地址", partNo), client.UplinkEndpoint(), signErr)
 			}
 			partURLs = append(partURLs, UploadPartSignature{
 				PartNumber: partNo,
@@ -953,7 +1215,7 @@ func (s *ClientReleaseService) InitUpload(ctx context.Context, input InitClientR
 // RelayUploadPart 允许管理后台在 Bucket 未配置浏览器 CORS 时经网关流式分片中继写入独立 OSS（单片 <= 32MB）。
 func (s *ClientReleaseService) RelayUploadPart(ctx context.Context, sessionID string, partNumber int, body []byte) (string, error) {
 	if len(body) == 0 || int64(len(body)) > maxClientReleaseRelayPartBytes {
-		return "", clientReleaseBadRequest("upload part size must be between 1 byte and 32 MB")
+		return "", clientReleaseBadRequest("upload part size must be between 1 byte and 32 MB; for larger files please switch to multipart relay")
 	}
 	sess, err := s.getActiveUploadSession(sessionID)
 	if err != nil {
@@ -963,18 +1225,36 @@ func (s *ClientReleaseService) RelayUploadPart(ctx context.Context, sessionID st
 		return "", clientReleaseBadRequest("part_number out of range")
 	}
 
-	_, client, err := s.resolveOSSRuntime(ctx)
+	_, runtimeCfg, client, err := s.resolveOSSRuntime(ctx)
 	if err != nil {
 		return "", err
 	}
 
 	if sess.UploadMode == "single" {
+		if sess.SizeBytes > maxClientReleaseRelayPartBytes {
+			return "", clientReleaseBadRequest("single-mode relay exceeds 32 MB limit; please re-initialize upload with prefer_mode=multipart")
+		}
 		if partNumber != 1 || int64(len(body)) != sess.SizeBytes {
 			return "", clientReleaseBadRequest("single-part payload size mismatch")
 		}
-		return client.PutObject(ctx, sess.ObjectKey, sess.MimeType, body, true)
+		return runClientReleaseOSSWithRetry(ctx, s, runtimeCfg, client, "转发上传文件", func(endpoint string, uploadClient *http.Client, attempt int) (string, error) {
+			etag, putErr := client.PutObjectWithOptions(ctx, endpoint, sess.ObjectKey, sess.MimeType, body, true, uploadClient)
+			if putErr == nil {
+				return etag, nil
+			}
+			var statusErr *aliyunoss.OSSStatusError
+			if attempt > 0 && errors.As(putErr, &statusErr) && statusErr.StatusCode == http.StatusConflict {
+				if headRes, headErr := client.HeadObjectWithOptions(ctx, endpoint, sess.ObjectKey, uploadClient); headErr == nil && headRes != nil && headRes.Exists && headRes.SizeBytes == int64(len(body)) {
+					return headRes.ETag, nil
+				}
+			}
+			return "", putErr
+		})
 	}
-	return client.UploadPart(ctx, sess.ObjectKey, sess.OSSUploadID, partNumber, body)
+	stage := fmt.Sprintf("转发第 %d/%d 分片", partNumber, sess.PartCount)
+	return runClientReleaseOSSWithRetry(ctx, s, runtimeCfg, client, stage, func(endpoint string, uploadClient *http.Client, _ int) (string, error) {
+		return client.UploadPartWithOptions(ctx, endpoint, sess.ObjectKey, sess.OSSUploadID, partNumber, body, uploadClient)
+	})
 }
 
 // CompleteUpload 合并分片并经 HeadObject 校验客户端分发对象在独立 OSS Bucket 上已真实落盘。
@@ -983,7 +1263,7 @@ func (s *ClientReleaseService) CompleteUpload(ctx context.Context, sessionID str
 	if err != nil {
 		return nil, err
 	}
-	_, client, err := s.resolveOSSRuntime(ctx)
+	_, runtimeCfg, client, err := s.resolveOSSRuntime(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -992,14 +1272,28 @@ func (s *ClientReleaseService) CompleteUpload(ctx context.Context, sessionID str
 		if len(input.Parts) == 0 {
 			return nil, clientReleaseBadRequest("multipart complete requires parts list")
 		}
-		if _, err := client.CompleteMultipartUpload(ctx, sess.ObjectKey, sess.OSSUploadID, input.Parts); err != nil {
-			return nil, fmt.Errorf("complete client release multipart upload failed: %w", err)
+		if _, err := runClientReleaseOSSWithRetry(ctx, s, runtimeCfg, client, "合并分片", func(endpoint string, uploadClient *http.Client, attempt int) (string, error) {
+			etag, compErr := client.CompleteMultipartUploadWithOptions(ctx, endpoint, sess.ObjectKey, sess.OSSUploadID, input.Parts, uploadClient)
+			if compErr == nil {
+				return etag, nil
+			}
+			var statusErr *aliyunoss.OSSStatusError
+			if attempt > 0 && errors.As(compErr, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
+				if headRes, headErr := client.HeadObjectWithOptions(ctx, endpoint, sess.ObjectKey, uploadClient); headErr == nil && headRes != nil && headRes.Exists && headRes.SizeBytes == sess.SizeBytes {
+					return headRes.ETag, nil
+				}
+			}
+			return "", compErr
+		}); err != nil {
+			return nil, err
 		}
 	}
 
-	head, err := client.HeadObject(ctx, sess.ObjectKey)
+	head, err := runClientReleaseOSSWithRetry(ctx, s, runtimeCfg, client, "校验已上传对象", func(endpoint string, uploadClient *http.Client, _ int) (*aliyunoss.HeadObjectResult, error) {
+		return client.HeadObjectWithOptions(ctx, endpoint, sess.ObjectKey, uploadClient)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("verify client release object failed: %w", err)
+		return nil, err
 	}
 	if !head.Exists || head.SizeBytes != sess.SizeBytes {
 		return nil, clientReleaseObjectMissing(fmt.Sprintf("uploaded object missing or size mismatch (expected %d, got %d)", sess.SizeBytes, head.SizeBytes))
@@ -1062,6 +1356,7 @@ func inferInstallerKind(target, filename string) (string, error) {
 
 func (s *ClientReleaseService) validateAndVerifyAsset(
 	ctx context.Context,
+	runtimeCfg *aliyunoss.Config,
 	client *aliyunoss.Client,
 	requiredPrefix string,
 	asset ClientReleaseAsset,
@@ -1079,9 +1374,11 @@ func (s *ClientReleaseService) validateAndVerifyAsset(
 	if asset.SizeBytes <= 0 || !sha256HexRegex.MatchString(asset.SHA256) {
 		return asset, clientReleaseBadRequest("artifact requires positive size_bytes and 64-char sha256")
 	}
-	head, err := client.HeadObject(ctx, asset.ObjectKey)
+	head, err := runClientReleaseOSSWithRetry(ctx, s, runtimeCfg, client, fmt.Sprintf("校验产物 %s", asset.Filename), func(endpoint string, uploadClient *http.Client, _ int) (*aliyunoss.HeadObjectResult, error) {
+		return client.HeadObjectWithOptions(ctx, endpoint, asset.ObjectKey, uploadClient)
+	})
 	if err != nil {
-		return asset, fmt.Errorf("head artifact %s failed: %w", asset.Filename, err)
+		return asset, err
 	}
 	if !head.Exists || head.SizeBytes != asset.SizeBytes {
 		return asset, clientReleaseObjectMissing(fmt.Sprintf("artifact %s not found or size mismatch on OSS", asset.Filename))
@@ -1103,7 +1400,7 @@ func (s *ClientReleaseService) PublishRelease(ctx context.Context, input Publish
 		return nil, clientReleaseBadRequest("at least one of installer or updater bundle is required")
 	}
 
-	storedCfg, client, err := s.resolveOSSRuntime(ctx)
+	storedCfg, runtimeCfg, client, err := s.resolveOSSRuntime(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1115,7 +1412,7 @@ func (s *ClientReleaseService) PublishRelease(ctx context.Context, input Publish
 		if kindErr != nil {
 			return nil, kindErr
 		}
-		checked, checkErr := s.validateAndVerifyAsset(ctx, client, requiredPrefix, *input.Installer)
+		checked, checkErr := s.validateAndVerifyAsset(ctx, runtimeCfg, client, requiredPrefix, *input.Installer)
 		if checkErr != nil {
 			return nil, checkErr
 		}
@@ -1126,7 +1423,7 @@ func (s *ClientReleaseService) PublishRelease(ctx context.Context, input Publish
 	buildHash := strings.TrimSpace(input.Hash)
 	var verifiedUpdater *ClientReleaseUpdaterBundle
 	if input.Updater != nil {
-		archive, checkErr := s.validateAndVerifyAsset(ctx, client, requiredPrefix, input.Updater.Archive)
+		archive, checkErr := s.validateAndVerifyAsset(ctx, runtimeCfg, client, requiredPrefix, input.Updater.Archive)
 		if checkErr != nil {
 			return nil, checkErr
 		}
@@ -1188,7 +1485,7 @@ func (s *ClientReleaseService) PublishRelease(ctx context.Context, input Publish
 
 		verifiedPatches := make([]ClientReleaseAsset, 0, len(input.Updater.Patches))
 		for _, patchAsset := range input.Updater.Patches {
-			checkedPatch, patchErr := s.validateAndVerifyAsset(ctx, client, requiredPrefix, patchAsset)
+			checkedPatch, patchErr := s.validateAndVerifyAsset(ctx, runtimeCfg, client, requiredPrefix, patchAsset)
 			if patchErr != nil {
 				return nil, patchErr
 			}
@@ -1468,7 +1765,7 @@ func (s *ClientReleaseService) ResolveInstallerDownloadURL(ctx context.Context, 
 	if !ok {
 		return "", ErrClientReleaseNotFound
 	}
-	storedCfg, client, err := s.resolveOSSRuntime(ctx)
+	storedCfg, _, client, err := s.resolveOSSRuntime(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -1500,7 +1797,7 @@ func (s *ClientReleaseService) ResolveUpdateFile(ctx context.Context, filename s
 	if !clientReleaseFileNameRegex.MatchString(name) {
 		return nil, ErrClientReleaseNotFound
 	}
-	storedCfg, client, err := s.resolveOSSRuntime(ctx)
+	storedCfg, _, client, err := s.resolveOSSRuntime(ctx)
 	if err != nil {
 		return nil, err
 	}

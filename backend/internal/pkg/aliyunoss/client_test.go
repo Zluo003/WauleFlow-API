@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -431,4 +432,106 @@ func TestClientProbeThreeStagesAndMultipartZeroDelete(t *testing.T) {
 	// 确认 9 个独立 OSS 请求（Stage1 ListObjectsV2 + Stage1 PutObject + Stage2 PresignPut + Stage3 PresignGet + PutObject + InitMultipart + PresignUploadPart + CompleteMultipart + HeadObject）全部通过严格 V4 验签（含 UNSIGNED-PAYLOAD 铁律）！
 	require.Equal(t, 9, verifiedCalls)
 	require.Zero(t, deleteCalls)
+}
+
+func TestClientMultipartWithOptionsAndStatusError(t *testing.T) {
+	const (
+		testAK     = "LTAI5tOptAK"
+		testSK     = "OptSecretKey123456789"
+		testRegion = "oss-cn-hangzhou"
+	)
+
+	var altHits int
+	altSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if err := verifyAliyunOSSV4Request(r, body, testAK, testSK, testRegion); err != nil {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<Error><Code>SignatureDoesNotMatch</Code></Error>`))
+			return
+		}
+		altHits++
+		q := r.URL.Query()
+		switch {
+		case r.Method == http.MethodPost && q.Has("uploads"):
+			if strings.Contains(r.URL.Path, "fail-init") {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`<Error><Code>AccessDenied</Code><Message>denied</Message></Error>`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`<InitiateMultipartUploadResult><UploadId>alt-uid-1</UploadId></InitiateMultipartUploadResult>`))
+		case r.Method == http.MethodPut && q.Get("uploadId") == "alt-uid-1":
+			if q.Get("partNumber") == "2" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`<Error><Code>ServiceUnavailable</Code><Message>busy</Message></Error>`))
+				return
+			}
+			w.Header().Set("ETag", `"alt-part-1-etag"`)
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodPost && q.Get("uploadId") == "alt-uid-1":
+			if strings.Contains(r.URL.Path, "fail-complete") {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(`upstream gateway error`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`<CompleteMultipartUploadResult><ETag>"alt-final-etag"</ETag></CompleteMultipartUploadResult>`))
+		case r.Method == http.MethodHead:
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`head forbidden`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer altSrv.Close()
+
+	// 默认 serverEndpoint 指向无效地址，验证 WithOptions 确实走显式传入的 altSrv.URL 与自定义 httpClient
+	client, err := NewClient(Config{
+		Enabled:         true,
+		Region:          testRegion,
+		Bucket:          "release-bucket",
+		AccessKeyID:     testAK,
+		AccessKeySecret: testSK,
+		Endpoint:        "http://127.0.0.1:1",
+	}, &http.Client{Timeout: 50 * time.Millisecond})
+	require.NoError(t, err)
+
+	uploadID, err := client.InitiateMultipartUploadWithOptions(context.Background(), altSrv.URL, "client-releases/app.dmg", "application/octet-stream", altSrv.Client())
+	require.NoError(t, err)
+	require.Equal(t, "alt-uid-1", uploadID)
+
+	partETag, err := client.UploadPartWithOptions(context.Background(), altSrv.URL, "client-releases/app.dmg", uploadID, 1, []byte("chunk-1"), altSrv.Client())
+	require.NoError(t, err)
+	require.Equal(t, "alt-part-1-etag", partETag)
+
+	finalETag, err := client.CompleteMultipartUploadWithOptions(context.Background(), altSrv.URL, "client-releases/app.dmg", uploadID, []CompletedPart{{PartNumber: 1, ETag: partETag}}, altSrv.Client())
+	require.NoError(t, err)
+	require.Equal(t, "alt-final-etag", finalETag)
+
+	// 验证全部 4 个方法非 2xx 均返回 *OSSStatusError
+	_, err = client.InitiateMultipartUploadWithOptions(context.Background(), altSrv.URL, "client-releases/fail-init.dmg", "application/octet-stream", altSrv.Client())
+	var statusErr *OSSStatusError
+	require.True(t, errors.As(err, &statusErr))
+	require.Equal(t, http.StatusForbidden, statusErr.StatusCode)
+	require.Equal(t, "oss initiate multipart", statusErr.Operation)
+
+	_, err = client.UploadPartWithOptions(context.Background(), altSrv.URL, "client-releases/app.dmg", uploadID, 2, []byte("chunk-2"), altSrv.Client())
+	statusErr = nil
+	require.True(t, errors.As(err, &statusErr))
+	require.Equal(t, http.StatusServiceUnavailable, statusErr.StatusCode)
+	require.Equal(t, "oss upload part 2", statusErr.Operation)
+
+	_, err = client.CompleteMultipartUploadWithOptions(context.Background(), altSrv.URL, "client-releases/fail-complete.dmg", uploadID, []CompletedPart{{PartNumber: 1, ETag: partETag}}, altSrv.Client())
+	statusErr = nil
+	require.True(t, errors.As(err, &statusErr))
+	require.Equal(t, http.StatusBadGateway, statusErr.StatusCode)
+	require.Equal(t, "oss complete multipart", statusErr.Operation)
+
+	_, err = client.HeadObjectWithOptions(context.Background(), altSrv.URL, "client-releases/app.dmg", altSrv.Client())
+	statusErr = nil
+	require.True(t, errors.As(err, &statusErr))
+	require.Equal(t, http.StatusForbidden, statusErr.StatusCode)
+	require.Equal(t, "oss head object", statusErr.Operation)
+
+	require.Equal(t, 7, altHits)
 }

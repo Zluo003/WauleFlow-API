@@ -89,6 +89,7 @@ export interface InitClientReleaseUploadRequest {
   mime_type?: string
   size_bytes: number
   sha256: string
+  prefer_mode?: 'single' | 'multipart'
 }
 
 export interface ClientReleasePartSignature {
@@ -438,7 +439,8 @@ export async function initClientReleaseUpload(
 ): Promise<InitClientReleaseUploadResponse> {
   const { data } = await apiClient.post<InitClientReleaseUploadResponse>(
     '/admin/client-releases/uploads/init',
-    payload
+    payload,
+    { timeout: 5 * 60 * 1000 }
   )
   return data
 }
@@ -449,7 +451,8 @@ export async function completeClientReleaseUpload(
 ): Promise<CompleteClientReleaseUploadResponse> {
   const { data } = await apiClient.post<CompleteClientReleaseUploadResponse>(
     `/admin/client-releases/uploads/${encodeURIComponent(sessionId)}/complete`,
-    payload
+    payload,
+    { timeout: 5 * 60 * 1000 }
   )
   return data
 }
@@ -549,35 +552,127 @@ function putBlobDirect(
   })
 }
 
+const DEFAULT_RELAY_PART_SIZE = 4 * 1024 * 1024
+const RELAY_RETRY_DELAYS_MS = [1500, 3000]
+const RETRYABLE_RELAY_STATUSES = new Set([0, 408, 429, 502, 503, 504])
+
+function isRetryableRelayError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const err = error as {
+    status?: number
+    code?: string | number
+    response?: { status?: number }
+  }
+  if (err.code === 'ERR_CANCELED') return false
+  const status =
+    typeof err.status === 'number'
+      ? err.status
+      : typeof err.response?.status === 'number'
+        ? err.response.status
+        : undefined
+  if (typeof status === 'number') {
+    return RETRYABLE_RELAY_STATUSES.has(status)
+  }
+  const code = typeof err.code === 'string' ? err.code : ''
+  return code === 'ERR_NETWORK' || code === 'ECONNABORTED' || code === 'ETIMEDOUT'
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 async function putBlobViaGatewayRelay(
   sessionId: string,
   partNumber: number,
   blob: Blob,
   onProgress?: (loaded: number) => void
 ): Promise<{ etag: string }> {
-  const { data } = await apiClient.put<{ part_number: number; etag: string }>(
-    `/admin/client-releases/uploads/${encodeURIComponent(sessionId)}/parts/${partNumber}`,
-    blob,
-    {
-      timeout: 10 * 60 * 1000,
-      headers: {
-        'Content-Type': 'application/octet-stream'
-      },
-      onUploadProgress: (ev) => {
-        if (typeof ev.loaded === 'number') {
-          onProgress?.(ev.loaded)
+  const maxAttempts = RELAY_RETRY_DELAYS_MS.length + 1
+  let lastError: unknown
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const { data } = await apiClient.put<{ part_number: number; etag: string }>(
+        `/admin/client-releases/uploads/${encodeURIComponent(sessionId)}/parts/${partNumber}`,
+        blob,
+        {
+          timeout: 10 * 60 * 1000,
+          headers: {
+            'Content-Type': 'application/octet-stream'
+          },
+          onUploadProgress: (ev) => {
+            if (typeof ev.loaded === 'number') {
+              onProgress?.(ev.loaded)
+            }
+          }
         }
+      )
+      return { etag: data?.etag || '' }
+    } catch (error) {
+      lastError = error
+      if (attempt < maxAttempts && isRetryableRelayError(error)) {
+        await sleepMs(RELAY_RETRY_DELAYS_MS[attempt - 1])
+        continue
       }
+      throw error
     }
-  )
-  return { etag: data?.etag || '' }
+  }
+  throw lastError
+}
+
+async function uploadMultipartViaGatewayRelay(
+  initResp: InitClientReleaseUploadResponse,
+  file: File,
+  onProgress?: (progress: ReleaseUploadProgress) => void
+): Promise<CompleteClientReleaseUploadResponse> {
+  const partSize = initResp.part_size || DEFAULT_RELAY_PART_SIZE
+  const partCount = initResp.part_count || Math.max(1, Math.ceil(file.size / partSize))
+  const completedParts: Array<{ part_number: number; etag: string }> = []
+  let uploadedBytes = 0
+
+  onProgress?.({ phase: 'uploading', percent: 0, transport: 'relay' })
+  for (let partNumber = 1; partNumber <= partCount; partNumber++) {
+    const start = (partNumber - 1) * partSize
+    const end = Math.min(start + partSize, file.size)
+    const slice = file.slice(start, end)
+    const relayed = await putBlobViaGatewayRelay(
+      initResp.session_id,
+      partNumber,
+      slice,
+      (loaded) => {
+        onProgress?.({
+          phase: 'uploading',
+          percent: Math.min(
+            99,
+            Math.round(
+              ((uploadedBytes + Math.min(loaded, slice.size)) / Math.max(1, file.size)) * 100
+            )
+          ),
+          transport: 'relay'
+        })
+      }
+    )
+    uploadedBytes += slice.size
+    completedParts.push({ part_number: partNumber, etag: relayed.etag })
+    onProgress?.({
+      phase: 'uploading',
+      percent: Math.min(99, Math.round((uploadedBytes / Math.max(1, file.size)) * 100)),
+      transport: 'relay'
+    })
+  }
+
+  onProgress?.({ phase: 'completing', percent: 100, transport: 'relay' })
+  const completed = await completeClientReleaseUpload(initResp.session_id, {
+    parts: completedParts
+  })
+  return { ...completed, transport: 'relay' }
 }
 
 /**
  * 上传单个客户端安装包/升级产物到独立 OSS Bucket：
  * 1. 分块流式计算 SHA-256（兼容局域网非 HTTPS）；
- * 2. 优先尝试浏览器直传 OSS；若遇到 CORS、网络受限或 OSS 未暴露 ETag 响应头，自动降级为网关 8MB 分片中继写入 OSS；
- * 3. 完成分片合并并执行 HeadObject 核验。
+ * 2. 阶段 1 优先请求单文件预签名 URL 由浏览器单文件 PUT 直传 OSS（不分片、不依赖响应暴露 ETag）；
+ * 3. 阶段 2 仅当直传被 CORS 或网络拦截时降级网关中继：<= 4MB 复用当前会话单次中继，> 4MB 重新初始化为网关 4MB 分片中继（单片自带瞬时错误退避重试）；
+ * 4. 合并分片（如适用）并执行 HeadObject 核验。
  */
 export async function uploadClientReleaseArtifact(params: {
   target: ClientTarget
@@ -592,19 +687,23 @@ export async function uploadClientReleaseArtifact(params: {
     onProgress?.({ phase: 'hashing', percent: p })
   })
 
-  const initResp = await initClientReleaseUpload({
+  const baseInitPayload: InitClientReleaseUploadRequest = {
     target,
     version,
     filename: file.name,
     mime_type: file.type || 'application/octet-stream',
     size_bytes: file.size,
     sha256
+  }
+
+  const initResp = await initClientReleaseUpload({
+    ...baseInitPayload,
+    prefer_mode: 'single'
   })
 
-  let transport: 'direct' | 'relay' = 'direct'
-
   if (initResp.upload_mode === 'single') {
-    let etag = ''
+    let directSucceeded = false
+    let directEtag = ''
     onProgress?.({ phase: 'uploading', percent: 0, transport: 'direct' })
     try {
       if (!initResp.put_url) throw new Error('DIRECT_MISSING_URL')
@@ -615,9 +714,22 @@ export async function uploadClientReleaseArtifact(params: {
           transport: 'direct'
         })
       })
-      etag = res.etag
+      directEtag = res.etag
+      directSucceeded = true
     } catch {
-      transport = 'relay'
+      // 浏览器直传被 CORS 或网络拦截，降级至阶段 2 网关中继
+    }
+
+    if (directSucceeded) {
+      onProgress?.({ phase: 'completing', percent: 100, transport: 'direct' })
+      const completed = await completeClientReleaseUpload(initResp.session_id, {
+        etag: directEtag
+      })
+      return { ...completed, transport: 'direct' }
+    }
+
+    // 阶段 2：小文件（<= 4MB）直接复用当前 single 会话经网关中继
+    if (file.size <= DEFAULT_RELAY_PART_SIZE) {
       onProgress?.({ phase: 'uploading', percent: 0, transport: 'relay' })
       const relayed = await putBlobViaGatewayRelay(initResp.session_id, 1, file, (loaded) => {
         onProgress?.({
@@ -626,17 +738,40 @@ export async function uploadClientReleaseArtifact(params: {
           transport: 'relay'
         })
       })
-      etag = relayed.etag
+      onProgress?.({ phase: 'completing', percent: 100, transport: 'relay' })
+      const completed = await completeClientReleaseUpload(initResp.session_id, {
+        etag: relayed.etag
+      })
+      return { ...completed, transport: 'relay' }
     }
 
-    onProgress?.({ phase: 'completing', percent: 100, transport })
-    const completed = await completeClientReleaseUpload(initResp.session_id, { etag })
-    return { ...completed, transport }
+    // 阶段 2：超过 4MB 重新初始化网关 4MB 分片中继会话
+    const mpInit = await initClientReleaseUpload({
+      ...baseInitPayload,
+      prefer_mode: 'multipart'
+    })
+    if (mpInit.upload_mode === 'single') {
+      onProgress?.({ phase: 'uploading', percent: 0, transport: 'relay' })
+      const relayed = await putBlobViaGatewayRelay(mpInit.session_id, 1, file, (loaded) => {
+        onProgress?.({
+          phase: 'uploading',
+          percent: Math.min(99, Math.round((loaded / Math.max(1, file.size)) * 100)),
+          transport: 'relay'
+        })
+      })
+      onProgress?.({ phase: 'completing', percent: 100, transport: 'relay' })
+      const completed = await completeClientReleaseUpload(mpInit.session_id, {
+        etag: relayed.etag
+      })
+      return { ...completed, transport: 'relay' }
+    }
+    return uploadMultipartViaGatewayRelay(mpInit, file, onProgress)
   }
 
-  // Multipart upload
-  const partSize = initResp.part_size || 8 * 1024 * 1024
-  const partCount = initResp.part_count
+  // 兜底：若服务端因超大文件（> 5GB）或旧版本直接返回 multipart 会话，兼容直传分片并在受阻时切网关 4MB 分片中继
+  let transport: 'direct' | 'relay' = 'direct'
+  const partSize = initResp.part_size || DEFAULT_RELAY_PART_SIZE
+  const partCount = initResp.part_count || Math.max(1, Math.ceil(file.size / partSize))
   const partUrlMap = new Map<number, ClientReleasePartSignature>()
   for (const item of initResp.part_urls || []) {
     partUrlMap.set(item.part_number, item)
@@ -660,7 +795,9 @@ export async function uploadClientReleaseArtifact(params: {
             phase: 'uploading',
             percent: Math.min(
               99,
-              Math.round(((uploadedBytes + loaded) / Math.max(1, file.size)) * 100)
+              Math.round(
+                ((uploadedBytes + Math.min(loaded, slice.size)) / Math.max(1, file.size)) * 100
+              )
             ),
             transport: 'direct'
           })
@@ -685,7 +822,9 @@ export async function uploadClientReleaseArtifact(params: {
             phase: 'uploading',
             percent: Math.min(
               99,
-              Math.round(((uploadedBytes + loaded) / Math.max(1, file.size)) * 100)
+              Math.round(
+                ((uploadedBytes + Math.min(loaded, slice.size)) / Math.max(1, file.size)) * 100
+              )
             ),
             transport: 'relay'
           })
