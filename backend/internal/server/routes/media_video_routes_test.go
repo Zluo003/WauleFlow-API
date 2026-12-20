@@ -64,6 +64,17 @@ func (r *routeTestHoldRepo) GetBalanceHold(_ context.Context, holdID string) (*s
 func (r *routeTestHoldRepo) ListExpiredActiveHolds(_ context.Context, _ time.Time, _ int) ([]service.BalanceHoldRecord, error) {
 	return nil, nil
 }
+func (r *routeTestHoldRepo) ExtendBalanceHold(_ context.Context, holdID string, newExpiresAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if h := r.holds[holdID]; h != nil && h.Status == service.BalanceHoldStatusActive {
+		target := newExpiresAt.UTC()
+		if h.ExpiresAt.Before(target) {
+			h.ExpiresAt = target
+		}
+	}
+	return nil
+}
 
 type routeTestTaskRepo struct {
 	mu    sync.Mutex

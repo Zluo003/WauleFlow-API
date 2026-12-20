@@ -30,11 +30,12 @@ func TestMuseVideo20_CatalogAndBindings(t *testing.T) {
 		require.Equal(t, VideoBillingModePerSecond, spec.BillingMode)
 		require.Equal(t, "CNY", spec.Currency)
 		require.Equal(t, 4, spec.MinDuration)
-		require.Equal(t, 60, spec.MaxDuration)
+		require.Equal(t, 30, spec.MaxDuration)
 		require.Equal(t, 5, spec.DefaultDuration)
 		require.Equal(t, "720p", spec.DefaultResolution)
 		require.Equal(t, []string{"720p"}, spec.Resolutions)
-		require.Equal(t, standardVideoRatios, spec.Ratios)
+		require.Equal(t, []string{"16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"}, spec.Ratios)
+		require.NotContains(t, spec.Ratios, "21:9")
 		require.False(t, spec.SupportsRetake)
 		require.False(t, spec.SupportsAudio)
 		require.True(t, spec.SupportsReferenceOrder)
@@ -50,7 +51,7 @@ func TestMuseVideo20_CatalogAndBindings(t *testing.T) {
 		require.Equal(t, []string{VideoAdapterMaiToken}, spec.SupportedAdapters)
 	}
 
-	// 2. BuildCatalogMediaModel 与跨端 JSON 契约（frame_mode_omits_ratio / 4..60 / 仅 720p / 无 seed/camera_fixed / 20/5/5）
+	// 2. BuildCatalogMediaModel 与跨端 JSON 契约（frame_mode_omits_ratio / 4..30 / 仅 720p / 无 seed/camera_fixed / 20/5/5）
 	spec, ok := GetBuiltinVideoModelSpec(VideoModelMuseVideo20)
 	require.True(t, ok)
 	cm := spec.BuildCatalogMediaModel(nil)
@@ -63,10 +64,11 @@ func TestMuseVideo20_CatalogAndBindings(t *testing.T) {
 	require.Empty(t, cm.Rules, "Muse Video 2.0 must not expose task_type/camera_fixed/watermark/seed rules")
 	require.Len(t, cm.DurationResolutionMap, 1)
 	require.Equal(t, []string{"720p"}, cm.DurationResolutionMap[0].Resolution)
-	require.Equal(t, standardVideoRatios, cm.DurationResolutionMap[0].Ratio)
-	require.Len(t, cm.DurationResolutionMap[0].Duration, 57) // 4..60 inclusive
+	require.Equal(t, []string{"16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"}, cm.DurationResolutionMap[0].Ratio)
+	require.NotContains(t, cm.DurationResolutionMap[0].Ratio, "21:9")
+	require.Len(t, cm.DurationResolutionMap[0].Duration, 27) // 4..30 inclusive
 	require.Equal(t, 4, cm.DurationResolutionMap[0].Duration[0])
-	require.Equal(t, 60, cm.DurationResolutionMap[0].Duration[len(cm.DurationResolutionMap[0].Duration)-1])
+	require.Equal(t, 30, cm.DurationResolutionMap[0].Duration[len(cm.DurationResolutionMap[0].Duration)-1])
 
 	modes, ok := cm.Mode.([]any)
 	require.True(t, ok)
@@ -145,8 +147,8 @@ func TestMuseVideo20_ValidationRules(t *testing.T) {
 		require.Contains(t, err.Error(), "INVALID_RESOLUTION")
 	}
 
-	// 2. 时长：严格 4..60 整数（含 edit 下 -1 也拒）
-	for _, okDur := range []int{4, 5, 30, 60} {
+	// 2. 时长：严格 4..30 整数（含 edit 下 -1 以及 >30 如 31/60 均拒）
+	for _, okDur := range []int{4, 5, 15, 30} {
 		require.NoError(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
 			Modality: MediaModalityVideo,
 			Model:    VideoModelMuseVideo20,
@@ -154,7 +156,7 @@ func TestMuseVideo20_ValidationRules(t *testing.T) {
 			Params:   map[string]any{"resolution": "720p", "duration": okDur},
 		}, false), "duration=%d should pass", okDur)
 	}
-	for _, badDur := range []int{-1, 0, 3, 61} {
+	for _, badDur := range []int{-1, 0, 3, 31, 60} {
 		err := ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
 			Modality: MediaModalityVideo,
 			Model:    VideoModelMuseVideo20,
@@ -174,8 +176,8 @@ func TestMuseVideo20_ValidationRules(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "INVALID_DURATION")
 
-	// 3. 画幅：非首尾帧支持 7 比例与 auto，拒绝非法比例；首尾帧模式允许旧客户端遗留 ratio 且不报错，规范化时清空
-	for _, okRatio := range []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive", "auto"} {
+	// 3. 画幅：非首尾帧支持 6 比例（不含 21:9）与 auto，拒绝 21:9 及非法比例；不影响其他模型 21:9；首尾帧模式允许旧客户端遗留 ratio 且不报错，规范化时清空
+	for _, okRatio := range []string{"16:9", "9:16", "1:1", "4:3", "3:4", "adaptive", "auto"} {
 		require.NoError(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
 			Modality: MediaModalityVideo,
 			Model:    VideoModelMuseVideo20,
@@ -183,14 +185,38 @@ func TestMuseVideo20_ValidationRules(t *testing.T) {
 			Params:   map[string]any{"resolution": "720p", "ratio": okRatio},
 		}, false), "ratio=%s should pass", okRatio)
 	}
-	err = ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
-		Modality: MediaModalityVideo,
-		Model:    VideoModelMuseVideo20,
-		Input:    MediaTaskInput{Prompt: "bad ratio"},
-		Params:   map[string]any{"resolution": "720p", "ratio": "4:5"},
-	}, false)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "INVALID_RATIO")
+	for _, badRatio := range []string{"21:9", "4:5"} {
+		err = ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+			Modality: MediaModalityVideo,
+			Model:    VideoModelMuseVideo20,
+			Input:    MediaTaskInput{Prompt: "bad ratio"},
+			Params:   map[string]any{"resolution": "720p", "ratio": badRatio},
+		}, false)
+		require.Error(t, err, "muse-video-2.0 must reject ratio %s", badRatio)
+		require.Contains(t, err.Error(), "INVALID_RATIO")
+
+		errAspect := ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+			Modality: MediaModalityVideo,
+			Model:    VideoModelMuseVideo20,
+			Input:    MediaTaskInput{Prompt: "bad aspect_ratio"},
+			Params:   map[string]any{"resolution": "720p", "aspect_ratio": badRatio},
+		}, false)
+		require.Error(t, errAspect, "muse-video-2.0 must reject aspect_ratio %s", badRatio)
+		require.Contains(t, errAspect.Error(), "INVALID_RATIO")
+	}
+	// 其他模型（Seedance / HappyWan / Kling）继续支持 21:9
+	for _, otherModel := range []string{VideoModelSeedance26, VideoModelHappyWan, VideoModelKling45Preview} {
+		res := "720p"
+		if otherModel == VideoModelKling45Preview {
+			res = "1080p"
+		}
+		require.NoError(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+			Modality: MediaModalityVideo,
+			Model:    otherModel,
+			Input:    MediaTaskInput{Prompt: "other model 21:9"},
+			Params:   map[string]any{"resolution": res, "ratio": "21:9"},
+		}, false), "%s must keep 21:9 support", otherModel)
+	}
 
 	frameReq := CreateMediaTaskRequest{
 		Modality: MediaModalityVideo,
@@ -314,7 +340,7 @@ func TestMuseVideo20_ValidationRules(t *testing.T) {
 	require.Equal(t, []string{audKey}, converted.Input.AudiosKeys)
 }
 
-func TestMuseVideo20_SubmitPayloads_TextRefFramesAnd60s(t *testing.T) {
+func TestMuseVideo20_SubmitPayloads_TextRefFramesAnd30s(t *testing.T) {
 	var captured []map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/v1/videos" {
@@ -417,19 +443,30 @@ func TestMuseVideo20_SubmitPayloads_TextRefFramesAnd60s(t *testing.T) {
 	_, hasContent = b2["content"]
 	require.False(t, hasContent)
 
-	// 4. 60 秒超长视频（绝不被 HappyWan 的 45 秒上限截断）与边界钳位（<=0 -> 5, 2 -> 4, 90 -> 60; 非法 ratio -> 16:9）
+	// 4. 30 秒上限与边界钳位（<=0 -> 5, 2 -> 4, 30 -> 30, 31/60/90 -> 30; 21:9 及非法 ratio -> 16:9）
+	require.Equal(t, "16:9", resolveMuseRatio("21:9"))
+	body219 := buildMuseSubmitBody(&UnifiedVideoJobSpec{
+		LogicalModel:     VideoModelMuseVideo20,
+		UpstreamModel:    VideoModelMuseVideo20,
+		TranslatedPrompt: "21:9 fallback",
+		Resolution:       "720p",
+		Ratio:            "21:9",
+		Duration:         5,
+	})
+	require.Equal(t, "16:9", body219["ratio"], "Muse submit body must never send 21:9 and should fallback to 16:9")
+
 	_, err = adapter.Submit(context.Background(), creds, &UnifiedVideoJobSpec{
 		LogicalModel:     VideoModelMuseVideo20,
 		UpstreamModel:    VideoModelMuseVideo20,
-		TranslatedPrompt: "60s epic montage",
+		TranslatedPrompt: "30s epic montage",
 		Resolution:       "720p",
-		Ratio:            "invalid-ratio",
-		Duration:         60,
+		Ratio:            "21:9",
+		Duration:         30,
 	})
 	require.NoError(t, err)
 	require.Len(t, captured, 4)
-	require.Equal(t, float64(60), captured[3]["duration"], "Muse must preserve 60s duration without 45s clamp")
-	require.Equal(t, "16:9", captured[3]["ratio"])
+	require.Equal(t, float64(30), captured[3]["duration"], "Muse must preserve 30s duration")
+	require.Equal(t, "16:9", captured[3]["ratio"], "Muse submit must fallback 21:9 to 16:9")
 
 	_, err = adapter.Submit(context.Background(), creds, &UnifiedVideoJobSpec{
 		LogicalModel:     VideoModelMuseVideo20,
@@ -443,11 +480,22 @@ func TestMuseVideo20_SubmitPayloads_TextRefFramesAnd60s(t *testing.T) {
 	_, err = adapter.Submit(context.Background(), creds, &UnifiedVideoJobSpec{
 		LogicalModel:     VideoModelMuseVideo20,
 		UpstreamModel:    VideoModelMuseVideo20,
-		TranslatedPrompt: "clamp upper",
-		Duration:         90,
+		TranslatedPrompt: "clamp lower",
+		Duration:         2,
 	})
 	require.NoError(t, err)
-	require.Equal(t, float64(60), captured[5]["duration"])
+	require.Equal(t, float64(4), captured[5]["duration"])
+
+	_, err = adapter.Submit(context.Background(), creds, &UnifiedVideoJobSpec{
+		LogicalModel:     VideoModelMuseVideo20,
+		UpstreamModel:    VideoModelMuseVideo20,
+		TranslatedPrompt: "clamp upper",
+		Duration:         60,
+	})
+	require.NoError(t, err)
+	require.Equal(t, float64(30), captured[6]["duration"])
+	require.Equal(t, 30, resolveMuseDuration(&UnifiedVideoJobSpec{Duration: 31}))
+	require.Equal(t, 30, resolveMuseDuration(&UnifiedVideoJobSpec{Duration: 90}))
 
 	// 5. 拒绝 asset:// 且不触发上游 HTTP
 	before := len(captured)
@@ -536,9 +584,9 @@ func TestMuseVideo20_PricingAndEndToEndSettlement(t *testing.T) {
 	require.InDelta(t, 0.35, q5.EstimatedCost, 1e-6)
 	require.Equal(t, 5, u5.BillingSeconds)
 
-	q60, u60 := CalculateBuiltinVideoQuote(spec, "720p", 60, false, nil, 1.0, nil)
-	require.InDelta(t, 4.20, q60.EstimatedCost, 1e-6)
-	require.Equal(t, 60, u60.BillingSeconds)
+	q30, u30 := CalculateBuiltinVideoQuote(spec, "720p", 30, false, nil, 1.0, nil)
+	require.InDelta(t, 2.10, q30.EstimatedCost, 1e-6)
+	require.Equal(t, 30, u30.BillingSeconds)
 
 	// 10 秒输出 + 12 秒参考视频 -> 仅按输出 10 秒 * 0.07 = 0.70 元
 	qRef, uRef := CalculateBuiltinVideoQuote(spec, "720p", 10, true, []float64{12.0}, 1.0, nil)

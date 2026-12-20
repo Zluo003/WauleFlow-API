@@ -805,7 +805,7 @@ func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 			dur, explicit = optionalIntFromParams(req.Params, "seconds")
 		}
 		if explicit {
-			// edit 模式允许传 <=0（如 -1），由不同模型适配器自动翻译；Muse 系列严格校验 4..60 整数
+			// edit 模式允许传 <=0（如 -1），由不同模型适配器自动翻译；Muse 系列严格校验 4..30 整数
 			if dur > 0 && (dur < spec.MinDuration || dur > spec.MaxDuration) {
 				return infraerrors.BadRequest("INVALID_DURATION", fmt.Sprintf("duration must be between %d and %d seconds for model %s", spec.MinDuration, spec.MaxDuration, spec.ID))
 			}

@@ -163,7 +163,7 @@ func (a *XingAPIVideoAdapter) Poll(ctx context.Context, creds VideoAccountCreden
 			TransientRetry: true,
 		}, nil
 	}
-	if status == http.StatusTooManyRequests || status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout || status >= 500 {
+	if status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout || status >= 500 {
 		return &MediaProviderPollResult{
 			Status:            MediaTaskStatusRunning,
 			TransientRetry:    true,
@@ -263,6 +263,17 @@ func (a *XingAPIVideoAdapter) Poll(ctx context.Context, creds VideoAccountCreden
 			videoAsString(task["message"]),
 			videoAsString(task["error_message"]),
 			"upstream task failed",
+		)
+	case "timeout", "timed_out":
+		res.Status = MediaTaskStatusFailed
+		errObj := videoAsMap(task["error"])
+		res.ErrorCode = firstNonEmpty(videoAsString(errObj["code"]), videoAsString(task["code"]), "UPSTREAM_TIMEOUT")
+		res.ErrorMessage = firstNonEmpty(
+			videoAsString(errObj["message"]),
+			videoAsString(task["error"]),
+			videoAsString(task["message"]),
+			videoAsString(task["error_message"]),
+			"upstream task timed out",
 		)
 	case "cancelled", "canceled", "expired":
 		res.Status = MediaTaskStatusCancelled

@@ -314,6 +314,22 @@ func (r *balanceHoldRepository) getByUserAndIdempotencyKey(ctx context.Context, 
 	return r.scanHoldRow(r.db.QueryRowContext(ctx, selectBalanceHoldColumns+` WHERE user_id = $1 AND idempotency_key = $2`, userID, idemKey))
 }
 
+const balanceHoldExtendThrottleWindow = 5 * time.Minute
+
+func (r *balanceHoldRepository) ExtendBalanceHold(ctx context.Context, holdID string, newExpiresAt time.Time) error {
+	if r == nil || r.db == nil || holdID == "" || newExpiresAt.IsZero() {
+		return nil
+	}
+	target := newExpiresAt.UTC()
+	threshold := target.Add(-balanceHoldExtendThrottleWindow)
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE balance_holds
+		SET expires_at = $2, updated_at = NOW()
+		WHERE hold_id = $1 AND status = 'active' AND expires_at < $3
+	`, holdID, target, threshold)
+	return err
+}
+
 func (r *balanceHoldRepository) ListExpiredActiveHolds(ctx context.Context, now time.Time, limit int) ([]service.BalanceHoldRecord, error) {
 	if r == nil || r.db == nil {
 		return nil, nil

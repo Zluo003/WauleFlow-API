@@ -110,6 +110,7 @@ var (
 	standardVideoRatios   = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"}
 	noAdaptiveVideoRatios = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}
 	klingVideoRatios      = []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}
+	museVideoRatios       = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"}
 
 	builtinVideoAdapters = []VideoAdapterCatalogItem{
 		{
@@ -543,15 +544,15 @@ var (
 			ID:                        VideoModelMuseVideo20,
 			Label:                     "Muse Video 2.0",
 			Family:                    "muse",
-			Description:               "720p 超长视频与多模态参考模型，支持 4-60 秒输出（原生至 30 秒，超过 30 秒自动智能体拼接）、最多 30 个参考素材（20 图/5 视频/5 音频）与首尾帧过渡",
+			Description:               "720p 多模态参考视频模型，支持 4-30 秒直出、最多 30 个参考素材（20 图/5 视频/5 音频）与首尾帧过渡",
 			BillingMode:               VideoBillingModePerSecond,
 			Currency:                  "CNY",
 			MinDuration:               4,
-			MaxDuration:               60,
+			MaxDuration:               30,
 			DefaultDuration:           5,
 			DefaultResolution:         "720p",
 			Resolutions:               []string{"720p"},
-			Ratios:                    standardVideoRatios,
+			Ratios:                    museVideoRatios,
 			SupportsRetake:            false,
 			SupportsAudio:             false,
 			SupportsReferenceOrder:    true,

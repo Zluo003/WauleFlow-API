@@ -241,7 +241,7 @@ func (a *MaiTokenKlingVideoAdapter) Poll(ctx context.Context, creds VideoAccount
 		}
 		return nil, err
 	}
-	if status == http.StatusTooManyRequests || status >= 500 {
+	if status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 {
 		return &MediaProviderPollResult{
 			Status:            MediaTaskStatusRunning,
 			TransientRetry:    true,
@@ -342,6 +342,16 @@ func (a *MaiTokenKlingVideoAdapter) Poll(ctx context.Context, creds VideoAccount
 			videoAsString(parsed["error"]),
 			videoAsString(parsed["message"]),
 			"upstream task failed",
+		)
+	case "timeout", "timed_out":
+		res.Status = MediaTaskStatusFailed
+		errObj := videoAsMap(parsed["error"])
+		res.ErrorCode = firstNonEmpty(videoAsString(errObj["code"]), videoAsString(parsed["code"]), "UPSTREAM_TIMEOUT")
+		res.ErrorMessage = firstNonEmpty(
+			videoAsString(errObj["message"]),
+			videoAsString(parsed["error"]),
+			videoAsString(parsed["message"]),
+			"upstream task timed out",
 		)
 	case "cancelled", "canceled", "expired":
 		res.Status = MediaTaskStatusCancelled

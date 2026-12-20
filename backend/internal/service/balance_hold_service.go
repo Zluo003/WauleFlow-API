@@ -16,6 +16,9 @@ const (
 	BalanceHoldStatusExpired  = "expired"
 
 	DefaultBalanceHoldTTL = 30 * time.Minute
+	VideoBalanceHoldTTL   = 2 * time.Hour
+
+	balanceHoldExtendMinDelta = 5 * time.Minute
 )
 
 var (
@@ -74,6 +77,7 @@ type BalanceHoldRepository interface {
 	ReleaseBalanceHold(ctx context.Context, holdID string, targetStatus string) (*BalanceHoldSettlementResult, error)
 	GetBalanceHold(ctx context.Context, holdID string) (*BalanceHoldRecord, error)
 	ListExpiredActiveHolds(ctx context.Context, now time.Time, limit int) ([]BalanceHoldRecord, error)
+	ExtendBalanceHold(ctx context.Context, holdID string, newExpiresAt time.Time) error
 }
 
 // BalanceHoldService 编排个人/团队主账号/团队成员通用三段式预冻结、结算与释放，并同步失效余额缓存。
@@ -81,6 +85,7 @@ type BalanceHoldService struct {
 	repo         BalanceHoldRepository
 	billingCache *BillingCacheService
 	teamService  *TeamService
+	nowFunc      func() time.Time
 }
 
 func NewBalanceHoldService(
@@ -128,7 +133,7 @@ func (s *BalanceHoldService) ReserveBalanceHold(ctx context.Context, input Reser
 		IdempotencyKey: idemKey,
 		HoldAmount:     holdAmount,
 		Status:         BalanceHoldStatusActive,
-		ExpiresAt:      time.Now().UTC().Add(ttl),
+		ExpiresAt:      s.nowUTC().Add(ttl),
 		Metadata:       input.Metadata,
 	}
 
@@ -191,6 +196,25 @@ func (s *BalanceHoldService) ListExpiredActiveHolds(ctx context.Context, now tim
 		limit = 100
 	}
 	return s.repo.ListExpiredActiveHolds(ctx, now, limit)
+}
+
+// ExtendBalanceHold 顺延活跃冻结记录的有效期（用于长耗时视频任务收到上游存活响应时的心跳续期）。
+func (s *BalanceHoldService) ExtendBalanceHold(ctx context.Context, holdID string, newExpiresAt time.Time) error {
+	if s == nil || s.repo == nil {
+		return nil
+	}
+	id := strings.TrimSpace(holdID)
+	if id == "" || newExpiresAt.IsZero() {
+		return nil
+	}
+	return s.repo.ExtendBalanceHold(ctx, id, newExpiresAt.UTC())
+}
+
+func (s *BalanceHoldService) nowUTC() time.Time {
+	if s != nil && s.nowFunc != nil {
+		return s.nowFunc().UTC()
+	}
+	return time.Now().UTC()
 }
 
 func (s *BalanceHoldService) invalidateAfterChange(ctx context.Context, hold *BalanceHoldRecord) {

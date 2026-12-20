@@ -16,6 +16,7 @@ import (
 
 const (
 	maxUpstreamErrorBodyBytes = 8 * 1024
+	videoDownloadTimeout      = 10 * time.Minute
 )
 
 // VideoAccountCredentials 封装解密后的上游视频供应商访问凭证（绝不落日志、绝不出响应）。
@@ -65,7 +66,7 @@ func newVideoDownloadHTTPClient(base *http.Client) *http.Client {
 	}
 	return &http.Client{
 		Transport: transport,
-		Timeout:   10 * time.Minute,
+		Timeout:   videoDownloadTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
@@ -121,7 +122,13 @@ func downloadVideoBinary(ctx context.Context, baseClient *http.Client, targetURL
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, "", err
+		return nil, "", &UpstreamVideoError{
+			HTTPStatus:     http.StatusBadGateway,
+			Code:           "UPSTREAM_DOWNLOAD_READ_ERROR",
+			Message:        err.Error(),
+			ShouldFailover: false,
+			Transient:      true,
+		}
 	}
 	if len(data) == 0 {
 		return nil, "", errors.New("downloaded video response body is empty")
@@ -229,6 +236,9 @@ func classifyUpstreamHTTPError(status int, header http.Header, body []byte) *Ups
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusPaymentRequired || status == http.StatusForbidden:
 		upErr.ShouldFailover = true
+	case status == http.StatusRequestTimeout:
+		upErr.ShouldFailover = true
+		upErr.Transient = true
 	case status == http.StatusTooManyRequests:
 		upErr.ShouldFailover = true
 		upErr.ShouldCooldown = true

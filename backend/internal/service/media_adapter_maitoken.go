@@ -13,7 +13,7 @@ import (
 
 // MaiTokenVideoAdapter 适配 MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan / HappyWan Prime（content[] 协议）与 Muse Video 2.0（扁平协议）。
 // HappyWan 铁律：纯 content[] 提交（绝不混发顶层 referenceImages）、绝不发 draft、绝不发 duration=-1、无参考视频绝不发 adaptive。
-// Muse Video 2.0 铁律：扁平 prompt/duration(4..60)/resolution(720p) 提交，首尾帧使用 first_image/last_image 且严禁发 ratio，多参考使用 referenceImages/referenceVideos/referenceAudios。
+// Muse Video 2.0 铁律：扁平 prompt/duration(4..30)/resolution(720p) 提交，首尾帧使用 first_image/last_image 且严禁发 ratio，多参考使用 referenceImages/referenceVideos/referenceAudios。
 type MaiTokenVideoAdapter struct {
 	httpClient *http.Client
 }
@@ -184,8 +184,8 @@ func resolveMuseDuration(spec *UnifiedVideoJobSpec) int {
 	if dur < 4 {
 		dur = 4
 	}
-	if dur > 60 {
-		dur = 60
+	if dur > 30 {
+		dur = 30
 	}
 	return dur
 }
@@ -195,7 +195,7 @@ func resolveMuseRatio(raw string) string {
 	if r == "auto" {
 		return "adaptive"
 	}
-	if r != "" && videoStringsContainsIgnoreCase(standardVideoRatios, r) {
+	if r != "" && videoStringsContainsIgnoreCase(museVideoRatios, r) {
 		return r
 	}
 	return "16:9"
@@ -248,7 +248,7 @@ func (a *MaiTokenVideoAdapter) Poll(ctx context.Context, creds VideoAccountCrede
 		}
 		return nil, err
 	}
-	if status == http.StatusTooManyRequests || status >= 500 {
+	if status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 {
 		return &MediaProviderPollResult{
 			Status:            MediaTaskStatusRunning,
 			TransientRetry:    true,
@@ -282,7 +282,7 @@ func (a *MaiTokenVideoAdapter) Poll(ctx context.Context, creds VideoAccountCrede
 	switch rawStatus {
 	case "queued", "pending", "submitted":
 		res.Status = MediaTaskStatusQueued
-	case "in_progress", "processing", "running":
+	case "in_progress", "processing", "running", "stitching", "merging", "rendering", "preparing":
 		res.Status = MediaTaskStatusRunning
 	case "completed", "succeeded", "success", "done", "finished":
 		res.Status = MediaTaskStatusSucceeded
@@ -338,6 +338,16 @@ func (a *MaiTokenVideoAdapter) Poll(ctx context.Context, creds VideoAccountCrede
 			videoAsString(parsed["error"]),
 			videoAsString(parsed["message"]),
 			"upstream task failed",
+		)
+	case "timeout", "timed_out":
+		res.Status = MediaTaskStatusFailed
+		errObj := videoAsMap(parsed["error"])
+		res.ErrorCode = firstNonEmpty(videoAsString(errObj["code"]), videoAsString(parsed["code"]), "UPSTREAM_TIMEOUT")
+		res.ErrorMessage = firstNonEmpty(
+			videoAsString(errObj["message"]),
+			videoAsString(parsed["error"]),
+			videoAsString(parsed["message"]),
+			"upstream task timed out",
 		)
 	case "cancelled", "canceled", "expired":
 		res.Status = MediaTaskStatusCancelled

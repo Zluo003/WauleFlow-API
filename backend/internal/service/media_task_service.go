@@ -172,18 +172,20 @@ type MediaUsageLogInput struct {
 
 // MediaTaskService 负责多模态脱敏目录、报价、异步任务编排、Webhook/轮询状态机、音频端点与预冻结结算。
 type MediaTaskService struct {
-	repo              MediaTaskRepository
-	queue             MediaTaskQueue
-	usageRecorder     MediaUsageRecorder
-	holdService       *BalanceHoldService
-	ossService        *OSSStorageService
-	registry          *MediaProviderRegistry
-	accountRepo       AccountRepository
-	groupRepo         GroupRepository
-	mediaAccountSvc   *MediaAccountService
-	yingzoPricingSvc  *YingzoPricingService
-	httpClient        *http.Client
-	allowLoopbackURLs bool
+	repo               MediaTaskRepository
+	queue              MediaTaskQueue
+	usageRecorder      MediaUsageRecorder
+	holdService        *BalanceHoldService
+	ossService         *OSSStorageService
+	registry           *MediaProviderRegistry
+	accountRepo        AccountRepository
+	groupRepo          GroupRepository
+	mediaAccountSvc    *MediaAccountService
+	yingzoPricingSvc   *YingzoPricingService
+	httpClient         *http.Client
+	downloadHTTPClient *http.Client
+	nowFunc            func() time.Time
+	allowLoopbackURLs  bool
 
 	workerStopOnce sync.Once
 	workerCancel   context.CancelFunc
@@ -202,15 +204,17 @@ func NewMediaTaskService(
 	if registry == nil {
 		registry = NewMediaProviderRegistry()
 	}
+	baseHTTPClient := &http.Client{Timeout: 60 * time.Second}
 	return &MediaTaskService{
-		repo:          repo,
-		queue:         queue,
-		usageRecorder: usageRecorder,
-		holdService:   holdService,
-		ossService:    ossService,
-		registry:      registry,
-		accountRepo:   accountRepo,
-		httpClient:    &http.Client{Timeout: 60 * time.Second},
+		repo:               repo,
+		queue:              queue,
+		usageRecorder:      usageRecorder,
+		holdService:        holdService,
+		ossService:         ossService,
+		registry:           registry,
+		accountRepo:        accountRepo,
+		httpClient:         baseHTTPClient,
+		downloadHTTPClient: newVideoDownloadHTTPClient(baseHTTPClient),
 	}
 }
 
@@ -290,12 +294,47 @@ func formatCatalogCNYPerM(v float64) string {
 	return "¥" + s
 }
 
-// SetHTTPClient 允许测试替换下载/外部请求的 HTTP Client。
+// SetHTTPClient 允许测试替换下载/外部请求的 HTTP Client（同时刷新视频长超时下载客户端的 Transport）。
 func (s *MediaTaskService) SetHTTPClient(client *http.Client) {
 	if s == nil || client == nil {
 		return
 	}
 	s.httpClient = client
+	s.downloadHTTPClient = newVideoDownloadHTTPClient(client)
+}
+
+func (s *MediaTaskService) videoDownloadClient() *http.Client {
+	if s != nil && s.downloadHTTPClient != nil {
+		return s.downloadHTTPClient
+	}
+	if s != nil && s.httpClient != nil {
+		return newVideoDownloadHTTPClient(s.httpClient)
+	}
+	return newVideoDownloadHTTPClient(nil)
+}
+
+func (s *MediaTaskService) nowUTC() time.Time {
+	if s != nil && s.nowFunc != nil {
+		return s.nowFunc().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func balanceHoldTTLForModality(modality string) time.Duration {
+	if strings.EqualFold(strings.TrimSpace(modality), MediaModalityVideo) {
+		return VideoBalanceHoldTTL
+	}
+	return DefaultBalanceHoldTTL
+}
+
+func (s *MediaTaskService) renewVideoHoldLease(ctx context.Context, task *MediaTaskRecord) {
+	if s == nil || s.holdService == nil || task == nil {
+		return
+	}
+	if task.Modality != MediaModalityVideo || strings.TrimSpace(task.HoldID) == "" {
+		return
+	}
+	_ = s.holdService.ExtendBalanceHold(ctx, task.HoldID, s.nowUTC().Add(VideoBalanceHoldTTL))
 }
 
 // SetAllowLoopbackURLsForTest 仅用于单元测试允许 httptest.Server 的 127.0.0.1 媒体直链。
@@ -1183,7 +1222,7 @@ func (s *MediaTaskService) CreateTask(
 		BizID:          taskID,
 		IdempotencyKey: "media:" + idemKey,
 		HoldAmount:     holdAmount,
-		TTL:            DefaultBalanceHoldTTL,
+		TTL:            balanceHoldTTLForModality(modality),
 		Metadata: map[string]any{
 			"task_id":  taskID,
 			"modality": modality,
@@ -1847,6 +1886,8 @@ func (s *MediaTaskService) pollVideoTaskViaLockedAccount(ctx context.Context, ta
 
 	switch poll.Status {
 	case MediaTaskStatusSucceeded:
+		// 即将下载并转存大体积成片前顺延一次冻结有效期，防止下载中途撞上超时巡检
+		s.renewVideoHoldLease(ctx, task)
 		blobs, dlErr := s.fetchVideoOutputsForPersistence(ctx, task, acc, creds, adapter, poll)
 		if dlErr != nil {
 			var upErr *UpstreamVideoError
@@ -1859,11 +1900,21 @@ func (s *MediaTaskService) pollVideoTaskViaLockedAccount(ctx context.Context, ta
 		s.applyCompletedVideoDraftAndExtraMeta(task, poll)
 		return s.persistOutputsAndSettle(ctx, task, blobs, actualCost)
 	case MediaTaskStatusFailed:
-		return s.failTaskAndRelease(ctx, task, "VIDEO_GENERATION_FAILED", sanitizePublicErrorText(poll.ErrorMessage, "video generation failed"))
-	case MediaTaskStatusCancelled:
-		now := time.Now().UTC()
+		return s.failTaskAndRelease(ctx, task, firstNonEmpty(poll.ErrorCode, "VIDEO_GENERATION_FAILED"), sanitizePublicErrorText(poll.ErrorMessage, "video generation failed"))
+	case MediaTaskStatusCancelled, MediaTaskStatusExpired:
+		now := s.nowUTC()
 		from := task.Status
-		task.Status = MediaTaskStatusCancelled
+		finalStatus := MediaTaskStatusCancelled
+		eventType := "cancelled"
+		errCode := "TASK_CANCELLED"
+		refundMsg := "上游任务已取消，预扣费用已全额退还"
+		if poll.Status == MediaTaskStatusExpired {
+			finalStatus = MediaTaskStatusExpired
+			eventType = "expired"
+			errCode = "UPSTREAM_EXPIRED"
+			refundMsg = "上游任务已超时过期，预扣费用已全额退还"
+		}
+		task.Status = finalStatus
 		task.CompletedAt = &now
 		task.NextPollAt = nil
 		if err := s.repo.UpdateTaskState(ctx, task); err != nil {
@@ -1871,24 +1922,30 @@ func (s *MediaTaskService) pollVideoTaskViaLockedAccount(ctx context.Context, ta
 		}
 		_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
 			TaskID:     task.TaskID,
-			EventType:  "cancelled",
+			EventType:  eventType,
 			FromStatus: from,
-			ToStatus:   MediaTaskStatusCancelled,
-			Message:    "upstream task cancelled",
+			ToStatus:   finalStatus,
+			Message:    firstNonEmpty(poll.ErrorMessage, "upstream task "+eventType),
 		})
 		if task.HoldID != "" {
-			_, _ = s.holdService.ReleaseBalanceHold(ctx, task.HoldID, BalanceHoldStatusReleased)
+			holdTarget := BalanceHoldStatusReleased
+			if finalStatus == MediaTaskStatusExpired {
+				holdTarget = BalanceHoldStatusExpired
+			}
+			_, _ = s.holdService.ReleaseBalanceHold(ctx, task.HoldID, holdTarget)
 		}
 		s.releaseDraftUpgradeLock(ctx, task)
-		s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusCancelled, "TASK_CANCELLED", "上游任务已取消，预扣费用已全额退还")
+		s.recordTaskRefundedUsage(ctx, task, finalStatus, errCode, refundMsg)
 		return nil
 	default:
-		nextPoll := time.Now().UTC().Add(5 * time.Second)
+		nextPoll := s.nowUTC().Add(5 * time.Second)
 		task.Status = MediaTaskStatusRunning
+		task.RetryCount = 0
 		if poll.Progress > task.Progress && poll.Progress <= 99 {
 			task.Progress = poll.Progress
 		}
 		task.NextPollAt = &nextPoll
+		s.renewVideoHoldLease(ctx, task)
 		return s.repo.UpdateTaskState(ctx, task)
 	}
 }
@@ -1900,7 +1957,7 @@ func (s *MediaTaskService) schedulePollBackoff(ctx context.Context, task *MediaT
 	if retryAfter > waitSec {
 		waitSec = retryAfter
 	}
-	nextPoll := time.Now().UTC().Add(time.Duration(waitSec) * time.Second)
+	nextPoll := s.nowUTC().Add(time.Duration(waitSec) * time.Second)
 	task.NextPollAt = &nextPoll
 	return s.repo.UpdateTaskState(ctx, task)
 }
@@ -1924,8 +1981,8 @@ func (s *MediaTaskService) fetchVideoOutputsForPersistence(
 			return poll.Outputs, nil
 		}
 		if strings.TrimSpace(out.SourceURL) != "" {
-			// 第三方 CDN 直链下载绝不附带供应商 API Key，且强制校验 200 + video/* 或 application/octet-stream
-			data, mimeType, err := downloadVideoBinary(ctx, s.httpClient, out.SourceURL, "")
+			// 第三方 CDN 直链下载使用 10 分钟独立长超时客户端，绝不附带供应商 API Key，且强制校验 200 + video/* 或 application/octet-stream
+			data, mimeType, err := downloadVideoBinary(ctx, s.videoDownloadClient(), out.SourceURL, "")
 			if err == nil {
 				out.Data = data
 				out.MimeType = mimeType
@@ -2679,13 +2736,24 @@ func (s *MediaTaskService) applyPollResult(ctx context.Context, task *MediaTaskR
 	}
 	switch poll.Status {
 	case MediaTaskStatusSucceeded:
+		s.renewVideoHoldLease(ctx, task)
 		return s.persistOutputsAndSettle(ctx, task, poll.Outputs, poll.ActualCost)
 	case MediaTaskStatusFailed:
 		return s.failTaskAndRelease(ctx, task, firstNonEmpty(poll.ErrorCode, "UPSTREAM_FAILED"), firstNonEmpty(poll.ErrorMessage, "upstream task failed"))
-	case MediaTaskStatusCancelled:
-		now := time.Now().UTC()
+	case MediaTaskStatusCancelled, MediaTaskStatusExpired:
+		now := s.nowUTC()
 		from := task.Status
-		task.Status = MediaTaskStatusCancelled
+		finalStatus := MediaTaskStatusCancelled
+		eventType := "cancelled"
+		errCode := "TASK_CANCELLED"
+		refundMsg := firstNonEmpty(poll.ErrorMessage, "任务已取消，预扣费用已全额退还")
+		if poll.Status == MediaTaskStatusExpired {
+			finalStatus = MediaTaskStatusExpired
+			eventType = "expired"
+			errCode = "UPSTREAM_EXPIRED"
+			refundMsg = firstNonEmpty(poll.ErrorMessage, "任务已超时过期，预扣费用已全额退还")
+		}
+		task.Status = finalStatus
 		task.CompletedAt = &now
 		task.NextPollAt = nil
 		if err := s.repo.UpdateTaskState(ctx, task); err != nil {
@@ -2693,23 +2761,29 @@ func (s *MediaTaskService) applyPollResult(ctx context.Context, task *MediaTaskR
 		}
 		_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
 			TaskID:     task.TaskID,
-			EventType:  "cancelled",
+			EventType:  eventType,
 			FromStatus: from,
-			ToStatus:   MediaTaskStatusCancelled,
+			ToStatus:   finalStatus,
 			Message:    poll.ErrorMessage,
 		})
 		if task.HoldID != "" {
-			_, _ = s.holdService.ReleaseBalanceHold(ctx, task.HoldID, BalanceHoldStatusReleased)
+			holdTarget := BalanceHoldStatusReleased
+			if finalStatus == MediaTaskStatusExpired {
+				holdTarget = BalanceHoldStatusExpired
+			}
+			_, _ = s.holdService.ReleaseBalanceHold(ctx, task.HoldID, holdTarget)
 		}
-		s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusCancelled, "TASK_CANCELLED", firstNonEmpty(poll.ErrorMessage, "任务已取消，预扣费用已全额退还"))
+		s.recordTaskRefundedUsage(ctx, task, finalStatus, errCode, refundMsg)
 		return nil
 	default:
-		nextPoll := time.Now().UTC().Add(3 * time.Second)
+		nextPoll := s.nowUTC().Add(3 * time.Second)
 		task.Status = MediaTaskStatusRunning
+		task.RetryCount = 0
 		if poll.Progress > task.Progress && poll.Progress <= 99 {
 			task.Progress = poll.Progress
 		}
 		task.NextPollAt = &nextPoll
+		s.renewVideoHoldLease(ctx, task)
 		return s.repo.UpdateTaskState(ctx, task)
 	}
 }
@@ -3201,7 +3275,7 @@ func (s *MediaTaskService) downloadUpstreamOutput(ctx context.Context, rawURL st
 	if err != nil {
 		return nil, "", err
 	}
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.videoDownloadClient().Do(req)
 	if err != nil {
 		return nil, "", err
 	}
