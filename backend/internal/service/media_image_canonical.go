@@ -26,6 +26,7 @@ type UnifiedImageRequest struct {
 	Complexity      string          `json:"complexity,omitempty"`
 	InputFidelity   string          `json:"input_fidelity,omitempty"`
 	N               *int            `json:"n,omitempty"`
+	Seed            *int64          `json:"seed,omitempty"`
 	ReferenceImages any             `json:"reference_images,omitempty"`
 	Images          any             `json:"images,omitempty"`
 	ImageURLs       any             `json:"image_urls,omitempty"`
@@ -46,7 +47,9 @@ type UnifiedImageJobSpec struct {
 	UpstreamModel      string
 	Prompt             string
 	TranslatedPrompt   string
-	Resolution         string // 传给上游的精确 resolution（"1K"/"1.5K"/"2K" 或 "WxH"，严禁另传 ratio）
+	NegativePrompt     string
+	Resolution         string // 传给上游的精确 resolution（"1K"/"1.5K"/"2K" 或 "WxH"，Seedream 严禁另传 ratio）
+	Ratio              string // 规范化后的画幅比例（如 "1:1"/"16:9"，供 Muse Image 2.0 等按 aspect_ratio 协议使用）
 	Tier               string // "1K" | "1.5K" | "2K"
 	ExpectedWidth      int
 	ExpectedHeight     int
@@ -95,6 +98,9 @@ func (r UnifiedImageRequest) ToCreateMediaTaskRequest() CreateMediaTaskRequest {
 	}
 	if r.N != nil {
 		params["n"] = *r.N
+	}
+	if r.Seed != nil {
+		params["seed"] = *r.Seed
 	}
 	if len(r.ProviderOptions) > 0 {
 		params["provider_options"] = r.ProviderOptions
@@ -279,6 +285,11 @@ func ValidateUnifiedImageRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 
 	layer, layerMaxCount, hasLayerMaxCount := ExtractImageLayerOptions(req.Params)
 	nVal, hasN := optionalIntFromParams(req.Params, "n")
+	builtinSpec, isBuiltin := GetBuiltinImageModelSpec(req.Model)
+
+	if layer && isBuiltin && !builtinSpec.SupportsLayer {
+		return infraerrors.BadRequest("LAYER_NOT_SUPPORTED", fmt.Sprintf("model %s does not support layer decomposition", builtinSpec.ID))
+	}
 
 	if layer {
 		// 图层拆解模式：允许 prompt 为空；强制恰好 1 张参考图；禁止 n > 1；layer_max_count 若传须在 2..30
@@ -295,21 +306,25 @@ func ValidateUnifiedImageRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 		if strings.TrimSpace(req.Input.Prompt) == "" {
 			return infraerrors.BadRequest("PROMPT_REQUIRED", "prompt is required for image generation")
 		}
-		if hasN && (nVal < 1 || nVal > 16) {
-			return infraerrors.BadRequest("INVALID_IMAGE_COUNT", "n must be between 1 and 16")
+		maxN := 16
+		if isBuiltin && builtinSpec.ID == ImageModelMuseImage20 {
+			maxN = 4
+		}
+		if hasN && (nVal < 1 || nVal > maxN) {
+			return infraerrors.BadRequest("INVALID_IMAGE_COUNT", fmt.Sprintf("n must be between 1 and %d", maxN))
 		}
 	}
 
-	if spec, ok := GetBuiltinImageModelSpec(req.Model); ok {
-		if len(refs) > spec.MaxRefImages {
-			return infraerrors.BadRequest("TOO_MANY_REFERENCE_IMAGES", fmt.Sprintf("model %s supports at most %d reference images", spec.ID, spec.MaxRefImages))
-		}
-		if layer && !spec.SupportsLayer {
-			return infraerrors.BadRequest("LAYER_NOT_SUPPORTED", fmt.Sprintf("model %s does not support layer decomposition", spec.ID))
+	if isBuiltin {
+		if len(refs) > builtinSpec.MaxRefImages {
+			return infraerrors.BadRequest("TOO_MANY_REFERENCE_IMAGES", fmt.Sprintf("model %s supports at most %d reference images", builtinSpec.ID, builtinSpec.MaxRefImages))
 		}
 		sizeOrRes := firstNonEmpty(stringFromParams(req.Params, "resolution"), stringFromParams(req.Params, "size"))
 		ratio := firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio"))
-		if _, _, _, _, err := ResolveSeedreamEffectiveResolution(sizeOrRes, ratio, layer); err != nil {
+		if _, _, _, _, _, err := ResolveBuiltinImageResolution(builtinSpec, sizeOrRes, ratio, layer); err != nil {
+			if strings.HasPrefix(err.Error(), "ratio ") {
+				return infraerrors.BadRequest("INVALID_RATIO", err.Error())
+			}
 			return infraerrors.BadRequest("INVALID_RESOLUTION", err.Error())
 		}
 	}
@@ -329,6 +344,7 @@ func BuildUnifiedImageJobSpec(
 		LogicalModel:   strings.ToLower(strings.TrimSpace(task.Model)),
 		UpstreamModel:  strings.TrimSpace(upstreamModel),
 		Prompt:         strings.TrimSpace(task.Input.Prompt),
+		NegativePrompt: firstNonEmpty(strings.TrimSpace(task.Input.NegativePrompt), stringFromParams(task.Params, "negative_prompt")),
 		IdempotencyKey: task.IdempotencyKey,
 	}
 	if spec.UpstreamModel == "" {
@@ -339,18 +355,23 @@ func BuildUnifiedImageJobSpec(
 
 	sizeOrRes := firstNonEmpty(stringFromParams(task.Params, "resolution"), stringFromParams(task.Params, "size"))
 	ratio := firstNonEmpty(stringFromParams(task.Params, "ratio"), stringFromParams(task.Params, "aspect_ratio"))
-	if IsBuiltinImageModel(task.Model) {
-		resolvedRes, tier, w, h, err := ResolveSeedreamEffectiveResolution(sizeOrRes, ratio, spec.Layer)
+	if builtinSpec, ok := GetBuiltinImageModelSpec(task.Model); ok {
+		resolvedRes, tier, resolvedRatio, w, h, err := ResolveBuiltinImageResolution(builtinSpec, sizeOrRes, ratio, spec.Layer)
 		if err != nil {
+			if strings.HasPrefix(err.Error(), "ratio ") {
+				return nil, infraerrors.BadRequest("INVALID_RATIO", err.Error())
+			}
 			return nil, infraerrors.BadRequest("INVALID_RESOLUTION", err.Error())
 		}
 		spec.Resolution = resolvedRes
 		spec.Tier = tier
+		spec.Ratio = resolvedRatio
 		spec.ExpectedWidth = w
 		spec.ExpectedHeight = h
 	} else {
 		w, h, sizeStr, tier := resolveOpenAIImageDimensions(sizeOrRes, ratio)
 		spec.Resolution = sizeStr
+		spec.Ratio = strings.TrimSpace(ratio)
 		spec.Tier = tier
 		spec.ExpectedWidth = w
 		spec.ExpectedHeight = h

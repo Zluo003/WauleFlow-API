@@ -60,8 +60,8 @@ func NewMediaAccountService(repo MediaAccountRepository, encryptor SecretEncrypt
 		repo:          repo,
 		encryptor:     encryptor,
 		httpClient:    client,
-		adapters:      make(map[string]VideoUpstreamAdapter, 4),
-		imageAdapters: make(map[string]ImageUpstreamAdapter, 2),
+		adapters:      make(map[string]VideoUpstreamAdapter, 6),
+		imageAdapters: make(map[string]ImageUpstreamAdapter, 3),
 		audioAdapters: make(map[string]AudioUpstreamAdapter, 1),
 	}
 	svc.registerDefaultAdapters(client)
@@ -75,9 +75,11 @@ func (s *MediaAccountService) registerDefaultAdapters(client *http.Client) {
 	s.adapters[VideoAdapterMaiTokenSDJ] = NewMaiTokenSDJVideoAdapter(client)
 	s.adapters[VideoAdapterMaiTokenKling] = NewMaiTokenKlingVideoAdapter(client)
 	s.adapters[VideoAdapterMaiToken] = NewMaiTokenVideoAdapter(client)
+	s.adapters[VideoAdapterOairegbox] = NewOairegboxVideoAdapter(client)
 	s.adapters[VideoAdapterXingAPI] = NewXingAPIVideoAdapter(client)
 	s.imageAdapters[VideoAdapterMaiToken] = NewMaiTokenImageAdapter(client)
 	s.imageAdapters[ImageAdapterOpenAIImages] = NewOpenAIImagesMediaAdapter(client)
+	s.imageAdapters[VideoAdapterOairegbox] = NewOairegboxImageAdapter(client)
 	s.audioAdapters[VideoAdapterMaiToken] = NewMaiTokenAudioAdapter(client)
 }
 
@@ -649,7 +651,7 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 	if modality == MediaModalityImage {
 		imgAdapter := s.GetImageAdapter(adapterType)
 		if imgAdapter == nil {
-			return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken for image modality")
+			return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken, openai_images, or oairegbox for image modality")
 		}
 		if baseURL == "" {
 			if meta, ok := GetImageAdapterCatalogItem(adapterType); ok {
@@ -666,7 +668,7 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 
 	adapter := s.GetAdapter(adapterType)
 	if adapter == nil {
-		return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken, or xingapi")
+		return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken_kling, maitoken, oairegbox, or xingapi")
 	}
 	if baseURL == "" {
 		if meta, ok := GetVideoAdapterCatalogItem(adapterType); ok {
@@ -1218,7 +1220,7 @@ func resolveAdapterDefaults(modality, adapterType string) (string, []string, err
 	case MediaModalityImage:
 		meta, ok := GetImageAdapterCatalogItem(adapterType)
 		if !ok {
-			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken or openai_images for image modality")
+			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken, openai_images, or oairegbox for image modality")
 		}
 		return meta.DefaultBaseURL, meta.DefaultModels, nil
 	case MediaModalityAudio:
@@ -1230,7 +1232,7 @@ func resolveAdapterDefaults(modality, adapterType string) (string, []string, err
 	default:
 		meta, ok := GetVideoAdapterCatalogItem(adapterType)
 		if !ok {
-			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken_kling, maitoken, or xingapi")
+			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken_kling, maitoken, oairegbox, or xingapi")
 		}
 		return meta.DefaultBaseURL, meta.DefaultModels, nil
 	}

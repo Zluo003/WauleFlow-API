@@ -371,6 +371,8 @@ func (s *YingzoPricingService) FilterEnabledModelIDs(ctx context.Context, modelI
 func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 	refPrice := 0.05
 	freeRefs := 0
+	museRefPrice := 0.0
+	museFreeRefs := 20
 	return YingzoTierPricingConfig{
 		LLM: YingzoLLMPricingConfig{
 			DefaultMultiplier: 1.0,
@@ -384,6 +386,13 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 				},
 				RefImagePrice: &refPrice,
 				FreeRefImages: &freeRefs,
+			},
+			ImageModelMuseImage20: {
+				ResolutionPrices: map[string]float64{
+					"2K": 0.03,
+				},
+				RefImagePrice: &museRefPrice,
+				FreeRefImages: &museFreeRefs,
 			},
 			"gpt-image-2.5-flare": {
 				ResolutionPrices: map[string]float64{"1K": 0.30, "2K": 0.50, "4K": 0.90},
@@ -601,6 +610,29 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 				entry.FreeRefImages = &v
 			}
 			images[nk] = entry
+		}
+		if tier == YingzoTierDefault {
+			for defModel, defImg := range defaults.Images {
+				if !IsBuiltinImageModel(defModel) {
+					continue
+				}
+				if _, exists := images[defModel]; !exists {
+					cpRes := make(map[string]float64, len(defImg.ResolutionPrices))
+					for rk, rv := range defImg.ResolutionPrices {
+						cpRes[rk] = rv
+					}
+					entry := YingzoImageModelPricing{ResolutionPrices: cpRes}
+					if defImg.RefImagePrice != nil {
+						v := *defImg.RefImagePrice
+						entry.RefImagePrice = &v
+					}
+					if defImg.FreeRefImages != nil {
+						v := *defImg.FreeRefImages
+						entry.FreeRefImages = &v
+					}
+					images[defModel] = entry
+				}
+			}
 		}
 		videos := make(map[string]YingzoVideoModelPricing, len(rawTier.Videos))
 		for k, vid := range rawTier.Videos {
@@ -1172,6 +1204,11 @@ func lookupImageResolutionUnitPrice(pricing YingzoImageModelPricing, tierKey str
 }
 
 func classifyImageTierByPixels(spec BuiltinImageModelSpec, pixels int) string {
+	if len(spec.Resolutions) == 1 {
+		if single := normalizeYingzoImageTierKey(spec.Resolutions[0]); single != "" {
+			return single
+		}
+	}
 	if pixels <= 0 || pixels <= spec.Tier1KMaxPixels {
 		return "1K"
 	}
@@ -1251,10 +1288,10 @@ func (s *YingzoPricingService) QuoteImage(
 		} else {
 			rule = fmt.Sprintf("按张计费 · %s（¥%.2f/张）· 产出 %d 张", tierLabel, unitOutPrice, estOutputs)
 		}
-		if refImageCount > 0 {
+		if refImageCount > 0 && refPrice > 0 {
 			if freeRefs > 0 {
 				rule += fmt.Sprintf(" · 参考图 %d 张（免 %d 张，计费 %d 张 × ¥%.2f/张）", refImageCount, min(refImageCount, freeRefs), billableRefs, refPrice)
-			} else if refPrice > 0 {
+			} else {
 				rule += fmt.Sprintf(" · 参考图 %d 张（¥%.2f/张）", refImageCount, refPrice)
 			}
 		}
@@ -1728,8 +1765,8 @@ func (s *YingzoPricingService) BuildImagePricingSummary(ctx context.Context, tie
 		}
 		parts = append(parts, fmt.Sprintf("%s: ¥%.2f/张", label, price))
 	}
-	if IsBuiltinImageModel(modelID) {
-		refPrice := 0.05
+	if spec, isBuiltin := GetBuiltinImageModelSpec(modelID); isBuiltin {
+		refPrice := spec.RefImagePrice
 		if pricing.RefImagePrice != nil {
 			refPrice = *pricing.RefImagePrice
 		}
@@ -1737,12 +1774,16 @@ func (s *YingzoPricingService) BuildImagePricingSummary(ctx context.Context, tie
 		if pricing.FreeRefImages != nil && *pricing.FreeRefImages > 0 {
 			freeRefs = *pricing.FreeRefImages
 		}
-		if freeRefs > 0 {
-			parts = append(parts, fmt.Sprintf("参考图前%d张免费，超额¥%.2f/张", freeRefs, refPrice))
-		} else if refPrice > 0 {
-			parts = append(parts, fmt.Sprintf("参考图: ¥%.2f/张", refPrice))
+		if refPrice > 0 {
+			if freeRefs > 0 {
+				parts = append(parts, fmt.Sprintf("参考图前%d张免费，超额¥%.2f/张", freeRefs, refPrice))
+			} else {
+				parts = append(parts, fmt.Sprintf("参考图: ¥%.2f/张", refPrice))
+			}
 		}
-		parts = append(parts, "图层拆解按生成图层张数计费")
+		if spec.SupportsLayer {
+			parts = append(parts, "图层拆解按生成图层张数计费")
+		}
 	}
 	return strings.Join(parts, " · ")
 }
@@ -1840,9 +1881,9 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 		}
 	}
 
-	// 先置入内置 Seedream 5.5
+	// 先置入内置图片模型（Seedream 5.5、Muse Image 2.0 等）
 	for _, spec := range ListBuiltinImageModelSpecs() {
-		addImage(spec.ID, spec.Label, spec.Resolutions, true, spec.SupportsLayer)
+		addImage(spec.ID, spec.Label, spec.Resolutions, spec.RefImagePrice > 0, spec.SupportsLayer)
 	}
 
 	if s.accountRepo != nil {
@@ -1890,11 +1931,18 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 		}
 	}
 
+	builtinImageFlags := func(modelID string) (supportsRef bool, supportsLayer bool, defaultRes []string) {
+		if spec, ok := GetBuiltinImageModelSpec(modelID); ok {
+			return spec.RefImagePrice > 0, spec.SupportsLayer, spec.Resolutions
+		}
+		return false, false, nil
+	}
+
 	if s.mediaAccountSvc != nil {
 		if activeImgs, err := s.mediaAccountSvc.ListActiveCatalogImageModels(ctx); err == nil {
 			for _, im := range activeImgs {
-				isSeedream := IsBuiltinImageModel(im.ID)
-				addImage(im.ID, im.Label, im.ImageSizes, isSeedream, isSeedream)
+				supportsRef, supportsLayer, _ := builtinImageFlags(im.ID)
+				addImage(im.ID, im.Label, im.ImageSizes, supportsRef, supportsLayer)
 			}
 		}
 	}
@@ -1913,8 +1961,11 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 			for r := range img.ResolutionPrices {
 				resList = append(resList, r)
 			}
-			isSeedream := IsBuiltinImageModel(m)
-			addImage(m, lookupFriendlyModelLabel(m), resList, isSeedream, isSeedream)
+			supportsRef, supportsLayer, defRes := builtinImageFlags(m)
+			if len(resList) == 0 {
+				resList = defRes
+			}
+			addImage(m, lookupFriendlyModelLabel(m), resList, supportsRef, supportsLayer)
 		}
 	}
 	// 将已关闭的模型同样保留在管理端目录中，便于管理员随时重新开启
@@ -1922,8 +1973,8 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 		addLLM(m, "")
 	}
 	for _, m := range cfg.DisabledModels.Images {
-		isSeedream := IsBuiltinImageModel(m)
-		addImage(m, lookupFriendlyModelLabel(m), nil, isSeedream, isSeedream)
+		supportsRef, supportsLayer, defRes := builtinImageFlags(m)
+		addImage(m, lookupFriendlyModelLabel(m), defRes, supportsRef, supportsLayer)
 	}
 
 	// 2) 聚合视频模型列表
@@ -2043,12 +2094,18 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 	for _, item := range imageSeen {
 		imgList = append(imgList, item)
 	}
+	builtinImageOrder := make(map[string]int, len(builtinImageModelSpecs))
+	for idx, spec := range builtinImageModelSpecs {
+		builtinImageOrder[spec.ID] = idx
+	}
 	sort.Slice(imgList, func(i, j int) bool {
-		if imgList[i].ID == ImageModelSeedream55 {
-			return true
+		oi, oki := builtinImageOrder[imgList[i].ID]
+		oj, okj := builtinImageOrder[imgList[j].ID]
+		if oki && okj {
+			return oi < oj
 		}
-		if imgList[j].ID == ImageModelSeedream55 {
-			return false
+		if oki != okj {
+			return oki
 		}
 		return imgList[i].ID < imgList[j].ID
 	})

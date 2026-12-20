@@ -748,14 +748,23 @@ func (s *MediaTaskService) Quote(ctx context.Context, req MediaQuoteRequest) (*M
 			sizeOrRes := firstNonEmpty(stringFromParams(req.Params, "resolution"), stringFromParams(req.Params, "size"))
 			ratio := firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio"))
 			layer, layerMaxCount, hasLayerMaxCount := ExtractImageLayerOptions(req.Params)
-			_, tierKey, w, h, err := ResolveSeedreamEffectiveResolution(sizeOrRes, ratio, layer)
+			if layer && !spec.SupportsLayer {
+				return nil, infraerrors.BadRequest("LAYER_NOT_SUPPORTED", fmt.Sprintf("model %s does not support layer decomposition", spec.ID))
+			}
+			_, tierKey, _, w, h, err := ResolveBuiltinImageResolution(spec, sizeOrRes, ratio, layer)
 			if err != nil {
+				if strings.HasPrefix(err.Error(), "ratio ") {
+					return nil, infraerrors.BadRequest("INVALID_RATIO", err.Error())
+				}
 				return nil, infraerrors.BadRequest("INVALID_RESOLUTION", err.Error())
 			}
 			if layer && hasLayerMaxCount && (layerMaxCount < SeedreamMinLayerCount || layerMaxCount > SeedreamMaxLayerCount) {
 				return nil, infraerrors.BadRequest("INVALID_LAYER_MAX_COUNT", fmt.Sprintf("layer_max_count must be between %d and %d", SeedreamMinLayerCount, SeedreamMaxLayerCount))
 			}
 			nVal := intFromParams(req.Params, "n", 1)
+			if spec.ID == ImageModelMuseImage20 && (nVal < 1 || nVal > 4) {
+				return nil, infraerrors.BadRequest("INVALID_IMAGE_COUNT", "n must be between 1 and 4")
+			}
 			refCount := intFromParams(req.InputMeta, "image_count", 0)
 			if refCount == 0 && layer {
 				refCount = 1
@@ -1989,8 +1998,8 @@ func (s *MediaTaskService) fetchVideoOutputsForPersistence(
 				out.SourceURL = ""
 				return []MediaProviderOutputBlob{out}, nil
 			}
-			// 若第三方链接下载失败且适配器支持 /content（如 XingAPI / MaiToken / MaiToken SDJ），降级走带鉴权 + 跨域剥离的 /content 端点
-			if adapter.Type() == VideoAdapterXingAPI || adapter.Type() == VideoAdapterMaiToken || adapter.Type() == VideoAdapterMaiTokenSDJ {
+			// 若第三方链接下载失败且适配器支持 /content（如 XingAPI / MaiToken / MaiToken SDJ / Oairegbox），降级走带鉴权 + 跨域剥离的 /content 端点
+			if adapter.Type() == VideoAdapterXingAPI || adapter.Type() == VideoAdapterMaiToken || adapter.Type() == VideoAdapterMaiTokenSDJ || adapter.Type() == VideoAdapterOairegbox {
 				data2, mime2, err2 := adapter.DownloadContent(ctx, creds, task.UpstreamTaskID)
 				if err2 == nil {
 					return []MediaProviderOutputBlob{{
@@ -2087,10 +2096,10 @@ func (s *MediaTaskService) submitImageTaskViaAccountPool(ctx context.Context, ta
 	sizeOrRes := firstNonEmpty(stringFromParams(task.Params, "resolution"), stringFromParams(task.Params, "size"))
 	ratio := firstNonEmpty(stringFromParams(task.Params, "ratio"), stringFromParams(task.Params, "aspect_ratio"))
 	var tier string
-	if IsBuiltinImageModel(task.Model) {
+	if builtinSpec, ok := GetBuiltinImageModelSpec(task.Model); ok {
 		layer, _, _ := ExtractImageLayerOptions(task.Params)
 		var resErr error
-		_, tier, _, _, resErr = ResolveSeedreamEffectiveResolution(sizeOrRes, ratio, layer)
+		_, tier, _, _, _, resErr = ResolveBuiltinImageResolution(builtinSpec, sizeOrRes, ratio, layer)
 		if resErr != nil {
 			return true, s.failTaskAndRelease(ctx, task, "INVALID_RESOLUTION", resErr.Error())
 		}
@@ -2344,7 +2353,12 @@ func (s *MediaTaskService) resolveImageActualCost(
 	sizeOrRes := firstNonEmpty(stringFromParams(task.Params, "resolution"), stringFromParams(task.Params, "size"))
 	ratio := firstNonEmpty(stringFromParams(task.Params, "ratio"), stringFromParams(task.Params, "aspect_ratio"))
 	layer, _, _ := ExtractImageLayerOptions(task.Params)
-	_, _, fallbackW, fallbackH, _ := ResolveSeedreamEffectiveResolution(sizeOrRes, ratio, layer)
+	var fallbackW, fallbackH int
+	if hasBuiltin {
+		_, _, _, fallbackW, fallbackH, _ = ResolveBuiltinImageResolution(spec, sizeOrRes, ratio, layer)
+	} else {
+		_, _, fallbackW, fallbackH, _ = ResolveSeedreamEffectiveResolution(sizeOrRes, ratio, layer)
+	}
 	if fallbackW <= 0 || fallbackH <= 0 {
 		fallbackW, fallbackH = 1024, 1024
 	}

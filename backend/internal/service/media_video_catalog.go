@@ -212,6 +212,24 @@ var (
 			},
 		},
 		{
+			Type:           VideoAdapterOairegbox,
+			Name:           "Oairegbox",
+			Description:    "Oairegbox 视频协议（/v1/videos），支持 Muse Video 2.0（720p 4-30 秒原生直出、首尾帧及多模态参考，不支持 21:9）",
+			DefaultBaseURL: "https://api.oairegbox.cc",
+			DefaultModels: []string{
+				VideoModelMuseVideo20,
+			},
+			RecommendedModels: []string{
+				VideoModelMuseVideo20,
+			},
+			DefaultUpstreamModels: map[string]string{
+				VideoModelMuseVideo20: VideoModelMuseVideo20,
+			},
+			DefaultModelResolutions: map[string][]string{
+				VideoModelMuseVideo20: {"720p"},
+			},
+		},
+		{
 			Type:           VideoAdapterXingAPI,
 			Name:           "XingAPI",
 			Description:    "XingAPI 统一视频聚合协议（/v1/videos/generations），支持 HappyWan 及多渠道视频模型",
@@ -570,7 +588,7 @@ var (
 				"720p": 0.07,
 			},
 			PricingSummary:    "720p: 0.07元/秒",
-			SupportedAdapters: []string{VideoAdapterMaiToken},
+			SupportedAdapters: []string{VideoAdapterMaiToken, VideoAdapterOairegbox},
 		},
 	}
 

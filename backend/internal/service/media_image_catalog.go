@@ -10,6 +10,7 @@ import (
 
 const (
 	ImageModelSeedream55              = "seedream-5.5"
+	ImageModelMuseImage20             = "muse-image-2.0"
 	ImageBillingModePerImagePixelTier = "per_image_pixel_tier"
 
 	SeedreamMinEdgePixels     = 64
@@ -85,6 +86,19 @@ var (
 	standardImageRatios = []string{
 		"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3",
 		"4:5", "5:4", "21:9", "2:1", "1:2", "3:1", "1:3",
+	}
+
+	// Muse Image 2.0 严格支持的 7 种常用画幅比例（不含 21:9）与原生 2K 输出像素映射。
+	museImageRatios = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"}
+
+	museImagePresetDimensions = map[string]imageDimensions{
+		"1:1":  {1600, 1600},
+		"16:9": {2048, 1152},
+		"9:16": {1152, 2048},
+		"4:3":  {1856, 1392},
+		"3:4":  {1392, 1856},
+		"3:2":  {1968, 1312},
+		"2:3":  {1312, 1968},
 	}
 
 	// Seedream 5.5 精确 (档位 + 14 比例) -> WxH 像素映射表：
@@ -173,6 +187,15 @@ var (
 				ImageModelSeedream55,
 			},
 		},
+		{
+			Type:              VideoAdapterOairegbox,
+			Modality:          MediaModalityImage,
+			Name:              "Oairegbox（Muse 生图协议）",
+			Description:       "Oairegbox 生图与多图编辑协议（/v1/images/generations），支持 Muse Image 2.0 原生 2K 画质与最多 20 张参考图编辑",
+			DefaultBaseURL:    "https://api.oairegbox.cc",
+			DefaultModels:     []string{ImageModelMuseImage20},
+			RecommendedModels: []string{ImageModelMuseImage20},
+		},
 	}
 
 	builtinImageModelSpecs = []BuiltinImageModelSpec{
@@ -198,6 +221,26 @@ var (
 			Tier2KPrice:       0.45,
 			PricingSummary:    "1K/1.5K(≤2.6M px): 0.25元/张 · 2K(≤4.62M px): 0.45元/张 · 参考图: 0.05元/张",
 			SupportedAdapters: []string{VideoAdapterMaiToken, ImageAdapterOpenAIImages},
+		},
+		{
+			ID:                ImageModelMuseImage20,
+			Label:             "Muse Image 2.0",
+			Family:            "muse",
+			Description:       "2K 原生高清文生图与多图编辑模型，支持最多 20 张参考图与 7 种常用画幅比例",
+			BillingMode:       ImageBillingModePerImagePixelTier,
+			Currency:          "CNY",
+			DefaultSize:       "2K",
+			Resolutions:       []string{"2K"},
+			Ratios:            museImageRatios,
+			MaxRefImages:      20,
+			SupportsLayer:     false,
+			LayerMaxCountMin:  0,
+			LayerMaxCountMax:  0,
+			RefImagePrice:     0,
+			Tier1KPrice:       0.03,
+			Tier2KPrice:       0.03,
+			PricingSummary:    "2K: 0.03元/张",
+			SupportedAdapters: []string{VideoAdapterOairegbox},
 		},
 	}
 
@@ -231,6 +274,8 @@ func GetBuiltinImageModelSpec(modelID string) (BuiltinImageModelSpec, bool) {
 	switch normalized {
 	case "doubao-seedream-5-5", "doubao-seedream-5.5", "seedream-5-5":
 		normalized = ImageModelSeedream55
+	case "muse-image-2", "muse-image-2-0", "muse_image_2_0":
+		normalized = ImageModelMuseImage20
 	}
 	spec, ok := builtinImageModelMap[normalized]
 	return spec, ok
@@ -476,6 +521,36 @@ func ResolveSeedreamEffectiveResolution(rawSizeOrRes, rawRatio string, layer boo
 	return "", "", 0, 0, fmt.Errorf("seedream layer decomposition resolution must be auto, 1K, 1.5K or 2K (got %q)", resInput)
 }
 
+// ResolveBuiltinImageResolution 按内置图片模型规格统一解析分辨率、计费档位、规范化画幅与预期宽高：
+//   - muse-image-2.0：分辨率仅允许 "" / "2K" / "2k" / "auto"；画幅仅允许 "" / "auto" / 7 种常用比例（不含 21:9）；
+//   - seedream-5.5：完整保留原有 ResolveSeedreamEffectiveResolution 行为。
+func ResolveBuiltinImageResolution(
+	spec BuiltinImageModelSpec,
+	rawSizeOrRes, rawRatio string,
+	layer bool,
+) (upstreamRes string, tier string, resolvedRatio string, width int, height int, err error) {
+	if spec.ID == ImageModelMuseImage20 {
+		resInput := strings.TrimSpace(rawSizeOrRes)
+		if resInput != "" && !strings.EqualFold(resInput, "2K") && !strings.EqualFold(resInput, "auto") {
+			return "", "", "", 0, 0, fmt.Errorf("resolution %q is not supported by %s (only 2K is supported)", resInput, spec.ID)
+		}
+		ratioInput := strings.TrimSpace(rawRatio)
+		if ratioInput == "" || strings.EqualFold(ratioInput, "auto") {
+			ratioInput = "1:1"
+		}
+		dim, ok := museImagePresetDimensions[ratioInput]
+		if !ok {
+			return "", "", "", 0, 0, fmt.Errorf("ratio %q is not supported by %s (supported: %s)", ratioInput, spec.ID, strings.Join(museImageRatios, ", "))
+		}
+		return "2K", "2K", ratioInput, dim.Width, dim.Height, nil
+	}
+	res, t, w, h, resErr := ResolveSeedreamEffectiveResolution(rawSizeOrRes, rawRatio, layer)
+	if resErr != nil {
+		return "", "", "", 0, 0, resErr
+	}
+	return res, t, strings.TrimSpace(rawRatio), w, h, nil
+}
+
 func validateSeedreamDimensions(w, h int) error {
 	if w < SeedreamMinEdgePixels || h < SeedreamMinEdgePixels {
 		return fmt.Errorf("resolution %dx%d edge must be >= %d px", w, h, SeedreamMinEdgePixels)
@@ -573,6 +648,9 @@ func CalculateBuiltinImageQuote(
 	refPrice, tier1KPrice, tier2KPrice := resolveSeedreamTierPrices(spec, pricingOverride)
 	pixels := width * height
 	is2K := pixels > spec.Tier1KMaxPixels
+	if len(spec.Resolutions) == 1 && strings.EqualFold(spec.Resolutions[0], "2K") {
+		is2K = true
+	}
 
 	var tier1KCount, tier2KCount int
 	var unitOutPrice float64
@@ -597,7 +675,7 @@ func CalculateBuiltinImageQuote(
 			tierLabel, unitOutPrice*rateMultiplier, estOutputs, refImageCount)
 	} else {
 		rule = fmt.Sprintf("按像素分档计费 · %s（%.2f元/张）· 产出 %d 张", tierLabel, unitOutPrice*rateMultiplier, estOutputs)
-		if refImageCount > 0 {
+		if refImageCount > 0 && refPrice > 0 {
 			rule += fmt.Sprintf(" · 参考图 %d 张（%.2f元/张）", refImageCount, refPrice*rateMultiplier)
 		}
 		rule += "（预估费用，以实际结算为准）"
@@ -636,13 +714,14 @@ func CalculateBuiltinImageActualCost(
 	}
 	refPrice, tier1KPrice, tier2KPrice := resolveSeedreamTierPrices(spec, pricingOverride)
 
+	single2K := len(spec.Resolutions) == 1 && strings.EqualFold(spec.Resolutions[0], "2K")
 	var tier1KCount, tier2KCount int
 	for _, out := range outputs {
 		w, h := out.Width, out.Height
 		if w <= 0 || h <= 0 {
 			w, h = fallbackWidth, fallbackHeight
 		}
-		if w*h > spec.Tier1KMaxPixels {
+		if single2K || w*h > spec.Tier1KMaxPixels {
 			tier2KCount++
 		} else {
 			tier1KCount++

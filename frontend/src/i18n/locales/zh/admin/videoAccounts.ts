@@ -3,7 +3,7 @@ export default {
     title: '视频账号',
     description: '集中管理 Seedance、MaiToken、XingAPI 等上游视频供应商账号、逻辑模型映射与自动故障切换调度',
     imageTitle: '图片账号',
-    imageDescription: '集中管理 Seedream 5.5（MaiToken 官方生图协议）等上游图片供应商账号、分辨率档位与故障切换调度',
+    imageDescription: '集中管理 Seedream 5.5、Muse Image 2.0 等上游图片供应商账号、分辨率档位与故障切换调度',
     audioTitle: '音频账号',
     audioDescription: '集中管理 Seed Audio 1.5（MaiToken 官方配音协议）等上游音频供应商账号、逻辑模型映射与自动故障切换调度',
     switcher: {
@@ -65,7 +65,7 @@ export default {
       title: '暂无视频供应商账号',
       description: '添加 Seedance 官方协议、MaiToken 或 XingAPI 账号后，系统将自动聚合可用视频模型并按优先级调度。',
       imageTitle: '暂无图片供应商账号',
-      imageDescription: '添加 MaiToken（Seedream 5.5）图片账号后，系统将自动聚合可用生图模型、透明图层拆解能力与按像素分档计费。',
+      imageDescription: '添加 MaiToken（Seedream 5.5）或 Oairegbox（Muse Image 2.0）图片账号后，系统将自动聚合可用生图模型、参考图编辑与按像素分档计费。',
       audioTitle: '暂无音频供应商账号',
       audioDescription: '添加 MaiToken（Seed Audio 1.5）音频账号后，系统将自动聚合文本朗读、音色设计与多模态配音能力（含 143 个官方音色）并按实际输出整秒结算。',
     },
@@ -103,6 +103,10 @@ export default {
         name: 'MaiToken',
         description: 'MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan、HappyWan Prime 与 Muse Video 2.0 按秒计费',
       },
+      oairegbox: {
+        name: 'Oairegbox',
+        description: 'Oairegbox 视频协议（/v1/videos），支持 Muse Video 2.0（720p 4-30 秒原生直出、首尾帧及多模态参考，不支持 21:9）',
+      },
       xingapi: {
         name: 'XingAPI',
         description: 'XingAPI 统一视频聚合协议（/v1/videos/generations），支持 HappyWan 及多渠道视频模型',
@@ -113,6 +117,11 @@ export default {
         name: 'MaiToken（Seedream 官方生图协议）',
         shortName: 'MaiToken 生图',
         description: 'MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持文生图、最多 14 张参考图编辑与透明图层拆解',
+      },
+      oairegbox: {
+        name: 'Oairegbox（Muse 生图协议）',
+        shortName: 'Oairegbox 生图',
+        description: 'Oairegbox 生图与多图编辑协议（/v1/images/generations），支持 Muse Image 2.0 原生 2K 画质与最多 20 张参考图编辑',
       },
     },
     audioAdapters: {

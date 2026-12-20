@@ -3,7 +3,7 @@ export default {
     title: 'Video Accounts',
     description: 'Manage upstream video provider accounts (Seedance, MaiToken, XingAPI), logical model bindings, and automatic failover scheduling',
     imageTitle: 'Image Accounts',
-    imageDescription: 'Manage upstream image provider accounts (Seedream 5.5 via MaiToken), resolution tiers, and failover scheduling',
+    imageDescription: 'Manage upstream image provider accounts (Seedream 5.5, Muse Image 2.0), resolution tiers, and failover scheduling',
     audioTitle: 'Audio Accounts',
     audioDescription: 'Manage upstream audio provider accounts (Seed Audio 1.5 via MaiToken), logical model bindings, and failover scheduling',
     switcher: {
@@ -65,7 +65,7 @@ export default {
       title: 'No video provider accounts yet',
       description: 'Add a Seedance Official, MaiToken, or XingAPI account to expose video models with automatic failover.',
       imageTitle: 'No image provider accounts yet',
-      imageDescription: 'Add a MaiToken (Seedream 5.5) image account to enable text-to-image, reference editing, and transparent layer decomposition.',
+      imageDescription: 'Add a MaiToken (Seedream 5.5) or Oairegbox (Muse Image 2.0) image account to enable text-to-image, reference editing, and pixel-tier billing.',
       audioTitle: 'No audio provider accounts yet',
       audioDescription: 'Add a MaiToken (Seed Audio 1.5) audio account to enable text reading, voice design, and multimodal dubbing with 143 official voices.',
     },
@@ -103,6 +103,10 @@ export default {
         name: 'MaiToken',
         description: 'MaiToken omni video protocol (/v1/videos) with native HappyWan, HappyWan Prime & Muse Video 2.0 per-second billing',
       },
+      oairegbox: {
+        name: 'Oairegbox',
+        description: 'Oairegbox video protocol (/v1/videos) supporting Muse Video 2.0 (720p, 4-30s, first/last frames & multimodal references; 21:9 not supported)',
+      },
       xingapi: {
         name: 'XingAPI',
         description: 'XingAPI unified video aggregation protocol (/v1/videos/generations) supporting HappyWan & multi-channel models',
@@ -113,6 +117,11 @@ export default {
         name: 'MaiToken (Official Seedream Image Protocol)',
         shortName: 'MaiToken Image',
         description: 'MaiToken official Seedream image & layer protocol (/v1/images/tasks) supporting text-to-image, up to 14 reference images, and layer decomposition',
+      },
+      oairegbox: {
+        name: 'Oairegbox (Muse Image Protocol)',
+        shortName: 'Oairegbox Image',
+        description: 'Oairegbox image generation & multi-image editing protocol (/v1/images/generations) supporting Muse Image 2.0 native 2K output and up to 20 reference images',
       },
     },
     audioAdapters: {

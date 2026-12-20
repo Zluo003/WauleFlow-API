@@ -740,6 +740,7 @@ const SHORT_MODEL_LABELS: Record<string, string> = {
   'kling-4.5-preview': 'Kling 4.5',
   'muse-video-2.0': 'Muse 2.0',
   'seedream-5.5': 'Seedream 5.5',
+  'muse-image-2.0': 'Muse Image 2.0',
   'seed-audio-1.5': 'Seed Audio 1.5'
 }
 
@@ -1117,6 +1118,9 @@ function adapterLabel(type: MediaAdapterType): string {
   if (activeModality.value === 'image' && type === 'maitoken') {
     return t('admin.videoAccounts.imageAdapters.maitoken.shortName')
   }
+  if (activeModality.value === 'image' && type === 'oairegbox') {
+    return t('admin.videoAccounts.imageAdapters.oairegbox.shortName')
+  }
   if (activeModality.value === 'audio' && type === 'maitoken') {
     return t('admin.videoAccounts.audioAdapters.maitoken.shortName')
   }
@@ -1139,6 +1143,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   if (type === 'maitoken') {
     return 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:ring-emerald-800/60'
   }
+  if (type === 'oairegbox') {
+    return 'bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-200 dark:bg-teal-900/30 dark:text-teal-300 dark:ring-teal-800/60'
+  }
   return 'bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:ring-amber-800/60'
 }
 
@@ -1147,6 +1154,7 @@ function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'maitoken_sdj') return 'bg-sky-500'
   if (type === 'maitoken_kling') return 'bg-violet-500'
   if (type === 'maitoken') return 'bg-emerald-500'
+  if (type === 'oairegbox') return 'bg-teal-500'
   return 'bg-amber-500'
 }
 

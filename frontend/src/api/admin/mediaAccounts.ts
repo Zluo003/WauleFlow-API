@@ -11,6 +11,7 @@ export type MediaAdapterType =
   | 'maitoken_sdj'
   | 'maitoken_kling'
   | 'maitoken'
+  | 'oairegbox'
   | 'xingapi'
   | 'openai_images'
 export type MediaAccountStatus = 'active' | 'disabled'
@@ -297,6 +298,22 @@ export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
     recommended_models: ['happywan', 'happywan-prime', 'magi-2', 'muse-video-2.0']
   },
   {
+    type: 'oairegbox',
+    modality: 'video',
+    name: 'Oairegbox',
+    description:
+      'Oairegbox 视频协议（/v1/videos），支持 Muse Video 2.0（720p 4-30 秒原生直出、首尾帧及多模态参考，不支持 21:9）',
+    default_base_url: 'https://api.oairegbox.cc',
+    default_models: ['muse-video-2.0'],
+    recommended_models: ['muse-video-2.0'],
+    default_upstream_models: {
+      'muse-video-2.0': 'muse-video-2.0'
+    },
+    default_model_resolutions: {
+      'muse-video-2.0': ['720p']
+    }
+  },
+  {
     type: 'xingapi',
     modality: 'video',
     name: 'XingAPI',
@@ -325,6 +342,16 @@ export const DEFAULT_IMAGE_ADAPTERS: MediaAdapterMeta[] = [
     default_base_url: 'https://api.mai-token.com',
     default_models: ['seedream-5.5'],
     recommended_models: ['seedream-5.5']
+  },
+  {
+    type: 'oairegbox',
+    modality: 'image',
+    name: 'Oairegbox（Muse 生图协议）',
+    description:
+      'Oairegbox 生图与多图编辑协议（/v1/images/generations），支持 Muse Image 2.0 原生 2K 画质与最多 20 张参考图编辑',
+    default_base_url: 'https://api.oairegbox.cc',
+    default_models: ['muse-image-2.0'],
+    recommended_models: ['muse-image-2.0']
   }
 ]
 
@@ -519,7 +546,7 @@ export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
     supports_draft_mode: false,
     frame_mode_omits_ratio: true,
     pricing_summary: '720p: 0.07元/秒',
-    supported_adapters: ['maitoken']
+    supported_adapters: ['maitoken', 'oairegbox']
   }
 ]
 
@@ -539,6 +566,22 @@ export const DEFAULT_IMAGE_MODELS: ImageAdminModelCatalogItem[] = [
     layer_max_count_max: 30,
     pricing_summary: '1K/1.5K(≤2.6M px): 0.25元/张 · 2K(≤4.62M px): 0.45元/张 · 参考图: 0.05元/张',
     supported_adapters: ['maitoken']
+  },
+  {
+    id: 'muse-image-2.0',
+    label: 'Muse Image 2.0',
+    modality: 'image',
+    family: 'muse',
+    billing_mode: 'per_image_pixel_tier',
+    currency: 'CNY',
+    resolutions: ['2K'],
+    ratios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'],
+    max_ref_images: 20,
+    supports_layer: false,
+    layer_max_count_min: 0,
+    layer_max_count_max: 0,
+    pricing_summary: '2K: 0.03元/张',
+    supported_adapters: ['oairegbox']
   }
 ]
 

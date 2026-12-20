@@ -48,7 +48,7 @@ func TestMuseVideo20_CatalogAndBindings(t *testing.T) {
 		require.True(t, spec.OutputDurationOnlyBilling)
 		require.InDelta(t, 0.07, spec.PricePerSecond["720p"], 1e-6)
 		require.InDelta(t, 0.07, spec.PricePerSecondWithVideoRef["720p"], 1e-6)
-		require.Equal(t, []string{VideoAdapterMaiToken}, spec.SupportedAdapters)
+		require.Equal(t, []string{VideoAdapterMaiToken, VideoAdapterOairegbox}, spec.SupportedAdapters)
 	}
 
 	// 2. BuildCatalogMediaModel 与跨端 JSON 契约（frame_mode_omits_ratio / 4..30 / 仅 720p / 无 seed/camera_fixed / 20/5/5）

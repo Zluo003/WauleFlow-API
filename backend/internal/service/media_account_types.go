@@ -13,6 +13,7 @@ const (
 	VideoAdapterMaiTokenSDJ      = "maitoken_sdj"
 	VideoAdapterMaiTokenKling    = "maitoken_kling"
 	VideoAdapterMaiToken         = "maitoken"
+	VideoAdapterOairegbox        = "oairegbox"
 	VideoAdapterXingAPI          = "xingapi"
 	ImageAdapterOpenAIImages     = "openai_images"
 
