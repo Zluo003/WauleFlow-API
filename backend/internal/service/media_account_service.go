@@ -33,6 +33,28 @@ type ImageDispatchCandidate struct {
 	UpstreamModel string
 }
 
+// ImageDispatchSelection 区分“当前有空闲槽位的候选”与“健康但满并发的账号数”，用于满并发自动入列等待。
+type ImageDispatchSelection struct {
+	Candidates           []ImageDispatchCandidate
+	TotalHealthyAccounts int
+	BusyHealthyAccounts  int
+}
+
+// LockedImageAccountCheck 描述二阶段锁号任务对原绑定账号的可用性与并发检查结果。
+type LockedImageAccountCheck struct {
+	Candidate *ImageDispatchCandidate
+	Busy      bool
+	Reason    string
+}
+
+type closeableMediaAdapter interface {
+	Close()
+}
+
+type accountCloseableMediaAdapter interface {
+	CloseAccount(accountID int64)
+}
+
 // AudioDispatchCandidate 描述经过过滤与优先级/权重排序后的单个待尝试音频账号候选。
 type AudioDispatchCandidate struct {
 	Account       MediaAccountRecord
@@ -61,7 +83,7 @@ func NewMediaAccountService(repo MediaAccountRepository, encryptor SecretEncrypt
 		encryptor:     encryptor,
 		httpClient:    client,
 		adapters:      make(map[string]VideoUpstreamAdapter, 6),
-		imageAdapters: make(map[string]ImageUpstreamAdapter, 3),
+		imageAdapters: make(map[string]ImageUpstreamAdapter, 4),
 		audioAdapters: make(map[string]AudioUpstreamAdapter, 1),
 	}
 	svc.registerDefaultAdapters(client)
@@ -80,7 +102,53 @@ func (s *MediaAccountService) registerDefaultAdapters(client *http.Client) {
 	s.imageAdapters[VideoAdapterMaiToken] = NewMaiTokenImageAdapter(client)
 	s.imageAdapters[ImageAdapterOpenAIImages] = NewOpenAIImagesMediaAdapter(client)
 	s.imageAdapters[VideoAdapterOairegbox] = NewOairegboxImageAdapter(client)
+	if _, exists := s.imageAdapters[ImageAdapterMidjourney]; !exists {
+		s.imageAdapters[ImageAdapterMidjourney] = NewMidjourneyImageAdapter(nil)
+	}
 	s.audioAdapters[VideoAdapterMaiToken] = NewMaiTokenAudioAdapter(client)
+}
+
+// SetImageAdapter 允许替换或注入指定图片适配器实现（供单元测试使用）。
+func (s *MediaAccountService) SetImageAdapter(adapterType string, adapter ImageUpstreamAdapter) {
+	if s == nil || adapter == nil {
+		return
+	}
+	key := strings.ToLower(strings.TrimSpace(adapterType))
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	s.imageAdapters[key] = adapter
+	s.mu.Unlock()
+}
+
+// Close 优雅关闭具备长连接的媒体适配器（如 Midjourney Discord Gateway）。
+func (s *MediaAccountService) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.RLock()
+	adapters := make([]ImageUpstreamAdapter, 0, len(s.imageAdapters))
+	for _, a := range s.imageAdapters {
+		adapters = append(adapters, a)
+	}
+	s.mu.RUnlock()
+	for _, a := range adapters {
+		if c, ok := a.(closeableMediaAdapter); ok {
+			c.Close()
+		}
+	}
+}
+
+func (s *MediaAccountService) closeAccountAdapterConnection(adapterType string, accountID int64) {
+	if s == nil || accountID <= 0 {
+		return
+	}
+	if a := s.GetImageAdapter(adapterType); a != nil {
+		if c, ok := a.(accountCloseableMediaAdapter); ok {
+			c.CloseAccount(accountID)
+		}
+	}
 }
 
 // SetHTTPClient 允许测试注入自定义 http.Client（同步刷新视频与图片内置适配器）。
@@ -202,6 +270,9 @@ func computeImageModelCoverage(accounts []MediaAccountRecord) []VideoModelCovera
 				continue
 			}
 			logical := strings.ToLower(strings.TrimSpace(binding.LogicalModel))
+			if canonical := canonicalBuiltinMediaModelID(logical); canonical != "" {
+				logical = canonical
+			}
 			entry, ok := stats[logical]
 			if !ok {
 				continue
@@ -301,6 +372,9 @@ func computeVideoModelCoverage(accounts []MediaAccountRecord) []VideoModelCovera
 				continue
 			}
 			logical := strings.ToLower(strings.TrimSpace(binding.LogicalModel))
+			if canonical := canonicalBuiltinMediaModelID(logical); canonical != "" {
+				logical = canonical
+			}
 			entry, ok := stats[logical]
 			if !ok {
 				continue
@@ -367,7 +441,11 @@ func (s *MediaAccountService) Create(ctx context.Context, input CreateMediaAccou
 	bindings := normalizeMediaAccountBindingsForModality(modality, adapterType, input.SupportedModels, defaultModels)
 	concurrency := input.ConcurrencyLimit
 	if concurrency < 1 {
-		concurrency = 5
+		if adapterType == ImageAdapterMidjourney {
+			concurrency = 3
+		} else {
+			concurrency = 5
+		}
 	}
 	priority := input.Priority
 	if priority == 0 {
@@ -396,9 +474,26 @@ func (s *MediaAccountService) Create(ctx context.Context, input CreateMediaAccou
 	if ruleErr != nil {
 		return nil, ruleErr
 	}
+	if adapterType == ImageAdapterMidjourney {
+		if storageRule == MediaOutputStorageRuleForwardURL {
+			return nil, infraerrors.BadRequest("INVALID_OUTPUT_STORAGE_RULE", "midjourney_discord must persist outputs to OSS and does not support forward_url")
+		}
+		storageRule = MediaOutputStorageRuleFollowGlobal
+	}
 
 	extra := map[string]any{
 		mediaAccountExtraKeyOutputStorageRule: storageRule,
+	}
+	if adapterType == ImageAdapterMidjourney {
+		serverID, channelID, proxyURL, extraErr := validateAndExtractMidjourneyExtra(input.Extra)
+		if extraErr != nil {
+			return nil, extraErr
+		}
+		extra[mediaAccountExtraKeyServerID] = serverID
+		extra[mediaAccountExtraKeyChannelID] = channelID
+		if proxyURL != "" {
+			extra[mediaAccountExtraKeyProxyURL] = proxyURL
+		}
 	}
 
 	rec := &MediaAccountRecord{
@@ -514,8 +609,39 @@ func (s *MediaAccountService) Update(ctx context.Context, id int64, input Update
 			return nil, ruleErr
 		}
 	}
-	extra := nonNilAnyMap(existing.Extra)
+	if adapterType == ImageAdapterMidjourney {
+		if storageRule == MediaOutputStorageRuleForwardURL {
+			return nil, infraerrors.BadRequest("INVALID_OUTPUT_STORAGE_RULE", "midjourney_discord must persist outputs to OSS and does not support forward_url")
+		}
+		storageRule = MediaOutputStorageRuleFollowGlobal
+	}
+	extra := nonNilAnyMap(cloneAnyMap(existing.Extra))
 	extra[mediaAccountExtraKeyOutputStorageRule] = storageRule
+	if adapterType == ImageAdapterMidjourney {
+		if input.Extra != nil {
+			if raw, exists := input.Extra[mediaAccountExtraKeyServerID]; exists {
+				extra[mediaAccountExtraKeyServerID] = raw
+			}
+			if raw, exists := input.Extra[mediaAccountExtraKeyChannelID]; exists {
+				extra[mediaAccountExtraKeyChannelID] = raw
+			}
+			if raw, exists := input.Extra[mediaAccountExtraKeyProxyURL]; exists {
+				extra[mediaAccountExtraKeyProxyURL] = raw
+			}
+		}
+		serverID, channelID, proxyURL, extraErr := validateAndExtractMidjourneyExtra(extra)
+		if extraErr != nil {
+			return nil, extraErr
+		}
+		extra[mediaAccountExtraKeyServerID] = serverID
+		extra[mediaAccountExtraKeyChannelID] = channelID
+		if proxyURL != "" {
+			extra[mediaAccountExtraKeyProxyURL] = proxyURL
+		} else {
+			delete(extra, mediaAccountExtraKeyProxyURL)
+		}
+	}
+	prevAdapterType := existing.AdapterType
 
 	existing.Name = name
 	existing.Modality = modality
@@ -538,6 +664,9 @@ func (s *MediaAccountService) Update(ctx context.Context, id int64, input Update
 
 	if err := s.repo.Update(ctx, existing); err != nil {
 		return nil, err
+	}
+	if prevAdapterType == ImageAdapterMidjourney || adapterType == ImageAdapterMidjourney {
+		s.closeAccountAdapterConnection(ImageAdapterMidjourney, existing.ID)
 	}
 	if cnt, cntErr := s.repo.CountActiveTasksByAccountID(ctx, existing.ID); cntErr == nil {
 		existing.ActiveTasks = cnt
@@ -562,6 +691,9 @@ func (s *MediaAccountService) UpdateStatus(ctx context.Context, id int64, input 
 	}
 	if rec != nil {
 		rec.OutputStorageRule = rec.ResolveOutputStorageRule()
+		if rec.AdapterType == ImageAdapterMidjourney && (rec.Status != MediaAccountStatusActive || !rec.Schedulable) {
+			s.closeAccountAdapterConnection(ImageAdapterMidjourney, rec.ID)
+		}
 		if cnt, cntErr := s.repo.CountActiveTasksByAccountID(ctx, rec.ID); cntErr == nil {
 			rec.ActiveTasks = cnt
 		}
@@ -587,7 +719,13 @@ func (s *MediaAccountService) Delete(ctx context.Context, id int64) error {
 	if activeCount > 0 {
 		return ErrMediaAccountInUse
 	}
-	return s.repo.Delete(ctx, id)
+	if err := s.repo.Delete(ctx, id); err != nil {
+		return err
+	}
+	if existing.AdapterType == ImageAdapterMidjourney {
+		s.closeAccountAdapterConnection(ImageAdapterMidjourney, id)
+	}
+	return nil
 }
 
 // TestDraft 免落库探测上游连通性与鉴权；支持 video/image 双模态；编辑态传 account_id 且 api_key 为空时复用原加密密钥与模态。
@@ -596,8 +734,9 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 	adapterType := strings.ToLower(strings.TrimSpace(input.AdapterType))
 	baseURL := strings.TrimSpace(input.BaseURL)
 	apiKey := strings.TrimSpace(input.APIKey)
+	mergedExtra := cloneAnyMap(input.Extra)
 
-	if input.AccountID > 0 && s.repo != nil && (apiKey == "" || baseURL == "" || adapterType == "" || modality == "") {
+	if input.AccountID > 0 && s.repo != nil {
 		existing, err := s.repo.GetByID(ctx, input.AccountID)
 		if err != nil {
 			return nil, err
@@ -620,6 +759,16 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 				return nil, infraerrors.InternalServer("DECRYPT_KEY_FAILED", "failed to decrypt stored api_key")
 			}
 			apiKey = dec
+		}
+		if len(existing.Extra) > 0 {
+			combined := cloneAnyMap(existing.Extra)
+			if combined == nil {
+				combined = map[string]any{}
+			}
+			for k, v := range mergedExtra {
+				combined[k] = v
+			}
+			mergedExtra = combined
 		}
 	}
 
@@ -645,15 +794,28 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 			AdapterType: adapterType,
 			BaseURL:     baseURL,
 			APIKey:      apiKey,
+			Extra:       mergedExtra,
 		})
 	}
 
 	if modality == MediaModalityImage {
 		imgAdapter := s.GetImageAdapter(adapterType)
 		if imgAdapter == nil {
-			return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken, openai_images, or oairegbox for image modality")
+			return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken, openai_images, oairegbox, or midjourney_discord for image modality")
 		}
-		if baseURL == "" {
+		if adapterType == ImageAdapterMidjourney {
+			serverID, channelID, proxyURL, extraErr := validateAndExtractMidjourneyExtra(mergedExtra)
+			if extraErr != nil {
+				return nil, extraErr
+			}
+			mergedExtra = map[string]any{
+				mediaAccountExtraKeyServerID:  serverID,
+				mediaAccountExtraKeyChannelID: channelID,
+			}
+			if proxyURL != "" {
+				mergedExtra[mediaAccountExtraKeyProxyURL] = proxyURL
+			}
+		} else if baseURL == "" {
 			if meta, ok := GetImageAdapterCatalogItem(adapterType); ok {
 				baseURL = meta.DefaultBaseURL
 			}
@@ -663,6 +825,7 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 			AdapterType: adapterType,
 			BaseURL:     baseURL,
 			APIKey:      apiKey,
+			Extra:       mergedExtra,
 		})
 	}
 
@@ -681,6 +844,7 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 		AdapterType: adapterType,
 		BaseURL:     baseURL,
 		APIKey:      apiKey,
+		Extra:       mergedExtra,
 	})
 }
 
@@ -704,6 +868,7 @@ func (s *MediaAccountService) TestByID(ctx context.Context, id int64) (*MediaAcc
 		AdapterType: acc.AdapterType,
 		BaseURL:     acc.BaseURL,
 		APIKey:      apiKey,
+		Extra:       cloneAnyMap(acc.Extra),
 	}
 	if strings.EqualFold(acc.Modality, MediaModalityAudio) {
 		audioAdapter := s.GetAudioAdapter(acc.AdapterType)
@@ -788,6 +953,7 @@ func (s *MediaAccountService) SelectCandidates(ctx context.Context, logicalModel
 				AdapterType: acc.AdapterType,
 				BaseURL:     acc.BaseURL,
 				APIKey:      apiKey,
+				Extra:       cloneAnyMap(acc.Extra),
 			},
 			Adapter:       adapter,
 			UpstreamModel: upstreamModel,
@@ -822,6 +988,7 @@ func (s *MediaAccountService) GetCredentialsByAccountID(ctx context.Context, acc
 		AdapterType: acc.AdapterType,
 		BaseURL:     acc.BaseURL,
 		APIKey:      apiKey,
+		Extra:       cloneAnyMap(acc.Extra),
 	}, adapter, nil
 }
 
@@ -892,15 +1059,25 @@ func (s *MediaAccountService) HasModelConfigured(ctx context.Context, logicalMod
 
 // SelectImageCandidates 按 priority ASC + 同级 weight 加权随机 + 并发上限 + 冷却过滤生成图片候选账号队列。
 func (s *MediaAccountService) SelectImageCandidates(ctx context.Context, logicalModel, resolutionTier string) ([]ImageDispatchCandidate, error) {
-	if s == nil || s.repo == nil {
-		return nil, nil
-	}
-	accounts, err := s.repo.ListAllByModality(ctx, MediaModalityImage)
+	sel, err := s.SelectImageCandidatesWithStatus(ctx, logicalModel, resolutionTier)
 	if err != nil {
 		return nil, err
 	}
+	return sel.Candidates, nil
+}
+
+// SelectImageCandidatesWithStatus 在选号的同时返回池内健康账号总数与满并发账号数，供调度层在全满并发时自动排队而非退单。
+func (s *MediaAccountService) SelectImageCandidatesWithStatus(ctx context.Context, logicalModel, resolutionTier string) (ImageDispatchSelection, error) {
+	var result ImageDispatchSelection
+	if s == nil || s.repo == nil {
+		return result, nil
+	}
+	accounts, err := s.repo.ListAllByModality(ctx, MediaModalityImage)
+	if err != nil {
+		return result, err
+	}
 	if len(accounts) == 0 {
-		return nil, nil
+		return result, nil
 	}
 
 	ids := make([]int64, 0, len(accounts))
@@ -912,6 +1089,10 @@ func (s *MediaAccountService) SelectImageCandidates(ctx context.Context, logical
 	now := time.Now().UTC()
 	targetModel := strings.ToLower(strings.TrimSpace(logicalModel))
 	targetTier := normalizeSeedreamTierLabel(resolutionTier)
+	if IsMidjourneyImageModel(targetModel) {
+		// Midjourney V9 账号支持首轮 1K 四宫格与二阶段 4K 放大，不因 AllowedResolutions 仅含 1K 而误过滤
+		targetTier = ""
+	}
 
 	eligible := make([]ImageDispatchCandidate, 0, len(accounts))
 	for _, acc := range accounts {
@@ -919,10 +1100,6 @@ func (s *MediaAccountService) SelectImageCandidates(ctx context.Context, logical
 			continue
 		}
 		if acc.TempUnschedulableUntil != nil && now.Before(*acc.TempUnschedulableUntil) {
-			continue
-		}
-		active := activeCounts[acc.ID]
-		if acc.ConcurrencyLimit > 0 && active >= acc.ConcurrencyLimit {
 			continue
 		}
 		binding, matched := findEnabledBinding(acc.SupportedModels, targetModel, targetTier)
@@ -937,6 +1114,14 @@ func (s *MediaAccountService) SelectImageCandidates(ctx context.Context, logical
 		if decErr != nil || strings.TrimSpace(apiKey) == "" {
 			continue
 		}
+
+		result.TotalHealthyAccounts++
+		active := activeCounts[acc.ID]
+		if acc.ConcurrencyLimit > 0 && active >= acc.ConcurrencyLimit {
+			result.BusyHealthyAccounts++
+			continue
+		}
+
 		upstreamModel := strings.TrimSpace(binding.UpstreamModel)
 		if upstreamModel == "" {
 			upstreamModel = binding.LogicalModel
@@ -950,13 +1135,81 @@ func (s *MediaAccountService) SelectImageCandidates(ctx context.Context, logical
 				AdapterType: acc.AdapterType,
 				BaseURL:     acc.BaseURL,
 				APIKey:      apiKey,
+				Extra:       cloneAnyMap(acc.Extra),
 			},
 			Adapter:       adapter,
 			UpstreamModel: upstreamModel,
 		})
 	}
 
-	return sortImageCandidatesByPriorityAndWeight(eligible), nil
+	result.Candidates = sortImageCandidatesByPriorityAndWeight(eligible)
+	return result, nil
+}
+
+// CheckLockedImageAccount 检查二阶段锁号目标图片账号的健康状态与实时并发（绝不切换到其他账号）。
+func (s *MediaAccountService) CheckLockedImageAccount(ctx context.Context, accountID int64, logicalModel string) (LockedImageAccountCheck, error) {
+	if s == nil || s.repo == nil || accountID <= 0 {
+		return LockedImageAccountCheck{Reason: "not_found"}, nil
+	}
+	acc, err := s.repo.GetByID(ctx, accountID)
+	if err != nil {
+		return LockedImageAccountCheck{}, err
+	}
+	if acc == nil {
+		return LockedImageAccountCheck{Reason: "not_found"}, nil
+	}
+	if acc.Status != MediaAccountStatusActive {
+		return LockedImageAccountCheck{Reason: "disabled"}, nil
+	}
+	if !acc.Schedulable {
+		return LockedImageAccountCheck{Reason: "unschedulable"}, nil
+	}
+	now := time.Now().UTC()
+	if acc.TempUnschedulableUntil != nil && now.Before(*acc.TempUnschedulableUntil) {
+		return LockedImageAccountCheck{Reason: "cooldown"}, nil
+	}
+	adapter := s.GetImageAdapter(acc.AdapterType)
+	if adapter == nil {
+		return LockedImageAccountCheck{Reason: "adapter_missing"}, nil
+	}
+	apiKey, decErr := s.decryptAPIKey(acc.APIKeyEncrypted)
+	if decErr != nil || strings.TrimSpace(apiKey) == "" {
+		return LockedImageAccountCheck{Reason: "decrypt_failed"}, nil
+	}
+
+	active, cntErr := s.repo.CountActiveTasksByAccountID(ctx, acc.ID)
+	if cntErr != nil {
+		return LockedImageAccountCheck{}, cntErr
+	}
+	if acc.ConcurrencyLimit > 0 && active >= acc.ConcurrencyLimit {
+		return LockedImageAccountCheck{Busy: true}, nil
+	}
+
+	upstreamModel := logicalModel
+	var matchedBinding MediaAccountModelBinding
+	if binding, ok := findEnabledBinding(acc.SupportedModels, logicalModel, ""); ok {
+		matchedBinding = binding
+		if strings.TrimSpace(binding.UpstreamModel) != "" {
+			upstreamModel = strings.TrimSpace(binding.UpstreamModel)
+		}
+	}
+	accCopy := *acc
+	accCopy.ActiveTasks = active
+	return LockedImageAccountCheck{
+		Candidate: &ImageDispatchCandidate{
+			Account: accCopy,
+			Binding: matchedBinding,
+			Creds: VideoAccountCredentials{
+				AccountID:   acc.ID,
+				AdapterType: acc.AdapterType,
+				BaseURL:     acc.BaseURL,
+				APIKey:      apiKey,
+				Extra:       cloneAnyMap(acc.Extra),
+			},
+			Adapter:       adapter,
+			UpstreamModel: upstreamModel,
+		},
+	}, nil
 }
 
 // GetImageCredentialsByAccountID 按已锁定的 media_account_id 获取解密凭证与图片适配器。
@@ -984,6 +1237,7 @@ func (s *MediaAccountService) GetImageCredentialsByAccountID(ctx context.Context
 		AdapterType: acc.AdapterType,
 		BaseURL:     acc.BaseURL,
 		APIKey:      apiKey,
+		Extra:       cloneAnyMap(acc.Extra),
 	}, adapter, nil
 }
 
@@ -1220,7 +1474,7 @@ func resolveAdapterDefaults(modality, adapterType string) (string, []string, err
 	case MediaModalityImage:
 		meta, ok := GetImageAdapterCatalogItem(adapterType)
 		if !ok {
-			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken, openai_images, or oairegbox for image modality")
+			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken, openai_images, oairegbox, or midjourney_discord for image modality")
 		}
 		return meta.DefaultBaseURL, meta.DefaultModels, nil
 	case MediaModalityAudio:

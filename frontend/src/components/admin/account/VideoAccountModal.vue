@@ -141,7 +141,11 @@
 
             <div class="mt-3 flex items-center justify-between gap-2 border-t border-gray-100 pt-2 dark:border-dark-700/70">
               <span class="truncate font-mono text-[11px] text-gray-400 dark:text-gray-500">
-                {{ formatHost(adapter.default_base_url) }}
+                {{
+                  adapter.type === 'midjourney_discord'
+                    ? t('admin.videoAccounts.imageAdapters.midjourney_discord.protocolBadge')
+                    : formatHost(adapter.default_base_url)
+                }}
               </span>
               <span
                 class="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium"
@@ -165,7 +169,7 @@
         </div>
 
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div>
+          <div :class="isMidjourneyDiscord ? 'md:col-span-2' : ''">
             <label class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
               {{ t('admin.videoAccounts.fields.name') }} <span class="text-red-500">*</span>
             </label>
@@ -174,17 +178,19 @@
               type="text"
               class="input text-sm"
               :placeholder="
-                form.modality === 'image'
-                  ? t('admin.videoAccounts.placeholders.imageName')
-                  : form.modality === 'audio'
-                    ? t('admin.videoAccounts.placeholders.audioName')
-                    : t('admin.videoAccounts.placeholders.name')
+                isMidjourneyDiscord
+                  ? t('admin.videoAccounts.placeholders.midjourneyName')
+                  : form.modality === 'image'
+                    ? t('admin.videoAccounts.placeholders.imageName')
+                    : form.modality === 'audio'
+                      ? t('admin.videoAccounts.placeholders.audioName')
+                      : t('admin.videoAccounts.placeholders.name')
               "
               required
             />
           </div>
 
-          <div>
+          <div v-if="!isMidjourneyDiscord">
             <label class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
               {{ t('admin.videoAccounts.fields.baseUrl') }} <span class="text-red-500">*</span>
             </label>
@@ -200,7 +206,11 @@
           <div class="md:col-span-2">
             <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
               <label class="text-xs font-medium text-gray-700 dark:text-gray-300">
-                {{ t('admin.videoAccounts.fields.apiKey') }}
+                {{
+                  isMidjourneyDiscord
+                    ? t('admin.videoAccounts.fields.discordToken')
+                    : t('admin.videoAccounts.fields.apiKey')
+                }}
                 <span v-if="!isEdit" class="text-red-500">*</span>
               </label>
               <span
@@ -218,9 +228,13 @@
                 autocomplete="new-password"
                 class="input pr-10 font-mono text-sm"
                 :placeholder="
-                  isEdit
-                    ? t('admin.videoAccounts.placeholders.apiKeyKeep')
-                    : t('admin.videoAccounts.placeholders.apiKey')
+                  isMidjourneyDiscord
+                    ? isEdit
+                      ? t('admin.videoAccounts.placeholders.discordTokenKeep')
+                      : t('admin.videoAccounts.placeholders.discordToken')
+                    : isEdit
+                      ? t('admin.videoAccounts.placeholders.apiKeyKeep')
+                      : t('admin.videoAccounts.placeholders.apiKey')
                 "
                 :required="!isEdit"
               />
@@ -233,6 +247,52 @@
               </button>
             </div>
           </div>
+
+          <!-- Midjourney Discord 专属精简配置：Server ID / Channel ID / 可选代理地址 -->
+          <template v-if="isMidjourneyDiscord">
+            <div>
+              <label class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
+                {{ t('admin.videoAccounts.fields.discordServerId') }} <span class="text-red-500">*</span>
+              </label>
+              <input
+                v-model="form.server_id"
+                type="text"
+                inputmode="numeric"
+                class="input font-mono text-sm"
+                :placeholder="t('admin.videoAccounts.placeholders.discordServerId')"
+                required
+              />
+            </div>
+
+            <div>
+              <label class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
+                {{ t('admin.videoAccounts.fields.discordChannelId') }} <span class="text-red-500">*</span>
+              </label>
+              <input
+                v-model="form.channel_id"
+                type="text"
+                inputmode="numeric"
+                class="input font-mono text-sm"
+                :placeholder="t('admin.videoAccounts.placeholders.discordChannelId')"
+                required
+              />
+            </div>
+
+            <div class="md:col-span-2">
+              <label class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300">
+                {{ t('admin.videoAccounts.fields.discordProxyUrl') }}
+              </label>
+              <input
+                v-model="form.proxy_url"
+                type="text"
+                class="input font-mono text-sm"
+                :placeholder="t('admin.videoAccounts.placeholders.discordProxyUrl')"
+              />
+              <p class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+                {{ t('admin.videoAccounts.discord.proxyHint') }}
+              </p>
+            </div>
+          </template>
         </div>
       </div>
 
@@ -381,7 +441,7 @@
 
         <!-- Collapsible Advanced Mapping & Resolution Limits -->
         <div
-          v-if="selectedModelRows.length > 0"
+          v-if="selectedModelRows.length > 0 && !isMidjourneyDiscord"
           class="overflow-hidden rounded-xl border border-gray-200 dark:border-dark-700"
         >
           <button
@@ -479,16 +539,21 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div
+            class="grid grid-cols-2 gap-3"
+            :class="isMidjourneyDiscord ? 'sm:grid-cols-3' : 'sm:grid-cols-4'"
+          >
             <div>
               <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
                 {{ t('admin.videoAccounts.fields.concurrencyLimit') }}
+                <span v-if="isMidjourneyDiscord" class="text-red-500">*</span>
               </label>
               <input
                 v-model.number="form.concurrency_limit"
                 type="number"
                 min="1"
                 step="1"
+                required
                 class="input py-1.5 text-sm"
               />
             </div>
@@ -519,7 +584,7 @@
               />
             </div>
 
-            <div>
+            <div v-if="!isMidjourneyDiscord">
               <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
                 {{ t('admin.videoAccounts.fields.rateMultiplier') }}
               </label>
@@ -533,7 +598,24 @@
             </div>
           </div>
 
+          <p
+            v-if="isMidjourneyDiscord"
+            class="mt-2 flex items-center gap-1.5 text-[11px] text-purple-700 dark:text-purple-300"
+          >
+            <Icon name="infoCircle" size="xs" class="shrink-0" />
+            <span>{{ t('admin.videoAccounts.discord.concurrencyHint') }}</span>
+          </p>
+
           <div
+            v-if="isMidjourneyDiscord"
+            class="mt-3.5 flex items-center gap-2 rounded-xl border border-purple-200/80 bg-purple-50/60 px-3 py-2.5 text-xs text-purple-800 dark:border-purple-800/50 dark:bg-purple-950/30 dark:text-purple-200"
+          >
+            <Icon name="lock" size="xs" class="shrink-0 text-purple-600 dark:text-purple-400" />
+            <span>{{ t('admin.videoAccounts.discord.forceOssHint') }}</span>
+          </div>
+
+          <div
+            v-else
             class="mt-3.5 border-t border-gray-200/70 pt-3.5 dark:border-dark-700/70"
           >
             <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -778,6 +860,9 @@ const form = reactive({
   adapter_type: 'seedance_official' as MediaAdapterType,
   base_url: 'https://api.newtoken.club',
   api_key: '',
+  server_id: '',
+  channel_id: '',
+  proxy_url: '',
   concurrency_limit: 5,
   priority: 50,
   weight: 100,
@@ -787,6 +872,8 @@ const form = reactive({
   schedulable: true,
   notes: ''
 })
+
+const isMidjourneyDiscord = computed(() => form.adapter_type === 'midjourney_discord')
 
 const dialogTitle = computed(() => {
   if (form.modality === 'image') {
@@ -955,19 +1042,36 @@ function switchModality(nextModality: MediaModality) {
 
   form.adapter_type = firstAdapter.type
   form.base_url = firstAdapter.default_base_url
+  form.server_id = ''
+  form.channel_id = ''
+  form.proxy_url = ''
+  form.concurrency_limit = firstAdapter.type === 'midjourney_discord' ? 3 : 5
   form.output_storage_rule = 'follow_global'
   setModelSelection(firstAdapter.default_models, nextModels, firstAdapter)
 }
 
 function selectAdapter(type: MediaAdapterType) {
   if (form.adapter_type === type && isEdit.value) return
+  const prevType = form.adapter_type
   form.adapter_type = type
   testResult.value = null
   const meta = adapters.value.find((a) => a.type === type)
   if (!meta) return
+  if (type === 'midjourney_discord') {
+    form.output_storage_rule = 'follow_global'
+    advancedExpanded.value = false
+  }
   if (!isEdit.value) {
     form.base_url = meta.default_base_url
+    // 新建模式下切换适配器时自动应用推荐默认并发数（Discord 号池默认 3，其余默认 5）
+    if (type === 'midjourney_discord' && prevType !== 'midjourney_discord' && form.concurrency_limit === 5) {
+      form.concurrency_limit = 3
+    } else if (type !== 'midjourney_discord' && prevType === 'midjourney_discord' && form.concurrency_limit === 3) {
+      form.concurrency_limit = 5
+    }
     setModelSelection(meta.default_models, undefined, meta)
+  } else if (type === 'midjourney_discord') {
+    form.base_url = ''
   } else if (!form.base_url.trim()) {
     form.base_url = meta.default_base_url
   }
@@ -1031,14 +1135,22 @@ function initForm() {
     form.name = acc.name || ''
     form.adapter_type =
       acc.adapter_type || (accModality === 'video' ? 'seedance_official' : 'maitoken')
-    form.base_url = acc.base_url || ''
+    form.base_url = form.adapter_type === 'midjourney_discord' ? '' : acc.base_url || ''
     form.api_key = ''
-    form.concurrency_limit = acc.concurrency_limit || 5
+    form.server_id = typeof acc.extra?.server_id === 'string' ? acc.extra.server_id : ''
+    form.channel_id = typeof acc.extra?.channel_id === 'string' ? acc.extra.channel_id : ''
+    form.proxy_url = typeof acc.extra?.proxy_url === 'string' ? acc.extra.proxy_url : ''
+    form.concurrency_limit =
+      acc.concurrency_limit || (form.adapter_type === 'midjourney_discord' ? 3 : 5)
     form.priority = acc.priority ?? 50
     form.weight = acc.weight ?? 100
     form.rate_multiplier = acc.rate_multiplier || 1.0
     form.output_storage_rule =
-      acc.output_storage_rule === 'forward_url' ? 'forward_url' : 'follow_global'
+      form.adapter_type === 'midjourney_discord'
+        ? 'follow_global'
+        : acc.output_storage_rule === 'forward_url'
+          ? 'forward_url'
+          : 'follow_global'
     form.status = acc.status || 'active'
     form.schedulable = acc.schedulable ?? true
     form.notes = acc.notes || ''
@@ -1114,7 +1226,10 @@ function initForm() {
     form.adapter_type = firstAdapter.type
     form.base_url = firstAdapter.default_base_url
     form.api_key = ''
-    form.concurrency_limit = 5
+    form.server_id = ''
+    form.channel_id = ''
+    form.proxy_url = ''
+    form.concurrency_limit = firstAdapter.type === 'midjourney_discord' ? 3 : 5
     form.priority = 50
     form.weight = 100
     form.rate_multiplier = 1.0
@@ -1170,14 +1285,61 @@ function buildSupportedModelsPayload(): MediaAccountSupportedModel[] {
   }))
 }
 
-async function handleTestConnection() {
-  if (!form.base_url.trim()) {
-    appStore.showWarning(t('admin.videoAccounts.validation.baseUrlRequired'))
-    return
+// 校验 Discord 代理地址格式：留空视为直连，非空须为 http/https/socks5/socks5h 且含有效主机名
+function isValidDiscordProxyUrl(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return true
+  if (!/^(https?|socks5h?):\/\//i.test(trimmed)) return false
+  try {
+    const normalized = trimmed.replace(/^(https?|socks5h?):\/\//i, 'http://')
+    const parsed = new URL(normalized)
+    return Boolean(parsed.hostname)
+  } catch {
+    return false
   }
-  if (!isEdit.value && !form.api_key.trim()) {
-    appStore.showWarning(t('admin.videoAccounts.validation.apiKeyRequired'))
-    return
+}
+
+// 校验 Midjourney Discord 专属字段（Server ID / Channel ID 为纯数字 Snowflake，Proxy URL 可选）
+function validateMidjourneyDiscordFields(): boolean {
+  if (!/^\d+$/.test(form.server_id.trim())) {
+    appStore.showWarning(t('admin.videoAccounts.validation.discordServerIdRequired'))
+    return false
+  }
+  if (!/^\d+$/.test(form.channel_id.trim())) {
+    appStore.showWarning(t('admin.videoAccounts.validation.discordChannelIdRequired'))
+    return false
+  }
+  if (!isValidDiscordProxyUrl(form.proxy_url)) {
+    appStore.showWarning(t('admin.videoAccounts.validation.discordProxyUrlInvalid'))
+    return false
+  }
+  return true
+}
+
+function buildDiscordExtraPayload() {
+  return {
+    server_id: form.server_id.trim(),
+    channel_id: form.channel_id.trim(),
+    proxy_url: form.proxy_url.trim()
+  }
+}
+
+async function handleTestConnection() {
+  if (isMidjourneyDiscord.value) {
+    if (!isEdit.value && !form.api_key.trim()) {
+      appStore.showWarning(t('admin.videoAccounts.validation.discordTokenRequired'))
+      return
+    }
+    if (!validateMidjourneyDiscordFields()) return
+  } else {
+    if (!form.base_url.trim()) {
+      appStore.showWarning(t('admin.videoAccounts.validation.baseUrlRequired'))
+      return
+    }
+    if (!isEdit.value && !form.api_key.trim()) {
+      appStore.showWarning(t('admin.videoAccounts.validation.apiKeyRequired'))
+      return
+    }
   }
   testing.value = true
   testResult.value = null
@@ -1185,9 +1347,10 @@ async function handleTestConnection() {
     const res = await mediaAccountsAPI.testDraft({
       modality: form.modality,
       adapter_type: form.adapter_type,
-      base_url: form.base_url.trim(),
+      base_url: isMidjourneyDiscord.value ? '' : form.base_url.trim(),
       api_key: form.api_key.trim() || undefined,
-      account_id: isEdit.value && !form.api_key.trim() ? props.account?.id : undefined
+      account_id: isEdit.value && !form.api_key.trim() ? props.account?.id : undefined,
+      extra: isMidjourneyDiscord.value ? buildDiscordExtraPayload() : undefined
     })
     testResult.value = res
     if (res.ok) {
@@ -1216,13 +1379,21 @@ async function handleSubmit() {
     appStore.showWarning(t('admin.videoAccounts.validation.nameRequired'))
     return
   }
-  if (!form.base_url.trim()) {
-    appStore.showWarning(t('admin.videoAccounts.validation.baseUrlRequired'))
-    return
-  }
-  if (!isEdit.value && !form.api_key.trim()) {
-    appStore.showWarning(t('admin.videoAccounts.validation.apiKeyRequired'))
-    return
+  if (isMidjourneyDiscord.value) {
+    if (!isEdit.value && !form.api_key.trim()) {
+      appStore.showWarning(t('admin.videoAccounts.validation.discordTokenRequired'))
+      return
+    }
+    if (!validateMidjourneyDiscordFields()) return
+  } else {
+    if (!form.base_url.trim()) {
+      appStore.showWarning(t('admin.videoAccounts.validation.baseUrlRequired'))
+      return
+    }
+    if (!isEdit.value && !form.api_key.trim()) {
+      appStore.showWarning(t('admin.videoAccounts.validation.apiKeyRequired'))
+      return
+    }
   }
   const supportedModels = buildSupportedModelsPayload()
   if (supportedModels.length === 0) {
@@ -1232,20 +1403,22 @@ async function handleSubmit() {
 
   saving.value = true
   try {
+    const defaultConcurrency = isMidjourneyDiscord.value ? 3 : 5
     const commonPayload = {
       name: form.name.trim(),
       modality: form.modality,
       adapter_type: form.adapter_type,
-      base_url: form.base_url.trim(),
+      base_url: isMidjourneyDiscord.value ? '' : form.base_url.trim(),
       supported_models: supportedModels,
-      concurrency_limit: Math.max(1, Math.floor(Number(form.concurrency_limit) || 5)),
+      concurrency_limit: Math.max(1, Math.floor(Number(form.concurrency_limit) || defaultConcurrency)),
       priority: Math.max(1, Math.floor(Number(form.priority) || 50)),
       weight: Math.max(1, Math.floor(Number(form.weight) || 100)),
       rate_multiplier: Math.max(0.001, Number(form.rate_multiplier) || 1.0),
-      output_storage_rule: form.output_storage_rule,
+      output_storage_rule: isMidjourneyDiscord.value ? 'follow_global' : form.output_storage_rule,
       status: form.status,
       schedulable: form.schedulable,
-      notes: form.notes.trim()
+      notes: form.notes.trim(),
+      extra: isMidjourneyDiscord.value ? buildDiscordExtraPayload() : undefined
     }
 
     let saved: MediaAccount
@@ -1303,6 +1476,7 @@ function formatResolutionChip(res: string): string {
 function billingModeLabel(mode: string): string {
   if (mode === 'per_second') return t('admin.videoAccounts.billingMode.perSecond')
   if (mode === 'per_image_pixel_tier') return t('admin.videoAccounts.billingMode.perImagePixelTier')
+  if (mode === 'per_request') return t('admin.videoAccounts.billingMode.perRequest')
   return t('admin.videoAccounts.billingMode.token')
 }
 
@@ -1313,6 +1487,9 @@ function billingModeBadgeClass(mode: string): string {
   if (mode === 'per_image_pixel_tier') {
     return 'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300'
   }
+  if (mode === 'per_request') {
+    return 'bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300'
+  }
   return 'bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300'
 }
 
@@ -1322,6 +1499,9 @@ function adapterDisplayName(adapter: MediaAdapterMeta): string {
   }
   if (form.modality === 'image' && adapter.type === 'oairegbox') {
     return t('admin.videoAccounts.imageAdapters.oairegbox.name')
+  }
+  if (form.modality === 'image' && adapter.type === 'midjourney_discord') {
+    return t('admin.videoAccounts.imageAdapters.midjourney_discord.name')
   }
   if (form.modality === 'audio' && adapter.type === 'maitoken') {
     return t('admin.videoAccounts.audioAdapters.maitoken.name')
@@ -1337,6 +1517,9 @@ function adapterDescription(adapter: MediaAdapterMeta): string {
   }
   if (form.modality === 'image' && adapter.type === 'oairegbox') {
     return t('admin.videoAccounts.imageAdapters.oairegbox.description')
+  }
+  if (form.modality === 'image' && adapter.type === 'midjourney_discord') {
+    return t('admin.videoAccounts.imageAdapters.midjourney_discord.description')
   }
   if (form.modality === 'audio' && adapter.type === 'maitoken') {
     return t('admin.videoAccounts.audioAdapters.maitoken.description')
@@ -1366,6 +1549,9 @@ function adapterCardClass(type: MediaAdapterType): string {
   if (type === 'oairegbox') {
     return 'border-teal-500 bg-teal-50/50 ring-1 ring-teal-500/30 dark:border-teal-400 dark:bg-teal-950/30'
   }
+  if (type === 'midjourney_discord') {
+    return 'border-purple-500 bg-purple-50/50 ring-1 ring-purple-500/30 dark:border-purple-400 dark:bg-purple-950/30'
+  }
   return 'border-amber-500 bg-amber-50/50 ring-1 ring-amber-500/30 dark:border-amber-400 dark:bg-amber-950/30'
 }
 
@@ -1375,6 +1561,7 @@ function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'maitoken_kling') return 'bg-violet-500'
   if (type === 'maitoken') return 'bg-emerald-500'
   if (type === 'oairegbox') return 'bg-teal-500'
+  if (type === 'midjourney_discord') return 'bg-purple-500'
   return 'bg-amber-500'
 }
 
@@ -1384,6 +1571,7 @@ function adapterCheckClass(type: MediaAdapterType): string {
   if (type === 'maitoken_kling') return 'bg-violet-600 text-white'
   if (type === 'maitoken') return 'bg-emerald-600 text-white'
   if (type === 'oairegbox') return 'bg-teal-600 text-white'
+  if (type === 'midjourney_discord') return 'bg-purple-600 text-white'
   return 'bg-amber-500 text-white'
 }
 
@@ -1402,6 +1590,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   }
   if (type === 'oairegbox') {
     return 'bg-teal-100/80 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300'
+  }
+  if (type === 'midjourney_discord') {
+    return 'bg-purple-100/80 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
   }
   return 'bg-amber-100/80 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
 }

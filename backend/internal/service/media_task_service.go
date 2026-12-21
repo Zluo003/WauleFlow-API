@@ -190,6 +190,20 @@ type MediaTaskService struct {
 	workerStopOnce sync.Once
 	workerCancel   context.CancelFunc
 	workerWG       sync.WaitGroup
+
+	wakeCh        chan struct{}
+	imageSlotMu   sync.Mutex
+	imageInFlight map[int64]int
+}
+
+const (
+	imageQueueRetryInterval = 2 * time.Second
+	imageQueueMaxWait       = 30 * time.Minute
+)
+
+// imageCancelableAdapter 允许支持异步取消的图片上游适配器（如 Midjourney Discord）响应撤单。
+type imageCancelableAdapter interface {
+	Cancel(ctx context.Context, creds VideoAccountCredentials, upstreamTaskID string) error
 }
 
 func NewMediaTaskService(
@@ -215,6 +229,8 @@ func NewMediaTaskService(
 		accountRepo:        accountRepo,
 		httpClient:         baseHTTPClient,
 		downloadHTTPClient: newVideoDownloadHTTPClient(baseHTTPClient),
+		wakeCh:             make(chan struct{}, 1),
+		imageInFlight:      make(map[int64]int),
 	}
 }
 
@@ -337,6 +353,14 @@ func (s *MediaTaskService) renewVideoHoldLease(ctx context.Context, task *MediaT
 	_ = s.holdService.ExtendBalanceHold(ctx, task.HoldID, s.nowUTC().Add(VideoBalanceHoldTTL))
 }
 
+func (s *MediaTaskService) renewMediaHoldLease(ctx context.Context, task *MediaTaskRecord) {
+	if s == nil || s.holdService == nil || task == nil || strings.TrimSpace(task.HoldID) == "" {
+		return
+	}
+	ttl := balanceHoldTTLForModality(task.Modality)
+	_ = s.holdService.ExtendBalanceHold(ctx, task.HoldID, s.nowUTC().Add(ttl))
+}
+
 // SetAllowLoopbackURLsForTest 仅用于单元测试允许 httptest.Server 的 127.0.0.1 媒体直链。
 func (s *MediaTaskService) SetAllowLoopbackURLsForTest(allow bool) {
 	if s == nil {
@@ -425,7 +449,7 @@ func (s *MediaTaskService) StartWorkers() {
 	}()
 }
 
-// StopWorkers 优雅停止后台 Worker。
+// StopWorkers 优雅停止后台 Worker，并关闭媒体账号池长连接（如 Midjourney Discord Gateway）。
 func (s *MediaTaskService) StopWorkers() {
 	if s == nil {
 		return
@@ -435,6 +459,9 @@ func (s *MediaTaskService) StopWorkers() {
 			s.workerCancel()
 		}
 		s.workerWG.Wait()
+		if s.mediaAccountSvc != nil {
+			s.mediaAccountSvc.Close()
+		}
 	})
 }
 
@@ -745,6 +772,55 @@ func (s *MediaTaskService) Quote(ctx context.Context, req MediaQuoteRequest) (*M
 	}
 	if modality == MediaModalityImage {
 		if spec, ok := GetBuiltinImageModelSpec(model); ok {
+			if spec.ID == ImageModelMidjourneyV9 {
+				action := strings.ToLower(strings.TrimSpace(firstNonEmpty(req.Action, stringFromParams(req.Params, "action"))))
+				if action == "" && strings.TrimSpace(stringFromParams(req.Params, "source_task_id")) != "" {
+					action = "upscale"
+				}
+				isUpscale := action == "upscale"
+				if isUpscale {
+					if idx, hasIdx := optionalIntFromParams(req.Params, "upscale_index"); hasIdx && (idx < 1 || idx > 4) {
+						return nil, infraerrors.BadRequest("INVALID_UPSCALE_INDEX", "params.upscale_index must be an integer between 1 and 4")
+					}
+					if s.yingzoPricingSvc != nil {
+						effTier := s.resolveEffectiveTierFromContext(ctx, nil)
+						quote, _ := s.yingzoPricingSvc.QuoteImage(ctx, effTier, spec.ID, 4096, 4096, 0, 1, false, 0, "4K")
+						return quote, nil
+					}
+					rateMult, pricingOverride := 1.0, map[string]any(nil)
+					if s.mediaAccountSvc != nil {
+						rateMult, pricingOverride = s.mediaAccountSvc.PreviewImageAccountPricing(ctx, spec.ID, "")
+					}
+					quote, _ := CalculateMidjourneyQuote(spec, true, rateMult, pricingOverride)
+					return quote, nil
+				}
+				sizeOrRes := firstNonEmpty(stringFromParams(req.Params, "resolution"), stringFromParams(req.Params, "size"))
+				if sizeOrRes != "" && !strings.EqualFold(sizeOrRes, "1K") && !strings.EqualFold(sizeOrRes, "auto") {
+					return nil, infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("resolution %q is not supported by %s initial generation (only 1K is supported)", sizeOrRes, spec.ID))
+				}
+				ratio := firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio"))
+				if _, _, _, _, _, err := ResolveBuiltinImageResolution(spec, sizeOrRes, ratio, false); err != nil {
+					if strings.HasPrefix(err.Error(), "ratio ") {
+						return nil, infraerrors.BadRequest("INVALID_RATIO", err.Error())
+					}
+					return nil, infraerrors.BadRequest("INVALID_RESOLUTION", err.Error())
+				}
+				if nVal, hasN := optionalIntFromParams(req.Params, "n"); hasN && nVal != 1 {
+					return nil, infraerrors.BadRequest("INVALID_IMAGE_COUNT", "n must be 1 for midjourney-v9")
+				}
+				refCount := intFromParams(req.InputMeta, "image_count", 0)
+				if s.yingzoPricingSvc != nil {
+					effTier := s.resolveEffectiveTierFromContext(ctx, nil)
+					quote, _ := s.yingzoPricingSvc.QuoteImage(ctx, effTier, spec.ID, 1024, 1024, refCount, 1, false, 0, "1K")
+					return quote, nil
+				}
+				rateMult, pricingOverride := 1.0, map[string]any(nil)
+				if s.mediaAccountSvc != nil {
+					rateMult, pricingOverride = s.mediaAccountSvc.PreviewImageAccountPricing(ctx, spec.ID, "1K")
+				}
+				quote, _ := CalculateMidjourneyQuote(spec, false, rateMult, pricingOverride)
+				return quote, nil
+			}
 			sizeOrRes := firstNonEmpty(stringFromParams(req.Params, "resolution"), stringFromParams(req.Params, "size"))
 			ratio := firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio"))
 			layer, layerMaxCount, hasLayerMaxCount := ExtractImageLayerOptions(req.Params)
@@ -1203,9 +1279,26 @@ func (s *MediaTaskService) CreateTask(
 		}
 	}
 
+	// Midjourney V9 二阶段选图 4K 放大（action == "upscale"）：校验源四宫格归属、状态、7 天窗口及 Discord 按钮元数据，锁定原账号
+	if modality == MediaModalityImage && IsMidjourneyImageModel(model) && strings.EqualFold(action, "upscale") {
+		src, prepMeta, prepErr := s.prepareMidjourneyUpscaleSource(ctx, userID, model, req.Params)
+		if prepErr != nil {
+			return nil, prepErr
+		}
+		req.Params["resolution"] = "4K"
+		req.Params["size"] = "4K"
+		req.Params["_locked_media_account_id"] = *src.MediaAccountID
+		req.Params["_mj_source_message_id"] = prepMeta.messageID
+		req.Params["_mj_source_flags"] = prepMeta.flags
+		req.Params["_mj_u_custom_id"] = prepMeta.uCustomID
+		req.Params["_mj_source_task_id"] = src.TaskID
+		req.Params["_mj_upscale_index"] = prepMeta.upscaleIndex
+	}
+
 	quoteCtx := WithBillingLedgerContext(ctx, ledger)
 	quote, err := s.Quote(quoteCtx, MediaQuoteRequest{
 		Modality:  modality,
+		Action:    action,
 		Model:     model,
 		Params:    req.Params,
 		InputMeta: req.InputMeta,
@@ -1431,6 +1524,12 @@ func (s *MediaTaskService) CancelTask(ctx context.Context, userID int64, taskID 
 				if _, creds, adapter, credErr := s.mediaAccountSvc.GetCredentialsByAccountID(ctx, *task.MediaAccountID); credErr == nil && adapter != nil {
 					_ = adapter.Cancel(ctx, creds, task.UpstreamTaskID)
 				}
+			} else if task.Modality == MediaModalityImage {
+				if _, creds, adapter, credErr := s.mediaAccountSvc.GetImageCredentialsByAccountID(ctx, *task.MediaAccountID); credErr == nil && adapter != nil {
+					if cancelable, ok := adapter.(imageCancelableAdapter); ok {
+						_ = cancelable.Cancel(ctx, creds, task.UpstreamTaskID)
+					}
+				}
 			}
 		} else if task.ProviderName != "" {
 			if p := s.registry.GetByName(task.ProviderName); p != nil {
@@ -1459,6 +1558,7 @@ func (s *MediaTaskService) CancelTask(ctx context.Context, userID int64, taskID 
 	}
 	s.releaseDraftUpgradeLock(ctx, task)
 	s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusCancelled, "TASK_CANCELLED", "用户已取消任务，预扣费用已全额退还")
+	s.wakeQueuedTasksForAccountRelease(ctx, task)
 	s.enrichTaskView(ctx, task)
 	return task, nil
 }
@@ -2092,47 +2192,227 @@ func (s *MediaTaskService) resolveVideoActualCost(
 	return cost
 }
 
-func (s *MediaTaskService) submitImageTaskViaAccountPool(ctx context.Context, task *MediaTaskRecord) (bool, error) {
-	sizeOrRes := firstNonEmpty(stringFromParams(task.Params, "resolution"), stringFromParams(task.Params, "size"))
-	ratio := firstNonEmpty(stringFromParams(task.Params, "ratio"), stringFromParams(task.Params, "aspect_ratio"))
-	var tier string
-	if builtinSpec, ok := GetBuiltinImageModelSpec(task.Model); ok {
-		layer, _, _ := ExtractImageLayerOptions(task.Params)
-		var resErr error
-		_, tier, _, _, _, resErr = ResolveBuiltinImageResolution(builtinSpec, sizeOrRes, ratio, layer)
-		if resErr != nil {
-			return true, s.failTaskAndRelease(ctx, task, "INVALID_RESOLUTION", resErr.Error())
-		}
+func (s *MediaTaskService) tryReserveLocalImageSlot(accountID int64, dbActive, limit int) bool {
+	if limit <= 0 || accountID <= 0 {
+		return true
+	}
+	s.imageSlotMu.Lock()
+	defer s.imageSlotMu.Unlock()
+	if s.imageInFlight == nil {
+		s.imageInFlight = make(map[int64]int)
+	}
+	if dbActive+s.imageInFlight[accountID] >= limit {
+		return false
+	}
+	s.imageInFlight[accountID]++
+	return true
+}
+
+func (s *MediaTaskService) releaseLocalImageSlot(accountID int64) {
+	if accountID <= 0 {
+		return
+	}
+	s.imageSlotMu.Lock()
+	defer s.imageSlotMu.Unlock()
+	if cur := s.imageInFlight[accountID]; cur > 1 {
+		s.imageInFlight[accountID] = cur - 1
 	} else {
-		tier = resolveImageBillingTierForQuote(task.Params)
+		delete(s.imageInFlight, accountID)
 	}
+}
 
-	candidates, err := s.mediaAccountSvc.SelectImageCandidates(ctx, task.Model, tier)
-	if err != nil {
-		return true, s.failTaskAndRelease(ctx, task, "IMAGE_DISPATCH_ERROR", "failed to schedule image generation task")
+func (s *MediaTaskService) requeueBusyImageTask(ctx context.Context, task *MediaTaskRecord, reason string) error {
+	now := s.nowUTC()
+	if !task.CreatedAt.IsZero() && now.Sub(task.CreatedAt) > imageQueueMaxWait {
+		return s.failTaskAndRelease(ctx, task, "IMAGE_QUEUE_TIMEOUT", "image generation channels remained busy past queue timeout")
 	}
-	if len(candidates) == 0 {
-		if s.registry != nil && s.registry.Resolve(task.Modality, task.Model) != nil {
-			return false, nil
+	s.renewMediaHoldLease(ctx, task)
+	nextPoll := now.Add(imageQueueRetryInterval)
+	task.Status = MediaTaskStatusQueued
+	task.MediaAccountID = nil
+	task.NextPollAt = &nextPoll
+	if task.BillingMeta == nil {
+		task.BillingMeta = map[string]any{}
+	}
+	firstWaitLog := false
+	if logged, ok := task.BillingMeta["_queue_wait_logged"].(bool); !ok || !logged {
+		task.BillingMeta["_queue_wait_logged"] = true
+		firstWaitLog = true
+	}
+	if err := s.repo.UpdateTaskState(ctx, task); err != nil {
+		return err
+	}
+	if firstWaitLog {
+		_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
+			TaskID:     task.TaskID,
+			EventType:  "queued_waiting",
+			FromStatus: MediaTaskStatusQueued,
+			ToStatus:   MediaTaskStatusQueued,
+			Message:    reason,
+		})
+	}
+	return nil
+}
+
+func (s *MediaTaskService) wakeQueuedTasksForAccountRelease(ctx context.Context, finished *MediaTaskRecord) {
+	if s == nil || finished == nil || finished.MediaAccountID == nil || *finished.MediaAccountID <= 0 {
+		return
+	}
+	releasedAccID := *finished.MediaAccountID
+	now := s.nowUTC()
+	if s.repo != nil {
+		due, err := s.repo.ListDueTasks(ctx, now.Add(imageQueueRetryInterval+time.Second), 100)
+		if err == nil && len(due) > 0 {
+			lockedMatched := make([]MediaTaskRecord, 0, len(due))
+			poolMatched := make([]MediaTaskRecord, 0, len(due))
+			for _, item := range due {
+				if item.TaskID == finished.TaskID || item.Status != MediaTaskStatusQueued || item.Modality != finished.Modality {
+					continue
+				}
+				if lockedID, ok := optionalInt64FromParams(item.Params, "_locked_media_account_id"); ok && lockedID > 0 {
+					if lockedID == releasedAccID {
+						lockedMatched = append(lockedMatched, item)
+					}
+					continue
+				}
+				poolMatched = append(poolMatched, item)
+			}
+			toWake := append(lockedMatched, poolMatched...)
+			if len(toWake) > 5 {
+				toWake = toWake[:5]
+			}
+			for i := range toWake {
+				t := toWake[i]
+				if s.queue != nil {
+					_ = s.queue.EnqueueTask(ctx, t.TaskID)
+				} else {
+					t.NextPollAt = &now
+					_ = s.repo.UpdateTaskState(ctx, &t)
+				}
+			}
 		}
-		return true, s.failTaskAndRelease(ctx, task, "IMAGE_NO_AVAILABLE_ACCOUNT", "no available image channel for model "+task.Model)
+	}
+	if s.wakeCh != nil {
+		select {
+		case s.wakeCh <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *MediaTaskService) submitImageTaskViaAccountPool(ctx context.Context, task *MediaTaskRecord) (bool, error) {
+	isMJ := IsMidjourneyImageModel(task.Model)
+	isUpscale := strings.EqualFold(task.Action, "upscale")
+
+	var (
+		candidates []ImageDispatchCandidate
+		lockedMode bool
+	)
+
+	if lockedAccID, hasLocked := optionalInt64FromParams(task.Params, "_locked_media_account_id"); hasLocked && lockedAccID > 0 {
+		lockedMode = true
+		check, checkErr := s.mediaAccountSvc.CheckLockedImageAccount(ctx, lockedAccID, task.Model)
+		if checkErr != nil {
+			return true, s.failTaskAndRelease(ctx, task, "IMAGE_DISPATCH_ERROR", "failed to inspect locked image account")
+		}
+		if check.Busy {
+			return true, s.requeueBusyImageTask(ctx, task, fmt.Sprintf("locked image account %d reached concurrency limit, waiting in queue", lockedAccID))
+		}
+		if check.Candidate == nil {
+			errCode := "MIDJOURNEY_SOURCE_ACCOUNT_UNAVAILABLE"
+			errMsg := "the original image account is no longer available"
+			switch check.Reason {
+			case "disabled", "unschedulable":
+				errCode = "MIDJOURNEY_SOURCE_ACCOUNT_DISABLED"
+				errMsg = "the original image account is disabled"
+			case "cooldown":
+				errCode = "MIDJOURNEY_SOURCE_ACCOUNT_COOLDOWN"
+				errMsg = "the original image account is temporarily cooling down, please retry later"
+			}
+			return true, s.failTaskAndRelease(ctx, task, errCode, errMsg)
+		}
+		candidates = []ImageDispatchCandidate{*check.Candidate}
+	} else {
+		sizeOrRes := firstNonEmpty(stringFromParams(task.Params, "resolution"), stringFromParams(task.Params, "size"))
+		ratio := firstNonEmpty(stringFromParams(task.Params, "ratio"), stringFromParams(task.Params, "aspect_ratio"))
+		var tier string
+		if builtinSpec, ok := GetBuiltinImageModelSpec(task.Model); ok {
+			if isMJ {
+				if isUpscale {
+					tier = ""
+				} else {
+					tier = "1K"
+				}
+			} else {
+				layer, _, _ := ExtractImageLayerOptions(task.Params)
+				var resErr error
+				_, tier, _, _, _, resErr = ResolveBuiltinImageResolution(builtinSpec, sizeOrRes, ratio, layer)
+				if resErr != nil {
+					return true, s.failTaskAndRelease(ctx, task, "INVALID_RESOLUTION", resErr.Error())
+				}
+			}
+		} else {
+			tier = resolveImageBillingTierForQuote(task.Params)
+		}
+
+		sel, err := s.mediaAccountSvc.SelectImageCandidatesWithStatus(ctx, task.Model, tier)
+		if err != nil {
+			return true, s.failTaskAndRelease(ctx, task, "IMAGE_DISPATCH_ERROR", "failed to schedule image generation task")
+		}
+		if len(sel.Candidates) == 0 {
+			// 池中存在健康启用账号但全部达到并发上限：保持 queued 自动排队等待，绝不标为失败或退单
+			if sel.BusyHealthyAccounts > 0 {
+				return true, s.requeueBusyImageTask(ctx, task, fmt.Sprintf("all %d healthy image accounts for %s are at concurrency limit, waiting in queue", sel.BusyHealthyAccounts, task.Model))
+			}
+			if s.registry != nil && s.registry.Resolve(task.Modality, task.Model) != nil {
+				return false, nil
+			}
+			return true, s.failTaskAndRelease(ctx, task, "IMAGE_NO_AVAILABLE_ACCOUNT", "no available image channel for model "+task.Model)
+		}
+		candidates = sel.Candidates
 	}
 
-	now := time.Now().UTC()
-	var lastErr error
+	now := s.nowUTC()
+	var (
+		lastErr              error
+		localBusyCount       int
+		queueFullEncountered bool
+	)
 	for idx, cand := range candidates {
+		if !s.tryReserveLocalImageSlot(cand.Account.ID, cand.Account.ActiveTasks, cand.Account.ConcurrencyLimit) {
+			localBusyCount++
+			continue
+		}
+
 		jobSpec, prepErr := BuildUnifiedImageJobSpec(ctx, s.ossService, task, cand.UpstreamModel, s.allowLoopbackURLs)
 		if prepErr != nil {
+			s.releaseLocalImageSlot(cand.Account.ID)
 			return true, s.failTaskAndRelease(ctx, task, "PREPARE_INPUT_FAILED", prepErr.Error())
 		}
 		submitRes, submitErr := cand.Adapter.Submit(ctx, cand.Creds, jobSpec)
 		if submitErr != nil {
+			s.releaseLocalImageSlot(cand.Account.ID)
 			lastErr = submitErr
 			var upErr *UpstreamVideoError
 			if errors.As(submitErr, &upErr) {
+				// MJ 上游单号队列满属于临时并发满载，不污染账号健康状态；锁号或无其他可用号时入列等待
+				if strings.EqualFold(upErr.Code, "MIDJOURNEY_QUEUE_FULL") {
+					queueFullEncountered = true
+					if lockedMode {
+						return true, s.requeueBusyImageTask(ctx, task, fmt.Sprintf("locked Midjourney account %d upstream job queue is full, waiting in queue", cand.Account.ID))
+					}
+					continue
+				}
 				// 仅当不是“单次能力不兼容透明切换下一渠道”时才记入账号失败状态，避免污染健康账号
 				if !upErr.ShouldFailover || upErr.ShouldCooldown || upErr.HTTPStatus != http.StatusBadRequest {
 					s.mediaAccountSvc.RecordSubmitFailure(ctx, cand.Account.ID, upErr)
+				}
+				if lockedMode {
+					errCode := firstNonEmpty(upErr.Code, "IMAGE_UPSTREAM_UNAVAILABLE")
+					if upErr.HTTPStatus == http.StatusBadRequest {
+						errCode = "INVALID_UPSTREAM_PARAMETERS"
+					}
+					return true, s.failTaskAndRelease(ctx, task, errCode, sanitizePublicUpstreamMessage(upErr))
 				}
 				if upErr.ShouldFailover && idx < len(candidates)-1 {
 					_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
@@ -2159,6 +2439,9 @@ func (s *MediaTaskService) submitImageTaskViaAccountPool(ctx context.Context, ta
 				ShouldFailover: true,
 				ShouldCooldown: true,
 			})
+			if lockedMode {
+				return true, s.failTaskAndRelease(ctx, task, "IMAGE_UPSTREAM_UNAVAILABLE", "the original image channel failed to accept the request")
+			}
 			continue
 		}
 
@@ -2174,19 +2457,27 @@ func (s *MediaTaskService) submitImageTaskViaAccountPool(ctx context.Context, ta
 		s.mediaAccountSvc.RecordSubmitSuccess(ctx, accID)
 
 		if submitRes.Status == MediaTaskStatusSucceeded {
+			s.releaseLocalImageSlot(accID)
 			blobs, dlErr := s.fetchImageOutputsForPersistence(ctx, task, &cand.Account, cand.Creds, cand.Adapter, &MediaProviderPollResult{Outputs: submitRes.Outputs})
 			if dlErr != nil {
 				return true, s.failTaskAndRelease(ctx, task, "IMAGE_PERSIST_FAILED", "failed to download generated image output")
 			}
+			s.applyCompletedMidjourneyMeta(task, &MediaProviderPollResult{BillingMeta: submitRes.BillingMeta})
 			actualCost := s.resolveImageActualCost(ctx, task, &cand.Account, blobs)
-			return true, s.persistOutputsAndSettle(ctx, task, blobs, actualCost)
+			if err := s.persistOutputsAndSettle(ctx, task, blobs, actualCost); err != nil {
+				return true, err
+			}
+			s.recordMidjourneyParentUpscaledIfNeeded(ctx, task)
+			return true, nil
 		}
 
 		nextPoll := now.Add(2 * time.Second)
 		task.Status = MediaTaskStatusSubmitted
 		task.NextPollAt = &nextPoll
-		if err := s.repo.UpdateTaskState(ctx, task); err != nil {
-			return true, err
+		updateErr := s.repo.UpdateTaskState(ctx, task)
+		s.releaseLocalImageSlot(accID)
+		if updateErr != nil {
+			return true, updateErr
 		}
 		_ = s.repo.AppendEvent(ctx, MediaTaskEventRecord{
 			TaskID:     task.TaskID,
@@ -2203,6 +2494,10 @@ func (s *MediaTaskService) submitImageTaskViaAccountPool(ctx context.Context, ta
 		})
 		s.recordTaskRunningUsage(ctx, task)
 		return true, nil
+	}
+
+	if queueFullEncountered || (localBusyCount > 0 && lastErr == nil) {
+		return true, s.requeueBusyImageTask(ctx, task, fmt.Sprintf("all candidate image accounts for %s are currently busy, waiting in queue", task.Model))
 	}
 
 	errCode := "IMAGE_UPSTREAM_UNAVAILABLE"
@@ -2238,6 +2533,7 @@ func (s *MediaTaskService) pollImageTaskViaLockedAccount(ctx context.Context, ta
 
 	switch poll.Status {
 	case MediaTaskStatusSucceeded:
+		s.renewMediaHoldLease(ctx, task)
 		blobs, dlErr := s.fetchImageOutputsForPersistence(ctx, task, acc, creds, adapter, poll)
 		if dlErr != nil {
 			var upErr *UpstreamVideoError
@@ -2246,12 +2542,26 @@ func (s *MediaTaskService) pollImageTaskViaLockedAccount(ctx context.Context, ta
 			}
 			return s.failTaskAndRelease(ctx, task, "IMAGE_PERSIST_FAILED", "failed to download generated image output")
 		}
+		s.applyCompletedMidjourneyMeta(task, poll)
 		actualCost := s.resolveImageActualCost(ctx, task, acc, blobs)
-		return s.persistOutputsAndSettle(ctx, task, blobs, actualCost)
+		if err := s.persistOutputsAndSettle(ctx, task, blobs, actualCost); err != nil {
+			return err
+		}
+		s.recordMidjourneyParentUpscaledIfNeeded(ctx, task)
+		return nil
 	case MediaTaskStatusFailed:
-		return s.failTaskAndRelease(ctx, task, "IMAGE_GENERATION_FAILED", sanitizePublicErrorText(poll.ErrorMessage, "image generation failed"))
+		if poll.CooldownAccount && task.MediaAccountID != nil && *task.MediaAccountID > 0 && s.mediaAccountSvc != nil {
+			s.mediaAccountSvc.RecordSubmitFailure(ctx, *task.MediaAccountID, &UpstreamVideoError{
+				HTTPStatus:        http.StatusForbidden,
+				Code:              firstNonEmpty(poll.ErrorCode, "UPSTREAM_COOLDOWN"),
+				Message:           firstNonEmpty(poll.CooldownReason, poll.ErrorMessage),
+				RetryAfterSeconds: poll.RetryAfterSeconds,
+				ShouldCooldown:    true,
+			})
+		}
+		return s.failTaskAndRelease(ctx, task, firstNonEmpty(poll.ErrorCode, "IMAGE_GENERATION_FAILED"), sanitizePublicErrorText(poll.ErrorMessage, "image generation failed"))
 	case MediaTaskStatusCancelled:
-		now := time.Now().UTC()
+		now := s.nowUTC()
 		from := task.Status
 		task.Status = MediaTaskStatusCancelled
 		task.CompletedAt = &now
@@ -2271,14 +2581,16 @@ func (s *MediaTaskService) pollImageTaskViaLockedAccount(ctx context.Context, ta
 		}
 		s.releaseDraftUpgradeLock(ctx, task)
 		s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusCancelled, "TASK_CANCELLED", "上游任务已取消，预扣费用已全额退还")
+		s.wakeQueuedTasksForAccountRelease(ctx, task)
 		return nil
 	default:
-		nextPoll := time.Now().UTC().Add(2 * time.Second)
+		nextPoll := s.nowUTC().Add(2 * time.Second)
 		task.Status = MediaTaskStatusRunning
 		if poll.Progress > task.Progress && poll.Progress <= 99 {
 			task.Progress = poll.Progress
 		}
 		task.NextPollAt = &nextPoll
+		s.renewMediaHoldLease(ctx, task)
 		return s.repo.UpdateTaskState(ctx, task)
 	}
 }
@@ -2350,6 +2662,50 @@ func (s *MediaTaskService) resolveImageActualCost(
 	blobs []MediaProviderOutputBlob,
 ) float64 {
 	spec, hasBuiltin := GetBuiltinImageModelSpec(task.Model)
+	if hasBuiltin && spec.ID == ImageModelMidjourneyV9 {
+		isUpscale := strings.EqualFold(task.Action, "upscale")
+		mjTier := "1K"
+		fallbackW, fallbackH := 1024, 1024
+		if isUpscale {
+			mjTier = "4K"
+			fallbackW, fallbackH = 4096, 4096
+		}
+		refCount := len(collectImageReferenceKeys(task.Input))
+		tempOutputs := make([]MediaTaskOutput, 0, len(blobs))
+		for _, b := range blobs {
+			tempOutputs = append(tempOutputs, MediaTaskOutput{Width: b.Width, Height: b.Height})
+		}
+		if s.yingzoPricingSvc != nil {
+			tier := s.resolveEffectiveTierForTask(ctx, task)
+			cost, finalUsage := s.yingzoPricingSvc.SettleImageActualCost(ctx, tier, spec.ID, refCount, tempOutputs, fallbackW, fallbackH, mjTier)
+			if task.BillingMeta == nil {
+				task.BillingMeta = map[string]any{}
+			}
+			task.BillingMeta["billing_mode"] = finalUsage.BillingMode
+			task.BillingMeta["currency"] = "CNY"
+			task.BillingMeta["effective_tier"] = tier
+			task.BillingMeta["usage"] = finalUsage
+			return cost
+		}
+		rateMult := 1.0
+		var pricingOverride map[string]any
+		if acc != nil {
+			if acc.RateMultiplier > 0 {
+				rateMult = acc.RateMultiplier
+			}
+			pricingOverride = acc.PricingOverride
+		}
+		quote, finalUsage := CalculateMidjourneyQuote(spec, isUpscale, rateMult, pricingOverride)
+		if task.BillingMeta == nil {
+			task.BillingMeta = map[string]any{}
+		}
+		task.BillingMeta["billing_mode"] = finalUsage.BillingMode
+		task.BillingMeta["currency"] = finalUsage.Currency
+		task.BillingMeta["rate_multiplier"] = rateMult
+		task.BillingMeta["usage"] = finalUsage
+		return quote.EstimatedCost
+	}
+
 	sizeOrRes := firstNonEmpty(stringFromParams(task.Params, "resolution"), stringFromParams(task.Params, "size"))
 	ratio := firstNonEmpty(stringFromParams(task.Params, "ratio"), stringFromParams(task.Params, "aspect_ratio"))
 	layer, _, _ := ExtractImageLayerOptions(task.Params)
@@ -2732,8 +3088,8 @@ func sanitizePublicErrorText(raw, fallback string) string {
 		return fallback
 	}
 	lower := strings.ToLower(msg)
-	// 防止把上游域名、Key、厂商名泄漏给下游客户端
-	for _, sensitive := range []string{"http://", "https://", "sk-", "bearer ", "xingapi", "mai-token", "newtoken", "maitoken", "sdj分组"} {
+	// 防止把上游域名、Key、厂商名、Discord 内部凭据或代理账密泄漏给下游客户端
+	for _, sensitive := range []string{"http://", "https://", "socks5://", "socks5h://", "sk-", "bearer ", "mfa.", "authorization", "discord.com/api", "xingapi", "mai-token", "newtoken", "maitoken", "sdj分组"} {
 		if strings.Contains(lower, sensitive) {
 			return fallback
 		}
@@ -2963,6 +3319,7 @@ func (s *MediaTaskService) persistOutputsAndSettle(ctx context.Context, task *Me
 	}
 
 	s.recordTaskSettledUsage(ctx, task, actualCost)
+	s.wakeQueuedTasksForAccountRelease(ctx, task)
 	return nil
 }
 
@@ -3024,6 +3381,7 @@ func (s *MediaTaskService) failTaskAndRelease(ctx context.Context, task *MediaTa
 	}
 	s.releaseDraftUpgradeLock(ctx, task)
 	s.recordTaskRefundedUsage(ctx, task, MediaTaskStatusFailed, errCode, errMsg)
+	s.wakeQueuedTasksForAccountRelease(ctx, task)
 	return nil
 }
 
@@ -3216,6 +3574,197 @@ func (s *MediaTaskService) applyCompletedVideoDraftAndExtraMeta(task *MediaTaskR
 		}
 	}
 	task.BillingMeta["draft"] = &dm
+}
+
+type midjourneyUpscalePrepMeta struct {
+	messageID    string
+	flags        int
+	uCustomID    string
+	upscaleIndex int
+}
+
+// prepareMidjourneyUpscaleSource 校验二阶段 4K 选图放大请求的源四宫格任务与 Discord 按钮元数据（不锁死重复放大，支持多次选不同象限）。
+func (s *MediaTaskService) prepareMidjourneyUpscaleSource(
+	ctx context.Context,
+	userID int64,
+	targetModel string,
+	params map[string]any,
+) (*MediaTaskRecord, midjourneyUpscalePrepMeta, error) {
+	if s.repo == nil {
+		return nil, midjourneyUpscalePrepMeta{}, infraerrors.ServiceUnavailable("MEDIA_TASK_REPO_UNAVAILABLE", "media task repository is unavailable")
+	}
+	sourceTaskID := strings.TrimSpace(stringFromParams(params, "source_task_id"))
+	if sourceTaskID == "" {
+		return nil, midjourneyUpscalePrepMeta{}, infraerrors.BadRequest("SOURCE_TASK_ID_REQUIRED", "params.source_task_id is required for upscale action")
+	}
+	upscaleIdx, hasIdx := optionalIntFromParams(params, "upscale_index")
+	if !hasIdx || upscaleIdx < 1 || upscaleIdx > 4 {
+		return nil, midjourneyUpscalePrepMeta{}, infraerrors.BadRequest("INVALID_UPSCALE_INDEX", "params.upscale_index must be an integer between 1 and 4")
+	}
+
+	src, err := s.repo.GetTaskByID(ctx, sourceTaskID)
+	if err != nil {
+		return nil, midjourneyUpscalePrepMeta{}, err
+	}
+	if src == nil || src.UserID != userID {
+		return nil, midjourneyUpscalePrepMeta{}, infraerrors.BadRequest("MIDJOURNEY_SOURCE_TASK_NOT_FOUND", "source Midjourney task not found or does not belong to current user")
+	}
+	if src.Modality != MediaModalityImage || !IsMidjourneyImageModel(src.Model) || !IsMidjourneyImageModel(targetModel) {
+		return nil, midjourneyUpscalePrepMeta{}, infraerrors.BadRequest("MIDJOURNEY_SOURCE_MODEL_MISMATCH", "source task must be a midjourney-v9 image task")
+	}
+	if src.Status != MediaTaskStatusSucceeded {
+		return nil, midjourneyUpscalePrepMeta{}, infraerrors.BadRequest("MIDJOURNEY_SOURCE_NOT_READY", "source Midjourney grid task has not completed yet")
+	}
+	if strings.EqualFold(strings.TrimSpace(src.Action), "upscale") {
+		return nil, midjourneyUpscalePrepMeta{}, infraerrors.BadRequest("MIDJOURNEY_SOURCE_NOT_GRID", "cannot upscale an already upscaled image task")
+	}
+	if src.MediaAccountID == nil || *src.MediaAccountID <= 0 {
+		return nil, midjourneyUpscalePrepMeta{}, infraerrors.BadRequest("MIDJOURNEY_SOURCE_UNAVAILABLE", "source Midjourney task is missing account binding")
+	}
+
+	// 校验 7 天选图放大有效期
+	var expiresAt time.Time
+	if mjMeta := ExtractMidjourneyMetaFromBillingMeta(src.BillingMeta); mjMeta != nil && mjMeta.ExpiresAt != "" {
+		if parsed, parseErr := time.Parse(time.RFC3339, mjMeta.ExpiresAt); parseErr == nil {
+			expiresAt = parsed
+		}
+	}
+	if expiresAt.IsZero() && src.CompletedAt != nil {
+		expiresAt = src.CompletedAt.UTC().Add(midjourneyUpscaleTTL)
+	}
+	if !expiresAt.IsZero() && s.nowUTC().After(expiresAt) {
+		return nil, midjourneyUpscalePrepMeta{}, infraerrors.BadRequest("MIDJOURNEY_GRID_EXPIRED", "source Midjourney grid task has exceeded the 7-day upscale window")
+	}
+
+	// 从持久化内部 billing_meta 提取 Discord message_id、flags 与目标象限 U 按钮 custom_id
+	msgID, flags, uCustomID := extractMidjourneyInternalButton(src.BillingMeta, upscaleIdx)
+	if msgID == "" || uCustomID == "" {
+		return nil, midjourneyUpscalePrepMeta{}, infraerrors.BadRequest("MIDJOURNEY_SOURCE_METADATA_MISSING", fmt.Sprintf("source Midjourney task is missing upscale button metadata for index %d", upscaleIdx))
+	}
+	return src, midjourneyUpscalePrepMeta{
+		messageID:    msgID,
+		flags:        flags,
+		uCustomID:    uCustomID,
+		upscaleIndex: upscaleIdx,
+	}, nil
+}
+
+func extractMidjourneyInternalButton(billingMeta map[string]any, upscaleIdx int) (messageID string, flags int, uCustomID string) {
+	if len(billingMeta) == 0 {
+		return "", 0, ""
+	}
+	internal := videoAsMap(billingMeta["_mj_internal"])
+	if len(internal) == 0 {
+		// 兼容扁平存储
+		internal = billingMeta
+	}
+	messageID = strings.TrimSpace(videoAsString(internal["message_id"]))
+	if f, ok := toFloat64(internal["flags"]); ok {
+		flags = int(f)
+	}
+	idxKey := strconv.Itoa(upscaleIdx)
+	switch btns := internal["u_buttons"].(type) {
+	case map[int]string:
+		uCustomID = strings.TrimSpace(btns[upscaleIdx])
+	case map[string]string:
+		uCustomID = strings.TrimSpace(btns[idxKey])
+	case map[string]any:
+		uCustomID = strings.TrimSpace(videoAsString(btns[idxKey]))
+	}
+	return messageID, flags, uCustomID
+}
+
+func (s *MediaTaskService) applyCompletedMidjourneyMeta(task *MediaTaskRecord, poll *MediaProviderPollResult) {
+	if task == nil || !IsMidjourneyImageModel(task.Model) {
+		return
+	}
+	if task.BillingMeta == nil {
+		task.BillingMeta = map[string]any{}
+	}
+	if strings.EqualFold(strings.TrimSpace(task.Action), "upscale") {
+		srcTaskID := strings.TrimSpace(stringFromParams(task.Params, "_mj_source_task_id"))
+		upscaleIdx := intFromParams(task.Params, "_mj_upscale_index", 0)
+		task.BillingMeta["midjourney"] = &MediaTaskMidjourneyMeta{
+			Stage:        "upscaled",
+			CanUpscale:   false,
+			SourceTaskID: srcTaskID,
+			UpscaleIndex: upscaleIdx,
+		}
+		return
+	}
+	if poll != nil && poll.BillingMeta != nil {
+		if internal, ok := poll.BillingMeta["_mj_internal"]; ok && internal != nil {
+			task.BillingMeta["_mj_internal"] = internal
+		}
+	}
+	expiresAt := s.nowUTC().Add(midjourneyUpscaleTTL).Format(time.RFC3339)
+	existing := ExtractMidjourneyMetaFromBillingMeta(task.BillingMeta)
+	var upscaled []int
+	if existing != nil {
+		upscaled = existing.UpscaledIndices
+	}
+	canUpscale := hasMidjourneyGridButtons(task.BillingMeta)
+	task.BillingMeta["midjourney"] = &MediaTaskMidjourneyMeta{
+		Stage:           "grid",
+		CanUpscale:      canUpscale,
+		GridCount:       4,
+		UpscaledIndices: upscaled,
+		ExpiresAt:       expiresAt,
+	}
+}
+
+func hasMidjourneyGridButtons(billingMeta map[string]any) bool {
+	for idx := 1; idx <= 4; idx++ {
+		msgID, _, uCustomID := extractMidjourneyInternalButton(billingMeta, idx)
+		if msgID != "" && uCustomID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *MediaTaskService) recordMidjourneyParentUpscaledIfNeeded(ctx context.Context, childTask *MediaTaskRecord) {
+	if s.repo == nil || childTask == nil || !IsMidjourneyImageModel(childTask.Model) || !strings.EqualFold(strings.TrimSpace(childTask.Action), "upscale") {
+		return
+	}
+	srcTaskID := strings.TrimSpace(stringFromParams(childTask.Params, "_mj_source_task_id"))
+	upscaleIdx := intFromParams(childTask.Params, "_mj_upscale_index", 0)
+	if srcTaskID == "" || upscaleIdx < 1 || upscaleIdx > 4 {
+		return
+	}
+	src, err := s.repo.GetTaskByID(ctx, srcTaskID)
+	if err != nil || src == nil {
+		return
+	}
+	if src.BillingMeta == nil {
+		src.BillingMeta = map[string]any{}
+	}
+	mj := ExtractMidjourneyMetaFromBillingMeta(src.BillingMeta)
+	if mj == nil {
+		expiresAt := ""
+		if src.CompletedAt != nil {
+			expiresAt = src.CompletedAt.UTC().Add(midjourneyUpscaleTTL).Format(time.RFC3339)
+		}
+		mj = &MediaTaskMidjourneyMeta{
+			Stage:      "grid",
+			CanUpscale: true,
+			GridCount:  4,
+			ExpiresAt:  expiresAt,
+		}
+	}
+	mj.UpscaledIndices = normalizeMidjourneyUpscaledIndices(append(mj.UpscaledIndices, upscaleIdx))
+	// 保持父任务可继续对其他象限发起放大（仅受 7 天有效期控制）
+	if mj.ExpiresAt != "" {
+		if exp, parseErr := time.Parse(time.RFC3339, mj.ExpiresAt); parseErr == nil && s.nowUTC().After(exp) {
+			mj.CanUpscale = false
+		} else {
+			mj.CanUpscale = true
+		}
+	} else {
+		mj.CanUpscale = true
+	}
+	src.BillingMeta["midjourney"] = mj
+	_ = s.repo.UpdateTaskState(ctx, src)
 }
 
 func (s *MediaTaskService) buildProviderSubmitRequest(ctx context.Context, task *MediaTaskRecord) (MediaProviderSubmitRequest, error) {
@@ -3560,16 +4109,26 @@ func buildMediaTaskUsageLogInput(
 	switch strings.ToLower(strings.TrimSpace(task.Modality)) {
 	case MediaModalityImage:
 		billingMode = string(BillingModeImage)
-		if len(task.Outputs) > 0 {
-			imageCount = len(task.Outputs)
-		} else {
-			imageCount = intFromParams(task.Params, "n", 1)
-			if imageCount < 1 {
-				imageCount = 1
+		if IsMidjourneyImageModel(task.Model) {
+			billingMode = ImageBillingModePerRequest
+			imageCount = 1
+			tier := "1K"
+			if strings.EqualFold(strings.TrimSpace(task.Action), "upscale") {
+				tier = "4K"
 			}
-		}
-		if tier := normalizeUsageLogImageSize(resolveImageBillingTierForQuote(task.Params)); tier != "" {
 			imageSize = &tier
+		} else {
+			if len(task.Outputs) > 0 {
+				imageCount = len(task.Outputs)
+			} else {
+				imageCount = intFromParams(task.Params, "n", 1)
+				if imageCount < 1 {
+					imageCount = 1
+				}
+			}
+			if tier := normalizeUsageLogImageSize(resolveImageBillingTierForQuote(task.Params)); tier != "" {
+				imageSize = &tier
+			}
 		}
 	case MediaModalityVideo:
 		billingMode = string(BillingModeVideo)
@@ -3639,6 +4198,22 @@ func normalizeUsageLogImageSize(raw string) string {
 	}
 }
 
+func (s *MediaTaskService) processDueTasksBatch(ctx context.Context) {
+	if s.repo == nil {
+		return
+	}
+	due, err := s.repo.ListDueTasks(ctx, s.nowUTC(), 20)
+	if err != nil {
+		return
+	}
+	for _, task := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		_ = s.ProcessTaskOnce(ctx, task.TaskID)
+	}
+}
+
 func (s *MediaTaskService) runTaskWorkerLoop(ctx context.Context) {
 	pollTicker := time.NewTicker(3 * time.Second)
 	defer pollTicker.Stop()
@@ -3647,20 +4222,10 @@ func (s *MediaTaskService) runTaskWorkerLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.wakeCh:
+			s.processDueTasksBatch(ctx)
 		case <-pollTicker.C:
-			if s.repo == nil {
-				continue
-			}
-			due, err := s.repo.ListDueTasks(ctx, time.Now().UTC(), 20)
-			if err != nil {
-				continue
-			}
-			for _, task := range due {
-				if ctx.Err() != nil {
-					return
-				}
-				_ = s.ProcessTaskOnce(ctx, task.TaskID)
-			}
+			s.processDueTasksBatch(ctx)
 		default:
 			if s.queue != nil {
 				taskID, err := s.queue.PopTask(ctx, 1*time.Second)
@@ -3671,6 +4236,8 @@ func (s *MediaTaskService) runTaskWorkerLoop(ctx context.Context) {
 				select {
 				case <-ctx.Done():
 					return
+				case <-s.wakeCh:
+					s.processDueTasksBatch(ctx)
 				case <-time.After(1 * time.Second):
 				}
 			}

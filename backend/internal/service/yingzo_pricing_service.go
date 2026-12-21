@@ -394,6 +394,12 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 				RefImagePrice: &museRefPrice,
 				FreeRefImages: &museFreeRefs,
 			},
+			ImageModelMidjourneyV9: {
+				ResolutionPrices: map[string]float64{
+					"1K": 0.30, // 首轮四宫格生图（按次）
+					"4K": 0.60, // 二阶段选图 4K 放大（按次）
+				},
+			},
 			"gpt-image-2.5-flare": {
 				ResolutionPrices: map[string]float64{"1K": 0.30, "2K": 0.50, "4K": 0.90},
 			},
@@ -1239,6 +1245,35 @@ func (s *YingzoPricingService) QuoteImage(
 		refImageCount = 0
 	}
 	if spec, isBuiltin := GetBuiltinImageModelSpec(model); isBuiltin {
+		// Midjourney V9 等按次计费模型：严格按操作档位（1K=四宫格生图、4K=选图放大）按次计费，1 次 = 1 张，不按像素面积重新归档、不计参考图费
+		if spec.BillingMode == ImageBillingModePerRequest {
+			resTier := normalizeYingzoImageTierKey(rawTierHint)
+			if resTier != "4K" {
+				resTier = "1K"
+			}
+			unitPrice := lookupImageResolutionUnitPrice(pricing, resTier)
+			estimated := QuantizeUsageBillingAmount(unitPrice)
+			tierLabel := "四宫格生图(1K)"
+			tier1KCount := 1
+			if resTier == "4K" {
+				tierLabel = "选图放大(4K)"
+				tier1KCount = 0
+			}
+			rule := fmt.Sprintf("按次计费 · %s（¥%.2f/次）", tierLabel, unitPrice)
+			usage := MediaTaskUsage{
+				BillingMode:  ImageBillingModePerRequest,
+				OutputImages: 1,
+				RefImages:    refImageCount,
+				Tier1KCount:  tier1KCount,
+				Currency:     "CNY",
+			}
+			return &MediaQuoteResponse{
+				Currency:      "CNY",
+				EstimatedCost: estimated,
+				HoldAmount:    estimated,
+				PricingRule:   rule,
+			}, usage
+		}
 		estOutputs := outputCount
 		if layer {
 			if layerMaxCount > 0 {
@@ -1360,6 +1395,25 @@ func (s *YingzoPricingService) SettleImageActualCost(
 		refImageCount = 0
 	}
 	if spec, isBuiltin := GetBuiltinImageModelSpec(model); isBuiltin {
+		if spec.BillingMode == ImageBillingModePerRequest {
+			resTier := normalizeYingzoImageTierKey(rawTierHint)
+			if resTier != "4K" {
+				resTier = "1K"
+			}
+			unitPrice := lookupImageResolutionUnitPrice(pricing, resTier)
+			actual := QuantizeUsageBillingAmount(unitPrice)
+			tier1KCount := 1
+			if resTier == "4K" {
+				tier1KCount = 0
+			}
+			return actual, MediaTaskUsage{
+				BillingMode:  ImageBillingModePerRequest,
+				OutputImages: 1,
+				RefImages:    refImageCount,
+				Tier1KCount:  tier1KCount,
+				Currency:     "CNY",
+			}
+		}
 		refPrice := spec.RefImagePrice
 		if pricing.RefImagePrice != nil {
 			refPrice = *pricing.RefImagePrice
@@ -1739,6 +1793,11 @@ func (s *YingzoPricingService) ResolveLLMChannelPricePerM(
 func (s *YingzoPricingService) BuildImagePricingSummary(ctx context.Context, tier, modelID string, allowedSizes []string) string {
 	cfg := s.GetConfig(ctx)
 	pricing, _ := s.resolveImagePricing(cfg, tier, modelID)
+	if canonicalYingzoImageModelKey(modelID) == ImageModelMidjourneyV9 {
+		p1k := lookupImageResolutionUnitPrice(pricing, "1K")
+		p4k := lookupImageResolutionUnitPrice(pricing, "4K")
+		return fmt.Sprintf("四宫格生图(1K): ¥%.2f/次 · 选图放大(4K): ¥%.2f/次", p1k, p4k)
+	}
 	sizes := allowedSizes
 	if len(sizes) == 0 {
 		if spec, ok := GetBuiltinImageModelSpec(modelID); ok {
@@ -1881,9 +1940,13 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 		}
 	}
 
-	// 先置入内置图片模型（Seedream 5.5、Muse Image 2.0 等）
+	// 先置入内置图片模型（Seedream 5.5、Muse Image 2.0、Midjourney V9 等）
 	for _, spec := range ListBuiltinImageModelSpecs() {
-		addImage(spec.ID, spec.Label, spec.Resolutions, spec.RefImagePrice > 0, spec.SupportsLayer)
+		resolutions := spec.Resolutions
+		if spec.ID == ImageModelMidjourneyV9 {
+			resolutions = []string{"1K", "4K"}
+		}
+		addImage(spec.ID, spec.Label, resolutions, spec.RefImagePrice > 0, spec.SupportsLayer)
 	}
 
 	if s.accountRepo != nil {
@@ -1933,7 +1996,11 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 
 	builtinImageFlags := func(modelID string) (supportsRef bool, supportsLayer bool, defaultRes []string) {
 		if spec, ok := GetBuiltinImageModelSpec(modelID); ok {
-			return spec.RefImagePrice > 0, spec.SupportsLayer, spec.Resolutions
+			res := spec.Resolutions
+			if spec.ID == ImageModelMidjourneyV9 {
+				res = []string{"1K", "4K"}
+			}
+			return spec.RefImagePrice > 0, spec.SupportsLayer, res
 		}
 		return false, false, nil
 	}

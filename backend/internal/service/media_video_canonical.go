@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -111,33 +112,34 @@ type PublicImageDataItem struct {
 
 // PublicVideoTaskView 是严格对齐下游契约的 5 态脱敏多模态任务响应体（视频/图片同核，绝不暴露上游供应商细节）。
 type PublicVideoTaskView struct {
-	ID            string                `json:"id"`
-	TaskID        string                `json:"task_id"`
-	Object        string                `json:"object"`
-	ClientTaskID  string                `json:"client_task_id,omitempty"`
-	Modality      string                `json:"modality"`
-	Action        string                `json:"action"`
-	TaskType      string                `json:"task_type,omitempty"`
-	Model         string                `json:"model"`
-	Status        string                `json:"status"` // queued | running | succeeded | failed | cancelled
-	Progress      int                   `json:"progress"`
-	VideoURL      string                `json:"video_url,omitempty"`
-	LastFrameURL  string                `json:"last_frame_url,omitempty"`
-	AudioURL      string                `json:"audio_url,omitempty"`
-	Draft         *MediaTaskDraftMeta   `json:"draft,omitempty"`
-	Outputs       []MediaTaskOutput     `json:"outputs"`
-	Images        []PublicImageItem     `json:"images,omitempty"`
-	Data          []PublicImageDataItem `json:"data,omitempty"`
-	URLs          []string              `json:"urls,omitempty"`
-	Usage         *MediaTaskUsage       `json:"usage,omitempty"`
-	EstimatedCost float64               `json:"estimated_cost"`
-	HoldAmount    float64               `json:"hold_amount"`
-	ActualCost    float64               `json:"actual_cost"`
-	Error         *MediaTaskError       `json:"error"`
-	CreatedAt     time.Time             `json:"created_at"`
-	StartedAt     *time.Time            `json:"started_at,omitempty"`
-	CompletedAt   *time.Time            `json:"completed_at,omitempty"`
-	UpdatedAt     time.Time             `json:"updated_at"`
+	ID            string                   `json:"id"`
+	TaskID        string                   `json:"task_id"`
+	Object        string                   `json:"object"`
+	ClientTaskID  string                   `json:"client_task_id,omitempty"`
+	Modality      string                   `json:"modality"`
+	Action        string                   `json:"action"`
+	TaskType      string                   `json:"task_type,omitempty"`
+	Model         string                   `json:"model"`
+	Status        string                   `json:"status"` // queued | running | succeeded | failed | cancelled
+	Progress      int                      `json:"progress"`
+	VideoURL      string                   `json:"video_url,omitempty"`
+	LastFrameURL  string                   `json:"last_frame_url,omitempty"`
+	AudioURL      string                   `json:"audio_url,omitempty"`
+	Draft         *MediaTaskDraftMeta      `json:"draft,omitempty"`
+	Midjourney    *MediaTaskMidjourneyMeta `json:"midjourney,omitempty"`
+	Outputs       []MediaTaskOutput        `json:"outputs"`
+	Images        []PublicImageItem        `json:"images,omitempty"`
+	Data          []PublicImageDataItem    `json:"data,omitempty"`
+	URLs          []string                 `json:"urls,omitempty"`
+	Usage         *MediaTaskUsage          `json:"usage,omitempty"`
+	EstimatedCost float64                  `json:"estimated_cost"`
+	HoldAmount    float64                  `json:"hold_amount"`
+	ActualCost    float64                  `json:"actual_cost"`
+	Error         *MediaTaskError          `json:"error"`
+	CreatedAt     time.Time                `json:"created_at"`
+	StartedAt     *time.Time               `json:"started_at,omitempty"`
+	CompletedAt   *time.Time               `json:"completed_at,omitempty"`
+	UpdatedAt     time.Time                `json:"updated_at"`
 }
 
 // PublicVideoTaskListResponse 是 GET /v1/videos 与 GET /v1/media/tasks 的脱敏列表响应。
@@ -268,6 +270,7 @@ func ToPublicVideoTaskView(task *MediaTaskRecord) *PublicVideoTaskView {
 		}
 	}
 	draftMeta := ExtractDraftMetaFromBillingMeta(task.BillingMeta)
+	mjMeta := ExtractMidjourneyMetaFromBillingMeta(task.BillingMeta)
 
 	return &PublicVideoTaskView{
 		ID:            task.TaskID,
@@ -284,6 +287,7 @@ func ToPublicVideoTaskView(task *MediaTaskRecord) *PublicVideoTaskView {
 		LastFrameURL:  lastFrameURL,
 		AudioURL:      audioURL,
 		Draft:         draftMeta,
+		Midjourney:    mjMeta,
 		Outputs:       outputs,
 		Images:        images,
 		Data:          dataItems,
@@ -1129,6 +1133,106 @@ func ExtractDraftMetaFromBillingMeta(meta map[string]any) *MediaTaskDraftMeta {
 			out.CanUpgrade = false
 		}
 	}
+	return out
+}
+
+// ExtractMidjourneyMetaFromBillingMeta 从持久化 billing_meta 解析脱敏对外 MediaTaskMidjourneyMeta（严禁透出 Discord 内部字段）。
+func ExtractMidjourneyMetaFromBillingMeta(meta map[string]any) *MediaTaskMidjourneyMeta {
+	if len(meta) == 0 {
+		return nil
+	}
+	raw, ok := meta["midjourney"]
+	if !ok || raw == nil {
+		return nil
+	}
+	var out *MediaTaskMidjourneyMeta
+	switch v := raw.(type) {
+	case MediaTaskMidjourneyMeta:
+		cp := v
+		if len(v.UpscaledIndices) > 0 {
+			cp.UpscaledIndices = append([]int(nil), v.UpscaledIndices...)
+		}
+		out = &cp
+	case *MediaTaskMidjourneyMeta:
+		if v == nil {
+			return nil
+		}
+		cp := *v
+		if len(v.UpscaledIndices) > 0 {
+			cp.UpscaledIndices = append([]int(nil), v.UpscaledIndices...)
+		}
+		out = &cp
+	case map[string]any:
+		parsed := &MediaTaskMidjourneyMeta{
+			Stage:        strings.TrimSpace(videoAsString(v["stage"])),
+			ExpiresAt:    strings.TrimSpace(videoAsString(v["expires_at"])),
+			SourceTaskID: strings.TrimSpace(videoAsString(v["source_task_id"])),
+		}
+		if b, ok := v["can_upscale"].(bool); ok {
+			parsed.CanUpscale = b
+		}
+		if f, ok := toFloat64(v["grid_count"]); ok && f > 0 {
+			parsed.GridCount = int(f)
+		}
+		if f, ok := toFloat64(v["upscale_index"]); ok && f >= 1 && f <= 4 {
+			parsed.UpscaleIndex = int(f)
+		}
+		parsed.UpscaledIndices = parseMidjourneyUpscaledIndices(v["upscaled_indices"])
+		out = parsed
+	default:
+		return nil
+	}
+	if out.Stage == "" {
+		return nil
+	}
+	if len(out.UpscaledIndices) > 0 {
+		out.UpscaledIndices = normalizeMidjourneyUpscaledIndices(out.UpscaledIndices)
+	}
+	if out.Stage == "upscaled" {
+		out.CanUpscale = false
+	} else if out.CanUpscale && out.ExpiresAt != "" {
+		if exp, err := time.Parse(time.RFC3339, out.ExpiresAt); err == nil && time.Now().UTC().After(exp) {
+			out.CanUpscale = false
+		}
+	}
+	return out
+}
+
+func parseMidjourneyUpscaledIndices(raw any) []int {
+	if raw == nil {
+		return nil
+	}
+	var list []int
+	switch arr := raw.(type) {
+	case []int:
+		list = append(list, arr...)
+	case []any:
+		for _, item := range arr {
+			if f, ok := toFloat64(item); ok {
+				list = append(list, int(f))
+			}
+		}
+	}
+	return normalizeMidjourneyUpscaledIndices(list)
+}
+
+func normalizeMidjourneyUpscaledIndices(in []int) []int {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[int]struct{}, 4)
+	out := make([]int, 0, 4)
+	for _, idx := range in {
+		if idx < 1 || idx > 4 {
+			continue
+		}
+		if _, dup := seen[idx]; dup {
+			continue
+		}
+		seen[idx] = struct{}{}
+		out = append(out, idx)
+	}
+	sort.Ints(out)
 	return out
 }
 

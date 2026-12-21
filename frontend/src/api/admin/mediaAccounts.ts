@@ -14,6 +14,7 @@ export type MediaAdapterType =
   | 'oairegbox'
   | 'xingapi'
   | 'openai_images'
+  | 'midjourney_discord'
 export type MediaAccountStatus = 'active' | 'disabled'
 export type MediaOutputStorageRule = 'follow_global' | 'forward_url'
 
@@ -34,7 +35,7 @@ export interface MediaAdminModelCatalogItem {
   label: string
   modality?: MediaModality
   family: string
-  billing_mode: 'token' | 'per_second' | 'per_image_pixel_tier' | string
+  billing_mode: 'token' | 'per_second' | 'per_image_pixel_tier' | 'per_request' | string
   currency: string
   min_duration?: number
   max_duration?: number
@@ -95,6 +96,13 @@ export interface MediaAccountSupportedModel {
   enabled: boolean
 }
 
+export interface MediaAccountExtra {
+  server_id?: string
+  channel_id?: string
+  proxy_url?: string
+  [key: string]: unknown
+}
+
 export interface MediaAccount {
   id: number
   name: string
@@ -118,6 +126,7 @@ export interface MediaAccount {
   last_used_at: string | null
   last_error: string
   notes: string
+  extra?: MediaAccountExtra
   created_at: string
   updated_at: string
 }
@@ -163,6 +172,7 @@ export interface CreateMediaAccountRequest {
   status?: MediaAccountStatus
   schedulable?: boolean
   notes?: string
+  extra?: MediaAccountExtra
 }
 
 export interface UpdateMediaAccountRequest {
@@ -181,6 +191,7 @@ export interface UpdateMediaAccountRequest {
   status?: MediaAccountStatus
   schedulable?: boolean
   notes?: string
+  extra?: MediaAccountExtra
 }
 
 export interface UpdateMediaAccountStatusRequest {
@@ -195,6 +206,7 @@ export interface TestMediaAccountDraftRequest {
   base_url: string
   api_key?: string
   account_id?: number
+  extra?: MediaAccountExtra
 }
 
 export interface TestMediaAccountResponse {
@@ -352,6 +364,16 @@ export const DEFAULT_IMAGE_ADAPTERS: MediaAdapterMeta[] = [
     default_base_url: 'https://api.oairegbox.cc',
     default_models: ['muse-image-2.0'],
     recommended_models: ['muse-image-2.0']
+  },
+  {
+    type: 'midjourney_discord',
+    modality: 'image',
+    name: 'Midjourney (Discord)',
+    description:
+      '通过 Discord 号池直连 Midjourney V9（首轮 1K 四宫格生图 + 一键 4K 选图放大），支持并发排队、单号独立代理与强制 OSS 转存',
+    default_base_url: '',
+    default_models: ['midjourney-v9'],
+    recommended_models: ['midjourney-v9']
   }
 ]
 
@@ -582,6 +604,22 @@ export const DEFAULT_IMAGE_MODELS: ImageAdminModelCatalogItem[] = [
     layer_max_count_max: 0,
     pricing_summary: '2K: 0.03元/张',
     supported_adapters: ['oairegbox']
+  },
+  {
+    id: 'midjourney-v9',
+    label: 'Midjourney V9',
+    modality: 'image',
+    family: 'midjourney',
+    billing_mode: 'per_request',
+    currency: 'CNY',
+    resolutions: ['1K'],
+    ratios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'],
+    max_ref_images: 10,
+    supports_layer: false,
+    layer_max_count_min: 0,
+    layer_max_count_max: 0,
+    pricing_summary: '四宫格生图(1K): ¥0.30/次 · 选图放大(4K): ¥0.60/次',
+    supported_adapters: ['midjourney_discord']
   }
 ]
 

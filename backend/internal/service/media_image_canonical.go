@@ -14,6 +14,8 @@ type UnifiedImageRequest struct {
 	Model           string          `json:"model"`
 	ClientTaskID    string          `json:"client_task_id,omitempty"`
 	Action          string          `json:"action,omitempty"`
+	SourceTaskID    string          `json:"source_task_id,omitempty"`
+	UpscaleIndex    *int            `json:"upscale_index,omitempty"`
 	Prompt          string          `json:"prompt,omitempty"`
 	NegativePrompt  string          `json:"negative_prompt,omitempty"`
 	Resolution      string          `json:"resolution,omitempty"`
@@ -43,6 +45,7 @@ type UnifiedImageRequest struct {
 // UnifiedImageJobSpec 是经过严格校验、OSS 2h 预签名与 (size+ratio)->WxH 换算后的标准图片任务中间表示。
 type UnifiedImageJobSpec struct {
 	TaskID             string
+	Action             string // "generate" | "upscale"
 	LogicalModel       string
 	UpstreamModel      string
 	Prompt             string
@@ -110,6 +113,14 @@ func (r UnifiedImageRequest) ToCreateMediaTaskRequest() CreateMediaTaskRequest {
 	}
 	if r.LayerMaxCount != nil {
 		params["layer_max_count"] = *r.LayerMaxCount
+	}
+	if srcID := strings.TrimSpace(r.SourceTaskID); srcID != "" && strings.TrimSpace(stringFromParams(params, "source_task_id")) == "" {
+		params["source_task_id"] = srcID
+	}
+	if r.UpscaleIndex != nil {
+		if _, exists := params["upscale_index"]; !exists {
+			params["upscale_index"] = *r.UpscaleIndex
+		}
 	}
 
 	refList := make([]string, 0)
@@ -274,18 +285,46 @@ func collectImageReferenceKeys(input MediaTaskInput) []string {
 	return refs
 }
 
-// ValidateUnifiedImageRequest 在建单与预冻结前对图片任务做完整校验（含图层拆解互斥规则、SSRF 与分辨率范围）。
+// ValidateUnifiedImageRequest 在建单与预冻结前对图片任务做完整校验（含 Midjourney 放大校验、图层拆解互斥规则、SSRF 与分辨率范围）。
 func ValidateUnifiedImageRequest(req CreateMediaTaskRequest, allowLoopbackForTest bool) error {
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action == "" {
+		action = "generate"
+	}
+
+	layer, layerMaxCount, hasLayerMaxCount := ExtractImageLayerOptions(req.Params)
+	nVal, hasN := optionalIntFromParams(req.Params, "n")
+	builtinSpec, isBuiltin := GetBuiltinImageModelSpec(req.Model)
+	isMidjourney := isBuiltin && builtinSpec.ID == ImageModelMidjourneyV9
+
+	// 二阶段选图 4K 放大（action == "upscale"）：允许 prompt 为空，校验 source_task_id 与 upscale_index (1..4)
+	if action == "upscale" {
+		if !isBuiltin || !builtinSpec.SupportsGridUpscale {
+			return infraerrors.BadRequest("UNSUPPORTED_ACTION", fmt.Sprintf("model %s does not support upscale action", req.Model))
+		}
+		if layer {
+			return infraerrors.BadRequest("LAYER_NOT_SUPPORTED", fmt.Sprintf("model %s does not support layer decomposition", builtinSpec.ID))
+		}
+		if hasN && nVal != 1 {
+			return infraerrors.BadRequest("INVALID_IMAGE_COUNT", "n must be 1 for upscale action")
+		}
+		sourceTaskID := strings.TrimSpace(stringFromParams(req.Params, "source_task_id"))
+		if sourceTaskID == "" {
+			return infraerrors.BadRequest("SOURCE_TASK_ID_REQUIRED", "params.source_task_id is required for upscale action")
+		}
+		upscaleIdx, hasIdx := optionalIntFromParams(req.Params, "upscale_index")
+		if !hasIdx || upscaleIdx < 1 || upscaleIdx > 4 {
+			return infraerrors.BadRequest("INVALID_UPSCALE_INDEX", "params.upscale_index must be an integer between 1 and 4")
+		}
+		return nil
+	}
+
 	refs := collectImageReferenceKeys(req.Input)
 	for _, ref := range refs {
 		if err := ValidateMediaAssetRef(ref, allowLoopbackForTest); err != nil {
 			return err
 		}
 	}
-
-	layer, layerMaxCount, hasLayerMaxCount := ExtractImageLayerOptions(req.Params)
-	nVal, hasN := optionalIntFromParams(req.Params, "n")
-	builtinSpec, isBuiltin := GetBuiltinImageModelSpec(req.Model)
 
 	if layer && isBuiltin && !builtinSpec.SupportsLayer {
 		return infraerrors.BadRequest("LAYER_NOT_SUPPORTED", fmt.Sprintf("model %s does not support layer decomposition", builtinSpec.ID))
@@ -309,6 +348,8 @@ func ValidateUnifiedImageRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 		maxN := 16
 		if isBuiltin && builtinSpec.ID == ImageModelMuseImage20 {
 			maxN = 4
+		} else if isMidjourney {
+			maxN = 1
 		}
 		if hasN && (nVal < 1 || nVal > maxN) {
 			return infraerrors.BadRequest("INVALID_IMAGE_COUNT", fmt.Sprintf("n must be between 1 and %d", maxN))
@@ -320,6 +361,9 @@ func ValidateUnifiedImageRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 			return infraerrors.BadRequest("TOO_MANY_REFERENCE_IMAGES", fmt.Sprintf("model %s supports at most %d reference images", builtinSpec.ID, builtinSpec.MaxRefImages))
 		}
 		sizeOrRes := firstNonEmpty(stringFromParams(req.Params, "resolution"), stringFromParams(req.Params, "size"))
+		if isMidjourney && sizeOrRes != "" && !strings.EqualFold(sizeOrRes, "1K") && !strings.EqualFold(sizeOrRes, "auto") {
+			return infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("resolution %q is not supported by %s initial generation (only 1K is supported)", sizeOrRes, builtinSpec.ID))
+		}
 		ratio := firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio"))
 		if _, _, _, _, _, err := ResolveBuiltinImageResolution(builtinSpec, sizeOrRes, ratio, layer); err != nil {
 			if strings.HasPrefix(err.Error(), "ratio ") {
@@ -339,8 +383,13 @@ func BuildUnifiedImageJobSpec(
 	upstreamModel string,
 	allowLoopbackForTest bool,
 ) (*UnifiedImageJobSpec, error) {
+	action := strings.ToLower(strings.TrimSpace(task.Action))
+	if action == "" {
+		action = "generate"
+	}
 	spec := &UnifiedImageJobSpec{
 		TaskID:         task.TaskID,
+		Action:         action,
 		LogicalModel:   strings.ToLower(strings.TrimSpace(task.Model)),
 		UpstreamModel:  strings.TrimSpace(upstreamModel),
 		Prompt:         strings.TrimSpace(task.Input.Prompt),
@@ -353,9 +402,28 @@ func BuildUnifiedImageJobSpec(
 
 	spec.Layer, spec.LayerMaxCount, spec.HasLayerMaxCount = ExtractImageLayerOptions(task.Params)
 
+	if len(task.Params) > 0 {
+		cloned := make(map[string]any, len(task.Params))
+		for k, v := range task.Params {
+			cloned[k] = v
+		}
+		spec.Params = cloned
+	}
+
+	if IsMidjourneyImageModel(task.Model) && action == "upscale" {
+		spec.LogicalModel = ImageModelMidjourneyV9
+		spec.Resolution = "4K"
+		spec.Tier = "4K"
+		spec.ExpectedWidth = 4096
+		spec.ExpectedHeight = 4096
+		spec.N = 1
+		return spec, nil
+	}
+
 	sizeOrRes := firstNonEmpty(stringFromParams(task.Params, "resolution"), stringFromParams(task.Params, "size"))
 	ratio := firstNonEmpty(stringFromParams(task.Params, "ratio"), stringFromParams(task.Params, "aspect_ratio"))
 	if builtinSpec, ok := GetBuiltinImageModelSpec(task.Model); ok {
+		spec.LogicalModel = builtinSpec.ID
 		resolvedRes, tier, resolvedRatio, w, h, err := ResolveBuiltinImageResolution(builtinSpec, sizeOrRes, ratio, spec.Layer)
 		if err != nil {
 			if strings.HasPrefix(err.Error(), "ratio ") {
@@ -376,13 +444,6 @@ func BuildUnifiedImageJobSpec(
 		spec.ExpectedWidth = w
 		spec.ExpectedHeight = h
 	}
-	if len(task.Params) > 0 {
-		cloned := make(map[string]any, len(task.Params))
-		for k, v := range task.Params {
-			cloned[k] = v
-		}
-		spec.Params = cloned
-	}
 
 	if n, ok := optionalIntFromParams(task.Params, "n"); ok && n > 0 {
 		spec.N = n
@@ -400,6 +461,10 @@ func BuildUnifiedImageJobSpec(
 			spec.ReferenceImageURLs = append(spec.ReferenceImageURLs, u)
 		}
 	}
-	spec.TranslatedPrompt = TranslateImageRefPlaceholders(spec.Prompt, task.Input.ReferenceOrder, len(spec.ReferenceImageURLs))
+	if spec.LogicalModel == ImageModelMidjourneyV9 {
+		spec.TranslatedPrompt = spec.Prompt
+	} else {
+		spec.TranslatedPrompt = TranslateImageRefPlaceholders(spec.Prompt, task.Input.ReferenceOrder, len(spec.ReferenceImageURLs))
+	}
 	return spec, nil
 }

@@ -342,8 +342,9 @@
                   图片模型定价（{{ activeTierLabel }} · 元/张）
                 </h3>
                 <p class="text-xs text-gray-500 dark:text-gray-400">
-                  按分辨率档位（1K / 2K / 4K / 8K）以生成图片张数计费。Seedream 5.5 额外支持配置免费参考图数量与超额参考图单价；
-                  <strong class="text-gray-700 dark:text-gray-200">透明图层提取按实际生成图层张数计费（每层 = 1 张对应分辨率生成图）</strong>。
+                  常规生图模型按分辨率档位（1K / 2K / 4K / 8K）以生成图片张数计费。Seedream 5.5 额外支持配置免费参考图数量与超额参考图单价；
+                  <strong class="text-gray-700 dark:text-gray-200">透明图层提取按实际生成图层张数计费（每层 = 1 张对应分辨率生成图）</strong>；
+                  <strong class="text-gray-700 dark:text-gray-200">Midjourney V9 按次计费（1K = 四宫格生图/次，4K = 选图放大/次）</strong>。
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
@@ -378,6 +379,12 @@
                 </h4>
                 <span class="rounded bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">
                   {{ img.id }}
+                </span>
+                <span
+                  v-if="isMidjourneyImageModel(img.id)"
+                  class="rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-medium text-purple-700 dark:bg-purple-900/30 dark:text-purple-300"
+                >
+                  按次计费（1K 四宫格生图 / 4K 选图放大）
                 </span>
                 <span
                   v-if="img.supports_ref_pricing"
@@ -416,9 +423,9 @@
                 :key="`${img.id}-${res}`"
                 class="rounded-lg border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-600 dark:bg-dark-700/40"
               >
-                <label class="mb-1.5 flex items-center justify-between text-xs font-medium text-gray-700 dark:text-gray-300">
-                  <span>{{ img.id === 'seedream-5.5' && res === '1K' ? '1K / 1.5K 分辨率' : `${res} 分辨率` }}</span>
-                  <span class="text-gray-400">元 / 张</span>
+                <label class="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-gray-700 dark:text-gray-300">
+                  <span>{{ formatImagePriceLabel(img.id, res) }}</span>
+                  <span class="shrink-0 text-gray-400">{{ formatImagePriceUnit(img.id) }}</span>
                 </label>
                 <div class="relative">
                   <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-gray-400">¥</span>
@@ -431,6 +438,12 @@
                     @input="setImageResolutionPrice(img.id, res, ($event.target as HTMLInputElement).value)"
                   />
                 </div>
+                <p
+                  v-if="formatImagePriceSubHint(img.id, res)"
+                  class="mt-1.5 text-[11px] text-gray-500 dark:text-gray-400"
+                >
+                  {{ formatImagePriceSubHint(img.id, res) }}
+                </p>
               </div>
             </div>
 
@@ -943,6 +956,36 @@ function formatVideoResLabel(res: string): string {
   return res.toLowerCase() === '4k' ? '4K' : res.toLowerCase()
 }
 
+// Midjourney V9 按次计费（1K = 四宫格生图/次，4K = 选图放大/次）
+function isMidjourneyImageModel(modelId: string): boolean {
+  return normalizeModelKey(modelId) === 'midjourney-v9'
+}
+
+function formatImagePriceLabel(modelId: string, res: string): string {
+  if (isMidjourneyImageModel(modelId)) {
+    const normalized = res.trim().toUpperCase()
+    if (normalized === '1K') return '1K（四宫格生图/次）'
+    if (normalized === '4K') return '4K（选图放大/次）'
+    return `${res}（按次）`
+  }
+  if (normalizeModelKey(modelId) === 'seedream-5.5' && res === '1K') {
+    return '1K / 1.5K 分辨率'
+  }
+  return `${res} 分辨率`
+}
+
+function formatImagePriceUnit(modelId: string): string {
+  return isMidjourneyImageModel(modelId) ? '元 / 次' : '元 / 张'
+}
+
+function formatImagePriceSubHint(modelId: string, res: string): string {
+  if (!isMidjourneyImageModel(modelId)) return ''
+  const normalized = res.trim().toUpperCase()
+  if (normalized === '1K') return '首轮生图生成 1K 四宫格单次价格'
+  if (normalized === '4K') return '选定象限一键放大至 4K 单次价格'
+  return ''
+}
+
 function normalizeModelKey(id: string): string {
   return id.trim().toLowerCase()
 }
@@ -1211,18 +1254,21 @@ function handleAddLLMModel() {
 function handleAddImageModel() {
   const id = newImageModelId.value.trim().toLowerCase()
   if (!id) return
+  const isMj = id === 'midjourney-v9'
   if (!imageModels.value.some((m) => m.id.toLowerCase() === id)) {
     imageModels.value.push({
       id,
-      label: id,
-      resolutions: ['1K', '2K', '4K', '8K'],
+      label: isMj ? 'Midjourney V9' : id,
+      resolutions: isMj ? ['1K', '4K'] : ['1K', '2K', '4K', '8K'],
       supports_ref_pricing: false,
       supports_layer: false
     })
   }
   const entry = ensureImageEntry(id)
   if (Object.keys(entry.resolution_prices).length === 0) {
-    entry.resolution_prices = { '1K': 0.3, '2K': 0.5, '4K': 0.9, '8K': 1.8 }
+    entry.resolution_prices = isMj
+      ? { '1K': 0.3, '4K': 0.6 }
+      : { '1K': 0.3, '2K': 0.5, '4K': 0.9, '8K': 1.8 }
   }
   newImageModelId.value = ''
   dirty.value = true

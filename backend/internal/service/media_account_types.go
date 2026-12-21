@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ const (
 	VideoAdapterOairegbox        = "oairegbox"
 	VideoAdapterXingAPI          = "xingapi"
 	ImageAdapterOpenAIImages     = "openai_images"
+	ImageAdapterMidjourney       = "midjourney_discord"
 
 	MediaAccountStatusActive   = "active"
 	MediaAccountStatusDisabled = "disabled"
@@ -25,6 +27,9 @@ const (
 	MediaOutputStorageRuleForwardURL   = "forward_url"
 
 	mediaAccountExtraKeyOutputStorageRule = "output_storage_rule"
+	mediaAccountExtraKeyServerID          = "server_id"
+	mediaAccountExtraKeyChannelID         = "channel_id"
+	mediaAccountExtraKeyProxyURL          = "proxy_url"
 )
 
 // NormalizeMediaOutputStorageRule 校验并规范化视频/图片/音频账号产物存储规则（空值默认 follow_global）。
@@ -77,14 +82,18 @@ type MediaAccountRecord struct {
 	LastUsedAt              *time.Time                 `json:"last_used_at"`
 	LastError               string                     `json:"last_error"`
 	Notes                   string                     `json:"notes"`
-	Extra                   map[string]any             `json:"-"`
+	Extra                   map[string]any             `json:"extra,omitempty"`
 	CreatedAt               time.Time                  `json:"created_at"`
 	UpdatedAt               time.Time                  `json:"updated_at"`
 }
 
 // ResolveOutputStorageRule 解析账号生效的产物存储规则（优先顶层字段，其次 extra，默认 follow_global）。
+// 注意：midjourney_discord 强制转存阿里云 OSS，绝不允许 forward_url 透传易过期的 Discord CDN 链接。
 func (r *MediaAccountRecord) ResolveOutputStorageRule() string {
 	if r == nil {
+		return MediaOutputStorageRuleFollowGlobal
+	}
+	if strings.EqualFold(strings.TrimSpace(r.AdapterType), ImageAdapterMidjourney) {
 		return MediaOutputStorageRuleFollowGlobal
 	}
 	if strings.EqualFold(strings.TrimSpace(r.OutputStorageRule), MediaOutputStorageRuleForwardURL) {
@@ -103,6 +112,9 @@ func (r *MediaAccountRecord) ResolveOutputStorageRule() string {
 // ShouldForwardOutputURL 判断账号是否配置为直接向客户端转发上游产物 URL（对视频、图片及音频账号生效）。
 func (r *MediaAccountRecord) ShouldForwardOutputURL() bool {
 	if r == nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(r.AdapterType), ImageAdapterMidjourney) {
 		return false
 	}
 	modality := strings.ToLower(strings.TrimSpace(r.Modality))
@@ -157,6 +169,7 @@ type CreateMediaAccountInput struct {
 	Status            string                     `json:"status"`
 	Schedulable       *bool                      `json:"schedulable"`
 	Notes             string                     `json:"notes"`
+	Extra             map[string]any             `json:"extra,omitempty"`
 }
 
 // UpdateMediaAccountInput 对应 PUT /api/v1/admin/media-accounts/:id 请求体（api_key 为空保持原密钥不变）。
@@ -176,6 +189,7 @@ type UpdateMediaAccountInput struct {
 	Status            string                     `json:"status"`
 	Schedulable       *bool                      `json:"schedulable"`
 	Notes             string                     `json:"notes"`
+	Extra             map[string]any             `json:"extra,omitempty"`
 }
 
 // UpdateMediaAccountStatusInput 对应 PATCH /api/v1/admin/media-accounts/:id/status 请求体。
@@ -187,11 +201,76 @@ type UpdateMediaAccountStatusInput struct {
 
 // TestMediaAccountInput 对应 POST /api/v1/admin/media-accounts/test 免落库探测请求体。
 type TestMediaAccountInput struct {
-	Modality    string `json:"modality"`
-	AdapterType string `json:"adapter_type"`
-	BaseURL     string `json:"base_url"`
-	APIKey      string `json:"api_key"`
-	AccountID   int64  `json:"account_id"`
+	Modality    string         `json:"modality"`
+	AdapterType string         `json:"adapter_type"`
+	BaseURL     string         `json:"base_url"`
+	APIKey      string         `json:"api_key"`
+	AccountID   int64          `json:"account_id"`
+	Extra       map[string]any `json:"extra,omitempty"`
+}
+
+// isValidDiscordSnowflake 校验 Discord Server ID / Channel ID 是否为纯数字字符串（1..32 位）。
+func isValidDiscordSnowflake(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if len(s) == 0 || len(s) > 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// validateMidjourneyProxyURL 校验可选代理地址，协议仅允许 http/https/socks5/socks5h 且必须含有效主机名。
+func validateMidjourneyProxyURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", infraerrors.BadRequest("INVALID_PROXY_URL", "extra.proxy_url is not a valid URL")
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	switch scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return "", infraerrors.BadRequest("INVALID_PROXY_URL", "extra.proxy_url scheme must be http, https, socks5, or socks5h")
+	}
+	if strings.TrimSpace(parsed.Hostname()) == "" {
+		return "", infraerrors.BadRequest("INVALID_PROXY_URL", "extra.proxy_url must include a valid host")
+	}
+	return trimmed, nil
+}
+
+// validateAndExtractMidjourneyExtra 校验并提取 midjourney_discord 账号的极简扩展配置。
+func validateAndExtractMidjourneyExtra(extra map[string]any) (serverID, channelID, proxyURL string, err error) {
+	serverID = strings.TrimSpace(videoAsString(extra[mediaAccountExtraKeyServerID]))
+	if !isValidDiscordSnowflake(serverID) {
+		return "", "", "", infraerrors.BadRequest("INVALID_SERVER_ID", "extra.server_id is required and must be a numeric Discord Server ID")
+	}
+	channelID = strings.TrimSpace(videoAsString(extra[mediaAccountExtraKeyChannelID]))
+	if !isValidDiscordSnowflake(channelID) {
+		return "", "", "", infraerrors.BadRequest("INVALID_CHANNEL_ID", "extra.channel_id is required and must be a numeric Discord Channel ID")
+	}
+	proxyURL, err = validateMidjourneyProxyURL(videoAsString(extra[mediaAccountExtraKeyProxyURL]))
+	if err != nil {
+		return "", "", "", err
+	}
+	return serverID, channelID, proxyURL, nil
+}
+
+func cloneAnyMap(src map[string]any) map[string]any {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
 }
 
 // MediaAccountTestResult 对应连通性测试响应 data。

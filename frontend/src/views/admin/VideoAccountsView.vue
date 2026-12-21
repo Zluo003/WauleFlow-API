@@ -406,7 +406,34 @@
                     ></span>
                     {{ adapterLabel(row.adapter_type) }}
                   </span>
+                  <template v-if="row.adapter_type === 'midjourney_discord'">
+                    <div
+                      v-if="discordServerChannelSummary(row)"
+                      class="mt-1.5 max-w-[230px] truncate font-mono text-[11px] text-gray-500 dark:text-gray-400"
+                      :title="discordTargetTooltip(row)"
+                    >
+                      {{ discordServerChannelSummary(row) }}
+                    </div>
+                    <div class="mt-1 flex items-center gap-1">
+                      <span
+                        class="inline-flex max-w-[210px] items-center truncate rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                        :class="
+                          discordProxySummary(row)
+                            ? 'bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300'
+                            : 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
+                        "
+                        :title="discordProxySummary(row) || t('admin.videoAccounts.discord.directConnection')"
+                      >
+                        {{
+                          discordProxySummary(row)
+                            ? `${t('admin.videoAccounts.discord.proxyPrefix')}: ${discordProxySummary(row)}`
+                            : t('admin.videoAccounts.discord.directConnection')
+                        }}
+                      </span>
+                    </div>
+                  </template>
                   <div
+                    v-else
                     class="mt-1.5 max-w-[190px] truncate font-mono text-xs text-gray-500 dark:text-gray-400"
                     :title="row.base_url"
                   >
@@ -453,7 +480,14 @@
 
                 <!-- Concurrency & Priority/Weight/Rate -->
                 <td class="whitespace-nowrap px-4 py-3.5 align-top">
-                  <div class="flex items-center gap-2">
+                  <div
+                    class="flex items-center gap-2"
+                    :title="
+                      row.adapter_type === 'midjourney_discord' && row.active_tasks >= row.concurrency_limit
+                        ? t('admin.videoAccounts.discord.queueFullHint')
+                        : undefined
+                    "
+                  >
                     <span
                       class="font-mono text-xs font-semibold"
                       :class="
@@ -477,21 +511,30 @@
                     </div>
                   </div>
                   <div class="mt-1.5 font-mono text-xs text-gray-500 dark:text-gray-400">
-                    P{{ row.priority }} · W{{ row.weight }} · {{ formatRate(row.rate_multiplier) }}
+                    <template v-if="row.adapter_type === 'midjourney_discord'">
+                      P{{ row.priority }} · W{{ row.weight }}
+                    </template>
+                    <template v-else>
+                      P{{ row.priority }} · W{{ row.weight }} · {{ formatRate(row.rate_multiplier) }}
+                    </template>
                   </div>
                   <div class="mt-1.5">
                     <span
                       class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium"
                       :class="
-                        row.output_storage_rule === 'forward_url'
-                          ? 'bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200 dark:bg-sky-900/30 dark:text-sky-300 dark:ring-sky-800/60'
-                          : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+                        row.adapter_type === 'midjourney_discord'
+                          ? 'bg-purple-50 text-purple-700 ring-1 ring-inset ring-purple-200 dark:bg-purple-900/30 dark:text-purple-300 dark:ring-purple-800/60'
+                          : row.output_storage_rule === 'forward_url'
+                            ? 'bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200 dark:bg-sky-900/30 dark:text-sky-300 dark:ring-sky-800/60'
+                            : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
                       "
                     >
                       {{
-                        row.output_storage_rule === 'forward_url'
-                          ? t('admin.videoAccounts.storageRules.forwardUrl')
-                          : t('admin.videoAccounts.storageRules.followGlobal')
+                        row.adapter_type === 'midjourney_discord'
+                          ? t('admin.videoAccounts.storageRules.forceOss')
+                          : row.output_storage_rule === 'forward_url'
+                            ? t('admin.videoAccounts.storageRules.forwardUrl')
+                            : t('admin.videoAccounts.storageRules.followGlobal')
                       }}
                     </span>
                   </div>
@@ -741,6 +784,7 @@ const SHORT_MODEL_LABELS: Record<string, string> = {
   'muse-video-2.0': 'Muse 2.0',
   'seedream-5.5': 'Seedream 5.5',
   'muse-image-2.0': 'Muse Image 2.0',
+  'midjourney-v9': 'Midjourney V9',
   'seed-audio-1.5': 'Seed Audio 1.5'
 }
 
@@ -1077,6 +1121,42 @@ function formatHost(url: string): string {
   }
 }
 
+// 精简展示超长 Discord Snowflake ID，悬停 tooltip 中保留完整值
+function shortenSnowflake(id: string): string {
+  const trimmed = id.trim()
+  if (trimmed.length <= 10) return trimmed
+  return `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}`
+}
+
+function discordServerChannelSummary(row: MediaAccount): string {
+  const serverId = typeof row.extra?.server_id === 'string' ? row.extra.server_id.trim() : ''
+  const channelId = typeof row.extra?.channel_id === 'string' ? row.extra.channel_id.trim() : ''
+  if (!serverId && !channelId) return ''
+  return `${shortenSnowflake(serverId || '-')} / ${shortenSnowflake(channelId || '-')}`
+}
+
+function discordTargetTooltip(row: MediaAccount): string {
+  const serverId = typeof row.extra?.server_id === 'string' ? row.extra.server_id.trim() : '-'
+  const channelId = typeof row.extra?.channel_id === 'string' ? row.extra.channel_id.trim() : '-'
+  return `${t('admin.videoAccounts.discord.serverLabel')}: ${serverId} / ${t('admin.videoAccounts.discord.channelLabel')}: ${channelId}`
+}
+
+// 列表页代理地址脱敏展示（隐藏用户名密码，仅显示协议与主机端口）
+function discordProxySummary(row: MediaAccount): string {
+  const raw = typeof row.extra?.proxy_url === 'string' ? row.extra.proxy_url.trim() : ''
+  if (!raw) return ''
+  const schemeMatch = /^(https?|socks5h?):\/\//i.exec(raw)
+  if (!schemeMatch) return raw
+  try {
+    const scheme = schemeMatch[1].toLowerCase()
+    const normalized = raw.replace(/^(https?|socks5h?):\/\//i, 'http://')
+    const parsed = new URL(normalized)
+    return parsed.host ? `${scheme}://${parsed.host}` : ''
+  } catch {
+    return ''
+  }
+}
+
 function isCoolingDown(row: MediaAccount): boolean {
   if (!row.temp_unschedulable_until) return false
   return new Date(row.temp_unschedulable_until).getTime() > Date.now()
@@ -1121,6 +1201,9 @@ function adapterLabel(type: MediaAdapterType): string {
   if (activeModality.value === 'image' && type === 'oairegbox') {
     return t('admin.videoAccounts.imageAdapters.oairegbox.shortName')
   }
+  if (activeModality.value === 'image' && type === 'midjourney_discord') {
+    return t('admin.videoAccounts.imageAdapters.midjourney_discord.shortName')
+  }
   if (activeModality.value === 'audio' && type === 'maitoken') {
     return t('admin.videoAccounts.audioAdapters.maitoken.shortName')
   }
@@ -1146,6 +1229,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   if (type === 'oairegbox') {
     return 'bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-200 dark:bg-teal-900/30 dark:text-teal-300 dark:ring-teal-800/60'
   }
+  if (type === 'midjourney_discord') {
+    return 'bg-purple-50 text-purple-700 ring-1 ring-inset ring-purple-200 dark:bg-purple-900/30 dark:text-purple-300 dark:ring-purple-800/60'
+  }
   return 'bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:ring-amber-800/60'
 }
 
@@ -1155,6 +1241,7 @@ function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'maitoken_kling') return 'bg-violet-500'
   if (type === 'maitoken') return 'bg-emerald-500'
   if (type === 'oairegbox') return 'bg-teal-500'
+  if (type === 'midjourney_discord') return 'bg-purple-500'
   return 'bg-amber-500'
 }
 

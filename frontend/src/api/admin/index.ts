@@ -179,6 +179,7 @@ export type {
   MediaLogicalModelSpec,
   MediaAccountsCatalogResponse,
   MediaAccountSupportedModel,
+  MediaAccountExtra,
   MediaAccount,
   MediaModelCoverageItem,
   ListMediaAccountsParams,

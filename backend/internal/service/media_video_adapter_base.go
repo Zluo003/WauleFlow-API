@@ -19,12 +19,13 @@ const (
 	videoDownloadTimeout      = 10 * time.Minute
 )
 
-// VideoAccountCredentials 封装解密后的上游视频供应商访问凭证（绝不落日志、绝不出响应）。
+// VideoAccountCredentials 封装解密后的上游多模态供应商访问凭证（绝不落日志、绝不出响应）。
 type VideoAccountCredentials struct {
 	AccountID   int64
 	AdapterType string
 	BaseURL     string
 	APIKey      string
+	Extra       map[string]any
 }
 
 // UpstreamVideoError 携带结构化的上游 HTTP 错误特征，供多供应商账号池决定 Failover / 冷却 / 退避策略。

@@ -70,6 +70,7 @@ type CatalogMediaModel struct {
 	SupportsReferenceOrder bool                                 `json:"supports_reference_order"`
 	SupportsRetake         bool                                 `json:"supports_retake"`
 	SupportsDraftMode      bool                                 `json:"supports_draft_mode,omitempty"`
+	SupportsGridUpscale    bool                                 `json:"supports_grid_upscale,omitempty"`
 	FrameModeOmitsRatio    bool                                 `json:"frame_mode_omits_ratio,omitempty"`
 	ImageSizes             []string                             `json:"image_sizes,omitempty"`
 	ImageRatios            []string                             `json:"image_ratios,omitempty"`
@@ -97,6 +98,7 @@ type AppCatalogResponse struct {
 // MediaQuoteRequest 是 POST /v1/media/quote 请求。
 type MediaQuoteRequest struct {
 	Modality  string         `json:"modality"`
+	Action    string         `json:"action,omitempty"`
 	Model     string         `json:"model"`
 	Params    map[string]any `json:"params,omitempty"`
 	InputMeta map[string]any `json:"input_meta,omitempty"`
@@ -223,6 +225,17 @@ type MediaTaskDraftMeta struct {
 	SourceDraftTaskID string `json:"source_draft_task_id,omitempty"`
 }
 
+// MediaTaskMidjourneyMeta 描述 Midjourney V9 四宫格与 4K 选图放大任务的对外脱敏元信息（严禁包含 Discord 内部 ID 或 Token）。
+type MediaTaskMidjourneyMeta struct {
+	Stage           string `json:"stage"`                      // "grid" | "upscaled"
+	CanUpscale      bool   `json:"can_upscale"`                // 首轮四宫格未过期时 true；放大任务或过期时 false
+	GridCount       int    `json:"grid_count,omitempty"`       // 首轮四宫格数量（固定 4）
+	UpscaledIndices []int  `json:"upscaled_indices,omitempty"` // 已成功放大过的象限列表（1..4，升序去重）
+	ExpiresAt       string `json:"expires_at,omitempty"`       // RFC3339，7 天放大有效期
+	SourceTaskID    string `json:"source_task_id,omitempty"`   // 放大任务指向源四宫格 task_id
+	UpscaleIndex    int    `json:"upscale_index,omitempty"`    // 放大任务的象限序号（1..4）
+}
+
 // MediaProviderPollResult 描述轮询上游任务状态的标准化结果。
 type MediaProviderPollResult struct {
 	Status               string // "queued" | "running" | "succeeded" | "failed" | "cancelled"
@@ -237,6 +250,8 @@ type MediaProviderPollResult struct {
 	ErrorMessage         string
 	RetryAfterSeconds    int
 	TransientRetry       bool
+	CooldownAccount      bool
+	CooldownReason       string
 	ActualDuration       int
 	ActualResolution     string
 	ActualRatio          string

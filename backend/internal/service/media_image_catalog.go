@@ -6,12 +6,17 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
 	ImageModelSeedream55              = "seedream-5.5"
 	ImageModelMuseImage20             = "muse-image-2.0"
+	ImageModelMidjourneyV9            = "midjourney-v9"
 	ImageBillingModePerImagePixelTier = "per_image_pixel_tier"
+	ImageBillingModePerRequest        = "per_request"
+
+	midjourneyUpscaleTTL = 7 * 24 * time.Hour
 
 	SeedreamMinEdgePixels     = 64
 	SeedreamMinTotalPixels    = 921_600
@@ -54,27 +59,28 @@ type ImageAdminModelCatalogItem struct {
 
 // BuiltinImageModelSpec 描述内置标准图片逻辑模型的完整规格、约束与像素分档定价。
 type BuiltinImageModelSpec struct {
-	ID                string
-	Label             string
-	Family            string
-	Description       string
-	BillingMode       string
-	Currency          string
-	DefaultSize       string
-	Resolutions       []string
-	Ratios            []string
-	MaxRefImages      int
-	SupportsLayer     bool
-	LayerMaxCountMin  int
-	LayerMaxCountMax  int
-	MinPixels         int
-	Tier1KMaxPixels   int
-	MaxPixels         int
-	RefImagePrice     float64
-	Tier1KPrice       float64
-	Tier2KPrice       float64
-	PricingSummary    string
-	SupportedAdapters []string
+	ID                  string
+	Label               string
+	Family              string
+	Description         string
+	BillingMode         string
+	Currency            string
+	DefaultSize         string
+	Resolutions         []string
+	Ratios              []string
+	MaxRefImages        int
+	SupportsLayer       bool
+	SupportsGridUpscale bool
+	LayerMaxCountMin    int
+	LayerMaxCountMax    int
+	MinPixels           int
+	Tier1KMaxPixels     int
+	MaxPixels           int
+	RefImagePrice       float64
+	Tier1KPrice         float64
+	Tier2KPrice         float64
+	PricingSummary      string
+	SupportedAdapters   []string
 }
 
 type imageDimensions struct {
@@ -90,6 +96,9 @@ var (
 
 	// Muse Image 2.0 严格支持的 7 种常用画幅比例（不含 21:9）与原生 2K 输出像素映射。
 	museImageRatios = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"}
+
+	// Midjourney V9 支持的 8 种标准画幅比例（首轮默认 1K 四宫格，放大固定 4K）。
+	midjourneyImageRatios = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"}
 
 	museImagePresetDimensions = map[string]imageDimensions{
 		"1:1":  {1600, 1600},
@@ -196,6 +205,15 @@ var (
 			DefaultModels:     []string{ImageModelMuseImage20},
 			RecommendedModels: []string{ImageModelMuseImage20},
 		},
+		{
+			Type:              ImageAdapterMidjourney,
+			Modality:          MediaModalityImage,
+			Name:              "Midjourney (Discord)",
+			Description:       "原生 Discord Gateway + Interactions v9 协议直连 Midjourney V9，支持四宫格生图（1K）与一步 4K 选图放大，强制转存 OSS",
+			DefaultBaseURL:    "",
+			DefaultModels:     []string{ImageModelMidjourneyV9},
+			RecommendedModels: []string{ImageModelMidjourneyV9},
+		},
 	}
 
 	builtinImageModelSpecs = []BuiltinImageModelSpec{
@@ -242,6 +260,27 @@ var (
 			PricingSummary:    "2K: 0.03元/张",
 			SupportedAdapters: []string{VideoAdapterOairegbox},
 		},
+		{
+			ID:                  ImageModelMidjourneyV9,
+			Label:               "Midjourney V9",
+			Family:              "midjourney",
+			Description:         "Midjourney V9 原生文生图与垫图模型，首轮输出 1K 四宫格并支持一键选图 4K 放大",
+			BillingMode:         ImageBillingModePerRequest,
+			Currency:            "CNY",
+			DefaultSize:         "1K",
+			Resolutions:         []string{"1K"},
+			Ratios:              midjourneyImageRatios,
+			MaxRefImages:        10,
+			SupportsLayer:       false,
+			SupportsGridUpscale: true,
+			LayerMaxCountMin:    0,
+			LayerMaxCountMax:    0,
+			RefImagePrice:       0,
+			Tier1KPrice:         0.30,
+			Tier2KPrice:         0.60,
+			PricingSummary:      "四宫格生图(1K): ¥0.30/次 · 选图放大(4K): ¥0.60/次",
+			SupportedAdapters:   []string{ImageAdapterMidjourney},
+		},
 	}
 
 	builtinImageModelMap = func() map[string]BuiltinImageModelSpec {
@@ -276,9 +315,17 @@ func GetBuiltinImageModelSpec(modelID string) (BuiltinImageModelSpec, bool) {
 		normalized = ImageModelSeedream55
 	case "muse-image-2", "muse-image-2-0", "muse_image_2_0":
 		normalized = ImageModelMuseImage20
+	case "midjourney-v9", "mj-v9", "midjourney_v9":
+		normalized = ImageModelMidjourneyV9
 	}
 	spec, ok := builtinImageModelMap[normalized]
 	return spec, ok
+}
+
+// IsMidjourneyImageModel 判断逻辑模型 ID 是否为内置 Midjourney V9 模型（含别名）。
+func IsMidjourneyImageModel(modelID string) bool {
+	spec, ok := GetBuiltinImageModelSpec(modelID)
+	return ok && spec.ID == ImageModelMidjourneyV9
 }
 
 // IsBuiltinImageModel 判断逻辑模型 ID 是否属于内置图片模型目录。
@@ -359,15 +406,16 @@ func (spec BuiltinImageModelSpec) BuildCatalogMediaModel(allowedResolutions []st
 	}
 
 	return CatalogMediaModel{
-		ID:            spec.ID,
-		Label:         spec.Label,
-		Modality:      MediaModalityImage,
-		SupportsPrice: true,
-		ImageSizes:    sizes,
-		ImageRatios:   copyVideoStrings(spec.Ratios),
-		Mode:          []any{"text", "singleImage", "multiReference"},
-		Rules:         rules,
-		Description:   spec.Description,
+		ID:                  spec.ID,
+		Label:               spec.Label,
+		Modality:            MediaModalityImage,
+		SupportsPrice:       true,
+		SupportsGridUpscale: spec.SupportsGridUpscale,
+		ImageSizes:          sizes,
+		ImageRatios:         copyVideoStrings(spec.Ratios),
+		Mode:                []any{"text", "singleImage", "multiReference"},
+		Rules:               rules,
+		Description:         spec.Description,
 	}
 }
 
@@ -529,6 +577,27 @@ func ResolveBuiltinImageResolution(
 	rawSizeOrRes, rawRatio string,
 	layer bool,
 ) (upstreamRes string, tier string, resolvedRatio string, width int, height int, err error) {
+	if spec.ID == ImageModelMidjourneyV9 {
+		resInput := strings.TrimSpace(rawSizeOrRes)
+		switch {
+		case resInput == "", strings.EqualFold(resInput, "1K"), strings.EqualFold(resInput, "auto"):
+			tier = "1K"
+			width, height = 1024, 1024
+		case strings.EqualFold(resInput, "4K"):
+			tier = "4K"
+			width, height = 4096, 4096
+		default:
+			return "", "", "", 0, 0, fmt.Errorf("resolution %q is not supported by %s (expected 1K)", resInput, spec.ID)
+		}
+		ratioInput := strings.TrimSpace(rawRatio)
+		if ratioInput == "" || strings.EqualFold(ratioInput, "auto") {
+			return tier, tier, "", width, height, nil
+		}
+		if !videoStringsContainsIgnoreCase(midjourneyImageRatios, ratioInput) {
+			return "", "", "", 0, 0, fmt.Errorf("ratio %q is not supported by %s (supported: %s)", ratioInput, spec.ID, strings.Join(midjourneyImageRatios, ", "))
+		}
+		return tier, tier, ratioInput, width, height, nil
+	}
 	if spec.ID == ImageModelMuseImage20 {
 		resInput := strings.TrimSpace(rawSizeOrRes)
 		if resInput != "" && !strings.EqualFold(resInput, "2K") && !strings.EqualFold(resInput, "auto") {
@@ -740,6 +809,49 @@ func CalculateBuiltinImageActualCost(
 		Tier2KCount:  tier2KCount,
 		Currency:     spec.Currency,
 	}
+}
+
+// CalculateMidjourneyQuote 无 YingzoPricingService 时的兜底按次计费报价（区分首轮 1K 四宫格与二阶段 4K 放大）。
+func CalculateMidjourneyQuote(
+	spec BuiltinImageModelSpec,
+	isUpscale bool,
+	rateMultiplier float64,
+	pricingOverride map[string]any,
+) (*MediaQuoteResponse, MediaTaskUsage) {
+	if rateMultiplier <= 0 {
+		rateMultiplier = 1.0
+	}
+	_, tier1KPrice, tier4KPrice := resolveSeedreamTierPrices(spec, pricingOverride)
+	if len(pricingOverride) > 0 {
+		if sub, ok := pricingOverride[spec.ID].(map[string]any); ok {
+			if v, ok := toFloat64(sub["tier_4k_price"]); ok && v > 0 {
+				tier4KPrice = v
+			}
+		} else if v, ok := toFloat64(pricingOverride["tier_4k_price"]); ok && v > 0 {
+			tier4KPrice = v
+		}
+	}
+	unitPrice := tier1KPrice
+	tierLabel := "四宫格生图(1K)"
+	tier1KCount := 1
+	if isUpscale {
+		unitPrice = tier4KPrice
+		tierLabel = "选图放大(4K)"
+		tier1KCount = 0
+	}
+	estimated := QuantizeUsageBillingAmount(unitPrice * rateMultiplier)
+	rule := fmt.Sprintf("按次计费 · %s（¥%.2f/次）", tierLabel, estimated)
+	return &MediaQuoteResponse{
+			Currency:      spec.Currency,
+			EstimatedCost: estimated,
+			HoldAmount:    estimated,
+			PricingRule:   rule,
+		}, MediaTaskUsage{
+			BillingMode:  ImageBillingModePerRequest,
+			OutputImages: 1,
+			Tier1KCount:  tier1KCount,
+			Currency:     spec.Currency,
+		}
 }
 
 // AggregateActiveImageCatalogModels 根据活跃可调度图片账号列表，动态计算对外脱敏的 ImageModels 与允许分辨率档位并集。
