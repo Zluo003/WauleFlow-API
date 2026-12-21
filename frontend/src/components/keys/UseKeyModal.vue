@@ -1341,7 +1341,8 @@ function generateRoutedCodexFiles(
     command_code: 'Command Code',
     cline: 'Cline',
     ollama_cloud: 'Ollama Cloud',
-    composite: 'Composite'
+    composite: 'Composite',
+    midjourney: 'Midjourney'
   }
   const label = labels[platform]
   const envContent = isWindows

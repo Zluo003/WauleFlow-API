@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 type mediaAccountRepository struct {
@@ -48,7 +50,13 @@ func (r *mediaAccountRepository) Create(ctx context.Context, rec *service.MediaA
 		return err
 	}
 
-	return r.db.QueryRowContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO media_accounts (
 			name, modality, adapter_type, base_url,
 			api_key_encrypted, api_key_masked, supported_models,
@@ -74,7 +82,20 @@ func (r *mediaAccountRepository) Create(ctx context.Context, rec *service.MediaA
 		pricingJSON, rec.Status, rec.Schedulable,
 		rec.TempUnschedulableUntil, rec.TempUnschedulableReason,
 		rec.LastUsedAt, rec.LastError, rec.Notes, extraJSON,
-	).Scan(&rec.ID, &rec.CreatedAt, &rec.UpdatedAt)
+	).Scan(&rec.ID, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+		return err
+	}
+
+	groupIDs, groups, err := syncMediaAccountGroupsTx(ctx, tx, rec.ID, rec.GroupIDs)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	rec.GroupIDs = groupIDs
+	rec.Groups = groups
+	return nil
 }
 
 func (r *mediaAccountRepository) Update(ctx context.Context, rec *service.MediaAccountRecord) error {
@@ -94,7 +115,13 @@ func (r *mediaAccountRepository) Update(ctx context.Context, rec *service.MediaA
 		return err
 	}
 
-	err = r.db.QueryRowContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	err = tx.QueryRowContext(ctx, `
 		UPDATE media_accounts
 		SET name = $2,
 		    modality = $3,
@@ -124,14 +151,35 @@ func (r *mediaAccountRepository) Update(ctx context.Context, rec *service.MediaA
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.ErrMediaAccountNotFound
 	}
-	return err
+	if err != nil {
+		return err
+	}
+
+	groupIDs, groups, err := syncMediaAccountGroupsTx(ctx, tx, rec.ID, rec.GroupIDs)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	rec.GroupIDs = groupIDs
+	rec.Groups = groups
+	return nil
 }
 
 func (r *mediaAccountRepository) GetByID(ctx context.Context, id int64) (*service.MediaAccountRecord, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("database not initialized")
 	}
-	return scanMediaAccountRow(r.db.QueryRowContext(ctx, selectMediaAccountColumns+` WHERE id = $1`, id))
+	rec, err := scanMediaAccountRow(r.db.QueryRowContext(ctx, selectMediaAccountColumns+` WHERE id = $1`, id))
+	if err != nil || rec == nil {
+		return rec, err
+	}
+	slice := []service.MediaAccountRecord{*rec}
+	if err := r.hydrateMediaAccountGroups(ctx, slice); err != nil {
+		return nil, err
+	}
+	return &slice[0], nil
 }
 
 func (r *mediaAccountRepository) List(ctx context.Context, filter service.MediaAccountListFilter) ([]service.MediaAccountRecord, int64, error) {
@@ -164,6 +212,13 @@ func (r *mediaAccountRepository) List(ctx context.Context, filter service.MediaA
 		args = append(args, "%"+q+"%")
 		idx := len(args)
 		conds = append(conds, fmt.Sprintf("(name ILIKE $%d OR base_url ILIKE $%d OR notes ILIKE $%d)", idx, idx, idx))
+	}
+	if filter.GroupID != nil && *filter.GroupID > 0 {
+		args = append(args, *filter.GroupID)
+		conds = append(conds, fmt.Sprintf(`EXISTS (
+			SELECT 1 FROM media_account_groups mag
+			WHERE mag.media_account_id = media_accounts.id AND mag.group_id = $%d
+		)`, len(args)))
 	}
 
 	where := ""
@@ -204,7 +259,13 @@ func (r *mediaAccountRepository) List(ctx context.Context, filter service.MediaA
 			items = append(items, *rec)
 		}
 	}
-	return items, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := r.hydrateMediaAccountGroups(ctx, items); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
 }
 
 func (r *mediaAccountRepository) ListAllByModality(ctx context.Context, modality string) ([]service.MediaAccountRecord, error) {
@@ -230,7 +291,13 @@ func (r *mediaAccountRepository) ListAllByModality(ctx context.Context, modality
 			items = append(items, *rec)
 		}
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := r.hydrateMediaAccountGroups(ctx, items); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 func (r *mediaAccountRepository) UpdateStatus(ctx context.Context, id int64, status *string, schedulable *bool, clearCooldown bool) (*service.MediaAccountRecord, error) {
@@ -402,5 +469,117 @@ func scanMediaAccountRow(scanner holdRowScanner) (*service.MediaAccountRecord, e
 		_ = json.Unmarshal(extraRaw, &rec.Extra)
 	}
 	rec.OutputStorageRule = rec.ResolveOutputStorageRule()
+	rec.GroupIDs = []int64{}
+	rec.Groups = []service.MediaAccountGroupBrief{}
 	return &rec, nil
+}
+
+func syncMediaAccountGroupsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	mediaAccountID int64,
+	rawGroupIDs []int64,
+) ([]int64, []service.MediaAccountGroupBrief, error) {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM media_account_groups WHERE media_account_id = $1`, mediaAccountID); err != nil {
+		return nil, nil, err
+	}
+	if len(rawGroupIDs) == 0 {
+		return []int64{}, []service.MediaAccountGroupBrief{}, nil
+	}
+
+	uniqueIDs := make([]int64, 0, len(rawGroupIDs))
+	seen := make(map[int64]struct{}, len(rawGroupIDs))
+	for _, gid := range rawGroupIDs {
+		if gid <= 0 {
+			return nil, nil, infraerrors.BadRequest("INVALID_GROUP_IDS", "group_ids must contain positive integers")
+		}
+		if _, dup := seen[gid]; dup {
+			continue
+		}
+		seen[gid] = struct{}{}
+		uniqueIDs = append(uniqueIDs, gid)
+	}
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, name, platform
+		FROM groups
+		WHERE id = ANY($1) AND deleted_at IS NULL
+		ORDER BY sort_order ASC, id ASC
+	`, pq.Array(uniqueIDs))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	foundByID := make(map[int64]service.MediaAccountGroupBrief, len(uniqueIDs))
+	groups := make([]service.MediaAccountGroupBrief, 0, len(uniqueIDs))
+	groupIDs := make([]int64, 0, len(uniqueIDs))
+	for rows.Next() {
+		var g service.MediaAccountGroupBrief
+		if scanErr := rows.Scan(&g.ID, &g.Name, &g.Platform); scanErr != nil {
+			return nil, nil, scanErr
+		}
+		foundByID[g.ID] = g
+		groups = append(groups, g)
+		groupIDs = append(groupIDs, g.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	for _, gid := range uniqueIDs {
+		if _, ok := foundByID[gid]; !ok {
+			return nil, nil, infraerrors.BadRequest("INVALID_GROUP_ID", fmt.Sprintf("group %d does not exist", gid))
+		}
+	}
+
+	for _, gid := range groupIDs {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO media_account_groups (media_account_id, group_id, created_at)
+			VALUES ($1, $2, NOW())
+			ON CONFLICT (media_account_id, group_id) DO NOTHING
+		`, mediaAccountID, gid); err != nil {
+			return nil, nil, err
+		}
+	}
+	return groupIDs, groups, nil
+}
+
+func (r *mediaAccountRepository) hydrateMediaAccountGroups(ctx context.Context, accounts []service.MediaAccountRecord) error {
+	if r == nil || r.db == nil || len(accounts) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(accounts))
+	indexByID := make(map[int64]int, len(accounts))
+	for i := range accounts {
+		accounts[i].GroupIDs = []int64{}
+		accounts[i].Groups = []service.MediaAccountGroupBrief{}
+		ids = append(ids, accounts[i].ID)
+		indexByID[accounts[i].ID] = i
+	}
+
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT mag.media_account_id, g.id, g.name, g.platform
+		FROM media_account_groups mag
+		JOIN groups g ON g.id = mag.group_id
+		WHERE mag.media_account_id = ANY($1)
+		  AND g.deleted_at IS NULL
+		ORDER BY g.sort_order ASC, g.id ASC
+	`, pq.Array(ids))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		var accID int64
+		var g service.MediaAccountGroupBrief
+		if scanErr := rows.Scan(&accID, &g.ID, &g.Name, &g.Platform); scanErr != nil {
+			return scanErr
+		}
+		if idx, ok := indexByID[accID]; ok {
+			accounts[idx].GroupIDs = append(accounts[idx].GroupIDs, g.ID)
+			accounts[idx].Groups = append(accounts[idx].Groups, g)
+		}
+	}
+	return rows.Err()
 }

@@ -36,10 +36,11 @@ describe('platform option catalogs', () => {
     expect(CONCRETE_PLATFORM_OPTIONS.map((option) => option.value)).toEqual(concretePlatforms)
   })
 
-  it('adds composite for group-backed filters', () => {
+  it('adds composite and midjourney for group-backed filters', () => {
     expect(GROUP_PLATFORM_OPTIONS.map((option) => option.value)).toEqual([
       ...concretePlatforms,
-      'composite'
+      'composite',
+      'midjourney'
     ])
   })
 })
@@ -69,6 +70,7 @@ describe('platform catalog with a newly registered platform', () => {
     ])
     expect(platformLabel('zhipu')).toBe('Zhipu GLM')
     expect(platformLabel('composite')).toBe('Composite')
+    expect(platformLabel('midjourney')).toBe('Midjourney')
     expect(platformLabel('')).toBe('API')
   })
 
@@ -82,7 +84,8 @@ describe('platform catalog with a newly registered platform', () => {
     expect(GROUP_PLATFORM_OPTIONS.map((option) => option.value)).toEqual([
       ...concretePlatforms,
       'acme_router',
-      'composite'
+      'composite',
+      'midjourney'
     ])
     expect(platformLabel('acme_router')).toBe('Acme Router')
     expect(platformDisplayName('acme_router')).toBe('Acme Router')

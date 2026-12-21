@@ -28,12 +28,22 @@ func (h *MediaAccountHandler) GetCatalog(c *gin.Context) {
 func (h *MediaAccountHandler) List(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	var groupID *int64
+	if rawGroupID := strings.TrimSpace(c.Query("group_id")); rawGroupID != "" {
+		parsed, err := strconv.ParseInt(rawGroupID, 10, 64)
+		if err != nil || parsed <= 0 {
+			response.BadRequest(c, "Invalid group_id parameter")
+			return
+		}
+		groupID = &parsed
+	}
 	res, err := h.accountService.List(c.Request.Context(), service.MediaAccountListFilter{
 		Modality:     strings.TrimSpace(c.DefaultQuery("modality", service.MediaModalityVideo)),
 		AdapterType:  strings.TrimSpace(c.Query("adapter_type")),
 		LogicalModel: strings.TrimSpace(c.Query("logical_model")),
 		Status:       strings.TrimSpace(c.Query("status")),
 		Search:       strings.TrimSpace(c.Query("search")),
+		GroupID:      groupID,
 		Page:         page,
 		PageSize:     pageSize,
 	})

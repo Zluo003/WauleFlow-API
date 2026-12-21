@@ -24,6 +24,7 @@ export type Platform =
   | 'cline'
   | 'ollama_cloud'
   | 'composite'
+  | 'midjourney'
 
 // ── Badge (bg + text + border, for inline badges with border) ───────
 const BADGE: Record<Platform, string> = {
@@ -42,6 +43,7 @@ const BADGE: Record<Platform, string> = {
   cline: 'bg-violet-500/10 text-violet-600 border-violet-500/30 dark:text-violet-400',
   ollama_cloud: 'bg-stone-500/10 text-stone-600 border-stone-500/30 dark:text-stone-300',
   composite: 'bg-cyan-500/10 text-cyan-700 border-cyan-500/30 dark:text-cyan-300',
+  midjourney: 'bg-purple-500/10 text-purple-700 border-purple-500/30 dark:text-purple-300',
 }
 const BADGE_DEFAULT = 'bg-slate-500/10 text-slate-600 border-slate-500/30 dark:text-slate-400'
 
@@ -62,6 +64,7 @@ const BADGE_LIGHT: Record<Platform, string> = {
   cline: 'bg-violet-500/10 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300',
   ollama_cloud: 'bg-stone-500/10 text-stone-600 dark:bg-stone-500/10 dark:text-stone-300',
   composite: 'bg-cyan-500/10 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300',
+  midjourney: 'bg-purple-500/10 text-purple-700 dark:bg-purple-500/10 dark:text-purple-300',
 }
 
 // ── Border ──────────────────────────────────────────────────────────
@@ -81,6 +84,7 @@ const BORDER: Record<Platform, string> = {
   cline: 'border-violet-500/20 dark:border-violet-500/20',
   ollama_cloud: 'border-stone-500/20 dark:border-stone-500/20',
   composite: 'border-cyan-500/20 dark:border-cyan-500/20',
+  midjourney: 'border-purple-500/20 dark:border-purple-500/20',
 }
 const BORDER_DEFAULT = 'border-gray-200 dark:border-dark-700'
 
@@ -101,6 +105,7 @@ const BORDER_STRONG: Record<Platform, string> = {
   cline: 'border-violet-500/35 dark:border-violet-500/30',
   ollama_cloud: 'border-stone-500/35 dark:border-stone-500/30',
   composite: 'border-cyan-500/35 dark:border-cyan-500/30',
+  midjourney: 'border-purple-500/35 dark:border-purple-500/30',
 }
 const BORDER_STRONG_DEFAULT = 'border-gray-300 dark:border-dark-600'
 
@@ -122,6 +127,7 @@ const ACCENT: Record<Platform, string> = {
   cline: '#8b5cf6', // violet-500（Cline 品牌紫 #9F58FA）
   ollama_cloud: '#78716c', // stone-500
   composite: '#06b6d4', // cyan-500
+  midjourney: '#9333ea', // purple-600
 }
 const ACCENT_DEFAULT = '#14b8a6' // primary-500 (teal)
 
@@ -142,6 +148,7 @@ const ACCENT_BAR: Record<Platform, string> = {
   cline: 'bg-gradient-to-r from-violet-400 to-violet-500',
   ollama_cloud: 'bg-gradient-to-r from-stone-400 to-stone-500',
   composite: 'bg-gradient-to-r from-slate-500 to-cyan-500',
+  midjourney: 'bg-gradient-to-r from-purple-500 to-fuchsia-500',
 }
 const ACCENT_BAR_DEFAULT = 'bg-gradient-to-r from-primary-400 to-primary-500'
 
@@ -162,6 +169,7 @@ const TEXT: Record<Platform, string> = {
   cline: 'text-violet-600 dark:text-violet-400',
   ollama_cloud: 'text-stone-600 dark:text-stone-300',
   composite: 'text-cyan-700 dark:text-cyan-300',
+  midjourney: 'text-purple-700 dark:text-purple-300',
 }
 const TEXT_DEFAULT = 'text-primary-600 dark:text-primary-400'
 
@@ -182,6 +190,7 @@ const ICON: Record<Platform, string> = {
   cline: 'text-violet-500 dark:text-violet-400',
   ollama_cloud: 'text-stone-500 dark:text-stone-300',
   composite: 'text-cyan-600 dark:text-cyan-300',
+  midjourney: 'text-purple-600 dark:text-purple-400',
 }
 const ICON_DEFAULT = 'text-primary-500 dark:text-primary-400'
 
@@ -202,6 +211,7 @@ const BUTTON: Record<Platform, string> = {
   cline: 'bg-violet-500 text-white hover:bg-violet-600 active:bg-violet-700 dark:bg-violet-500/80 dark:hover:bg-violet-500',
   ollama_cloud: 'bg-stone-600 text-white hover:bg-stone-700 active:bg-stone-800 dark:bg-stone-600/80 dark:hover:bg-stone-600',
   composite: 'bg-cyan-700 text-white hover:bg-cyan-800 active:bg-cyan-900 dark:bg-cyan-600 dark:hover:bg-cyan-500',
+  midjourney: 'bg-purple-600 text-white hover:bg-purple-700 active:bg-purple-800 dark:bg-purple-600/90 dark:hover:bg-purple-500',
 }
 const BUTTON_DEFAULT = 'bg-primary-500 text-white hover:bg-primary-600 dark:bg-primary-600 dark:hover:bg-primary-500'
 
@@ -222,6 +232,7 @@ const DISCOUNT: Record<Platform, string> = {
   cline: 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300',
   ollama_cloud: 'bg-stone-100 text-stone-800 dark:bg-stone-900/40 dark:text-stone-300',
   composite: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300',
+  midjourney: 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300',
 }
 const DISCOUNT_DEFAULT = 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
 
@@ -242,6 +253,7 @@ const GRADIENT: Record<Platform, string> = {
   cline: 'from-violet-500 to-violet-600',
   ollama_cloud: 'from-stone-600 to-stone-800',
   composite: 'from-slate-600 to-cyan-600',
+  midjourney: 'from-purple-600 to-fuchsia-600',
 }
 const GRADIENT_DEFAULT = 'from-primary-500 to-primary-600'
 
@@ -262,6 +274,7 @@ const GRADIENT_TEXT: Record<Platform, string> = {
   cline: 'text-violet-100',
   ollama_cloud: 'text-stone-100',
   composite: 'text-cyan-100',
+  midjourney: 'text-purple-100',
 }
 const GRADIENT_TEXT_DEFAULT = 'text-primary-100'
 
@@ -281,6 +294,7 @@ const GRADIENT_SUBTEXT: Record<Platform, string> = {
   cline: 'text-violet-200',
   ollama_cloud: 'text-stone-200',
   composite: 'text-cyan-200',
+  midjourney: 'text-purple-200',
 }
 const GRADIENT_SUBTEXT_DEFAULT = 'text-primary-200'
 
@@ -302,7 +316,8 @@ function isPlatform(p: string): p is Platform {
     p === 'command_code' ||
     p === 'cline' ||
     p === 'ollama_cloud' ||
-    p === 'composite'
+    p === 'composite' ||
+    p === 'midjourney'
   )
 }
 
@@ -361,5 +376,6 @@ export function platformGradientSubtextClass(p: string): string {
 /** 平台展示名：来自平台清单（后端 domain/platforms.go），新登记的平台同样适用。 */
 export function platformLabel(p: string): string {
   if (p === 'composite') return 'Composite'
+  if (p === 'midjourney') return 'Midjourney'
   return getPlatformSpec(p)?.display_name ?? (p || 'API')
 }

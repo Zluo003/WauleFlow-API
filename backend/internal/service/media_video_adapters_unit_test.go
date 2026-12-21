@@ -40,9 +40,24 @@ func (r *memMediaAccountRepo) Create(_ context.Context, rec *MediaAccountRecord)
 	r.nextID++
 	rec.CreatedAt = now
 	rec.UpdatedAt = now
-	cp := *rec
+	cp := cloneMediaAccountRecordForMem(rec)
 	r.accounts[rec.ID] = &cp
 	return nil
+}
+
+func cloneMediaAccountRecordForMem(rec *MediaAccountRecord) MediaAccountRecord {
+	cp := *rec
+	if rec.GroupIDs != nil {
+		cp.GroupIDs = append([]int64(nil), rec.GroupIDs...)
+	} else {
+		cp.GroupIDs = []int64{}
+	}
+	if rec.Groups != nil {
+		cp.Groups = append([]MediaAccountGroupBrief(nil), rec.Groups...)
+	} else {
+		cp.Groups = []MediaAccountGroupBrief{}
+	}
+	return cp
 }
 
 func (r *memMediaAccountRepo) Update(_ context.Context, rec *MediaAccountRecord) error {
@@ -52,7 +67,7 @@ func (r *memMediaAccountRepo) Update(_ context.Context, rec *MediaAccountRecord)
 		return ErrMediaAccountNotFound
 	}
 	rec.UpdatedAt = time.Now().UTC()
-	cp := *rec
+	cp := cloneMediaAccountRecordForMem(rec)
 	r.accounts[rec.ID] = &cp
 	return nil
 }
@@ -64,7 +79,7 @@ func (r *memMediaAccountRepo) GetByID(_ context.Context, id int64) (*MediaAccoun
 	if !ok {
 		return nil, nil
 	}
-	cp := *acc
+	cp := cloneMediaAccountRecordForMem(acc)
 	return &cp, nil
 }
 
@@ -82,6 +97,9 @@ func (r *memMediaAccountRepo) List(_ context.Context, filter MediaAccountListFil
 		if filter.Status != "" && acc.Status != filter.Status {
 			continue
 		}
+		if filter.GroupID != nil && *filter.GroupID > 0 && !MediaAccountHasGroupID(*acc, *filter.GroupID) {
+			continue
+		}
 		if filter.LogicalModel != "" {
 			found := false
 			for _, b := range acc.SupportedModels {
@@ -94,7 +112,7 @@ func (r *memMediaAccountRepo) List(_ context.Context, filter MediaAccountListFil
 				continue
 			}
 		}
-		out = append(out, *acc)
+		out = append(out, cloneMediaAccountRecordForMem(acc))
 	}
 	return out, int64(len(out)), nil
 }
@@ -105,7 +123,7 @@ func (r *memMediaAccountRepo) ListAllByModality(_ context.Context, modality stri
 	out := make([]MediaAccountRecord, 0, len(r.accounts))
 	for _, acc := range r.accounts {
 		if modality == "" || acc.Modality == modality {
-			out = append(out, *acc)
+			out = append(out, cloneMediaAccountRecordForMem(acc))
 		}
 	}
 	return out, nil

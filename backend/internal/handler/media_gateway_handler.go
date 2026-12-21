@@ -95,6 +95,14 @@ func (h *MediaGatewayHandler) GetCatalog(c *gin.Context) {
 	c.JSON(http.StatusOK, catalog)
 }
 
+func withMediaGatewayRequestContext(c *gin.Context, ledger service.BillingLedgerContext) context.Context {
+	ctx := service.WithBillingLedgerContext(c.Request.Context(), ledger)
+	if apiKey, ok := middleware2.GetAPIKeyFromContext(c); ok && apiKey != nil && apiKey.Group != nil {
+		ctx = service.WithMediaGatewayGroupContext(ctx, apiKey.Group)
+	}
+	return ctx
+}
+
 // Quote POST /v1/media/quote
 func (h *MediaGatewayHandler) Quote(c *gin.Context) {
 	_, _, ledger, ok := resolveGatewayIdentity(c)
@@ -107,7 +115,7 @@ func (h *MediaGatewayHandler) Quote(c *gin.Context) {
 		writeGatewayErr(c, infraerrors.BadRequest("INVALID_REQUEST", err.Error()))
 		return
 	}
-	ctx := service.WithBillingLedgerContext(c.Request.Context(), ledger)
+	ctx := withMediaGatewayRequestContext(c, ledger)
 	res, err := h.mediaService.Quote(ctx, req)
 	if err != nil {
 		writeGatewayErr(c, err)
@@ -133,7 +141,8 @@ func (h *MediaGatewayHandler) CreateTask(c *gin.Context) {
 		return
 	}
 	idemKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
-	res, err := h.mediaService.CreateTask(c.Request.Context(), userID, apiKeyID, ledger, idemKey, req)
+	ctx := withMediaGatewayRequestContext(c, ledger)
+	res, err := h.mediaService.CreateTask(ctx, userID, apiKeyID, ledger, idemKey, req)
 	if err != nil {
 		writeGatewayErr(c, err)
 		return
@@ -207,7 +216,7 @@ func (h *MediaGatewayHandler) VideoQuote(c *gin.Context) {
 	if strings.TrimSpace(req.Modality) == "" {
 		req.Modality = service.MediaModalityVideo
 	}
-	ctx := service.WithBillingLedgerContext(c.Request.Context(), ledger)
+	ctx := withMediaGatewayRequestContext(c, ledger)
 	res, err := h.mediaService.Quote(ctx, req)
 	if err != nil {
 		writeGatewayErr(c, err)
@@ -234,7 +243,8 @@ func (h *MediaGatewayHandler) CreateVideoTask(c *gin.Context) {
 		return
 	}
 	idemKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
-	res, err := h.mediaService.CreateTask(c.Request.Context(), userID, apiKeyID, ledger, idemKey, req)
+	ctx := withMediaGatewayRequestContext(c, ledger)
+	res, err := h.mediaService.CreateTask(ctx, userID, apiKeyID, ledger, idemKey, req)
 	if err != nil {
 		writeGatewayErr(c, err)
 		return
@@ -358,7 +368,7 @@ func (h *MediaGatewayHandler) ImageQuote(c *gin.Context) {
 	if strings.TrimSpace(req.Modality) == "" {
 		req.Modality = service.MediaModalityImage
 	}
-	ctx := service.WithBillingLedgerContext(c.Request.Context(), ledger)
+	ctx := withMediaGatewayRequestContext(c, ledger)
 	res, err := h.mediaService.Quote(ctx, req)
 	if err != nil {
 		writeGatewayErr(c, err)
@@ -385,7 +395,8 @@ func (h *MediaGatewayHandler) CreateImageTask(c *gin.Context) {
 		return
 	}
 	idemKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
-	res, err := h.mediaService.CreateTask(c.Request.Context(), userID, apiKeyID, ledger, idemKey, req)
+	ctx := withMediaGatewayRequestContext(c, ledger)
+	res, err := h.mediaService.CreateTask(ctx, userID, apiKeyID, ledger, idemKey, req)
 	if err != nil {
 		writeGatewayErr(c, err)
 		return
@@ -496,7 +507,7 @@ func (h *MediaGatewayHandler) AudioQuote(c *gin.Context) {
 	if strings.TrimSpace(req.Modality) == "" {
 		req.Modality = service.MediaModalityAudio
 	}
-	ctx := service.WithBillingLedgerContext(c.Request.Context(), ledger)
+	ctx := withMediaGatewayRequestContext(c, ledger)
 	res, err := h.mediaService.Quote(ctx, req)
 	if err != nil {
 		writeGatewayErr(c, err)
@@ -523,7 +534,8 @@ func (h *MediaGatewayHandler) CreateAudioTask(c *gin.Context) {
 		return
 	}
 	idemKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
-	res, err := h.mediaService.CreateTask(c.Request.Context(), userID, apiKeyID, ledger, idemKey, req)
+	ctx := withMediaGatewayRequestContext(c, ledger)
+	res, err := h.mediaService.CreateTask(ctx, userID, apiKeyID, ledger, idemKey, req)
 	if err != nil {
 		writeGatewayErr(c, err)
 		return

@@ -63,6 +63,9 @@ func TestPlatformListPredicates(t *testing.T) {
 	}
 	require.False(t, IsConcretePlatform(PlatformComposite))
 	require.True(t, IsGroupPlatform(PlatformComposite))
+	require.False(t, IsConcretePlatform(PlatformMidjourney))
+	require.True(t, IsGroupPlatform(PlatformMidjourney))
+	require.False(t, UsesOpenAIGateway(PlatformMidjourney))
 	for _, invalid := range []string{"", "moonshot", "Kimi", "openai ", "glm", "bogus"} {
 		require.False(t, IsConcretePlatform(invalid), invalid)
 		require.False(t, IsGroupPlatform(invalid), invalid)

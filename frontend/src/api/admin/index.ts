@@ -180,6 +180,7 @@ export type {
   MediaAccountsCatalogResponse,
   MediaAccountSupportedModel,
   MediaAccountExtra,
+  MediaAccountGroupSummary,
   MediaAccount,
   MediaModelCoverageItem,
   ListMediaAccountsParams,

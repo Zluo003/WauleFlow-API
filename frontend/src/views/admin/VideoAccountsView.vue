@@ -220,6 +220,15 @@
               />
             </div>
 
+            <!-- Group Filter -->
+            <div v-if="groupFilterOptions.length > 1" class="w-full sm:w-44">
+              <Select
+                v-model="filters.group_id"
+                :options="groupFilterOptions"
+                @change="applyFilters"
+              />
+            </div>
+
             <!-- Status Filter -->
             <div class="w-full sm:w-36">
               <Select
@@ -282,6 +291,11 @@
                 <th
                   class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-400"
                 >
+                  {{ t('admin.videoAccounts.columns.groups') }}
+                </th>
+                <th
+                  class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-400"
+                >
                   {{ t('admin.videoAccounts.columns.scheduling') }}
                 </th>
                 <th
@@ -298,7 +312,7 @@
             </thead>
             <tbody class="divide-y divide-gray-100 bg-white dark:divide-dark-700/70 dark:bg-dark-800">
               <tr v-if="loading && accounts.length === 0">
-                <td colspan="6" class="px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-400">
+                <td colspan="7" class="px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-400">
                   <div class="inline-flex items-center gap-2">
                     <span
                       class="h-4 w-4 animate-spin rounded-full border-2 border-primary-600 border-t-transparent"
@@ -309,7 +323,7 @@
               </tr>
 
               <tr v-else-if="accounts.length === 0">
-                <td colspan="6" class="px-4 py-12 text-center">
+                <td colspan="7" class="px-4 py-12 text-center">
                   <div class="mx-auto flex max-w-sm flex-col items-center">
                     <div
                       class="flex h-11 w-11 items-center justify-center rounded-2xl bg-gray-100 text-gray-400 dark:bg-dark-700 dark:text-gray-500"
@@ -476,6 +490,22 @@
                       -
                     </span>
                   </div>
+                </td>
+
+                <!-- Assigned Groups -->
+                <td class="px-4 py-3.5 align-top">
+                  <AccountGroupsCell
+                    v-if="rowGroups(row).length > 0"
+                    :groups="rowGroups(row)"
+                    :max-display="3"
+                  />
+                  <span
+                    v-else
+                    class="inline-flex items-center rounded-md bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500 dark:bg-dark-700 dark:text-gray-400"
+                    :title="t('admin.videoAccounts.groups.defaultPoolTooltip')"
+                  >
+                    {{ t('admin.videoAccounts.groups.defaultPool') }}
+                  </span>
                 </td>
 
                 <!-- Concurrency & Priority/Weight/Rate -->
@@ -662,6 +692,7 @@
       :show="showModal"
       :account="editingAccount"
       :catalog="catalog"
+      :groups="groups"
       :default-modality="activeModality"
       @close="closeModal"
       @saved="handleAccountSaved"
@@ -709,8 +740,12 @@ import Toggle from '@/components/common/Toggle.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
+import AccountGroupsCell from '@/components/account/AccountGroupsCell.vue'
 import VideoAccountModal from '@/components/admin/account/VideoAccountModal.vue'
 import { useAppStore } from '@/stores/app'
+import { adminAPI } from '@/api/admin'
+import { supportsImagePricingPlatform } from './groupsImagePricing'
+import type { AdminGroup, Group, GroupPlatform } from '@/types'
 import {
   DEFAULT_AUDIO_MODELS,
   DEFAULT_IMAGE_MODELS,
@@ -744,11 +779,13 @@ const catalog = ref<MediaAccountsCatalogResponse>(defaultCatalogForModality(acti
 const loading = ref(false)
 const accounts = ref<MediaAccount[]>([])
 const modelCoverage = ref<MediaModelCoverageItem[]>([])
+const groups = ref<AdminGroup[]>([])
 
 const filters = reactive({
   search: '',
   adapter_type: '',
   logical_model: '',
+  group_id: '',
   status: ''
 })
 
@@ -841,6 +878,24 @@ const adapterFilterOptions = computed<SelectOption[]>(() => [
   }))
 ])
 
+const groupMap = computed(() => new Map(groups.value.map((g) => [g.id, g])))
+
+const groupFilterOptions = computed<SelectOption[]>(() => {
+  const candidates = groups.value.filter((g) => {
+    if (activeModality.value === 'image') {
+      return g.platform === 'midjourney' || g.platform === 'composite' || supportsImagePricingPlatform(g.platform)
+    }
+    return g.platform === 'composite' || (g.platform !== 'midjourney' && supportsImagePricingPlatform(g.platform))
+  })
+  return [
+    { value: '', label: t('admin.videoAccounts.filters.allGroups') },
+    ...candidates.map((g) => ({
+      value: String(g.id),
+      label: g.name
+    }))
+  ]
+})
+
 const statusFilterOptions = computed<SelectOption[]>(() => [
   { value: '', label: t('admin.videoAccounts.filters.allStatuses') },
   { value: 'active', label: t('admin.videoAccounts.status.active') },
@@ -855,13 +910,23 @@ async function loadCatalog() {
   }
 }
 
+async function loadGroups() {
+  try {
+    groups.value = await adminAPI.groups.getAll()
+  } catch {
+    groups.value = []
+  }
+}
+
 async function loadAccounts() {
   loading.value = true
   try {
+    const groupId = filters.group_id ? Number(filters.group_id) : undefined
     const res = await mediaAccountsAPI.list({
       modality: activeModality.value,
       adapter_type: filters.adapter_type || undefined,
       logical_model: filters.logical_model || undefined,
+      group_id: groupId && Number.isFinite(groupId) && groupId > 0 ? groupId : undefined,
       status: filters.status || undefined,
       search: filters.search.trim() || undefined,
       page: pagination.page,
@@ -1065,6 +1130,28 @@ function enabledBindings(row: MediaAccount): MediaAccountSupportedModel[] {
   return (row.supported_models ?? []).filter((m) => m.enabled !== false)
 }
 
+// 组装供 AccountGroupsCell 渲染的分组列表：优先使用后端返回摘要并由全局分组元数据补全
+function rowGroups(row: MediaAccount): Group[] {
+  const summaries = Array.isArray(row.groups) ? row.groups : []
+  if (summaries.length > 0) {
+    return summaries.map((item) => {
+      const full = groupMap.value.get(item.id)
+      if (full) return full
+      return {
+        id: item.id,
+        name: item.name,
+        platform: item.platform as GroupPlatform,
+        subscription_type: 'standard',
+        rate_multiplier: 1
+      } as Group
+    })
+  }
+  const ids = Array.isArray(row.group_ids) ? row.group_ids : []
+  return ids
+    .map((id) => groupMap.value.get(id))
+    .filter((g): g is AdminGroup => Boolean(g))
+}
+
 function hasCustomUpstreamModel(binding: MediaAccountSupportedModel): boolean {
   const up = binding.upstream_model?.trim() || ''
   return up !== '' && up !== binding.logical_model
@@ -1260,6 +1347,7 @@ watch(activeModality, () => {
   filters.search = ''
   filters.adapter_type = ''
   filters.logical_model = ''
+  filters.group_id = ''
   filters.status = ''
   pagination.page = 1
   for (const key of Object.keys(rowTestResults)) {
@@ -1271,6 +1359,7 @@ watch(activeModality, () => {
 
 onMounted(() => {
   void loadCatalog()
+  void loadGroups()
   void loadAccounts()
 })
 

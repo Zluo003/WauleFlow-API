@@ -57,6 +57,83 @@ type MediaAccountModelBinding struct {
 	Enabled            bool     `json:"enabled"`
 }
 
+// MediaAccountGroupBrief 描述媒体账号绑定的分组摘要信息（供管理后台标签渲染）。
+type MediaAccountGroupBrief struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Platform string `json:"platform"`
+}
+
+// MediaGroupScope 描述媒体目录聚合与账号调度时的分组隔离规则。
+// Enforce=false 表示不启用分组过滤（兼容既有单测与无上下文调用）；
+// Enforce=true 时：IncludeUnassigned=false 严格仅匹配显式绑定了 GroupID 的账号（自建分组隔离）；
+// IncludeUnassigned=true 匹配绑定了 GroupID 或未绑定任何分组（len(GroupIDs)==0）的全局默认账号（yingzo/vip/svip 与无分组 App Key）。
+type MediaGroupScope struct {
+	Enforce           bool
+	GroupID           int64
+	IncludeUnassigned bool
+}
+
+// normalizeMediaAccountGroupIDs 校验并保序去重媒体账号绑定的分组 ID 列表。
+func normalizeMediaAccountGroupIDs(ids []int64) ([]int64, error) {
+	if len(ids) == 0 {
+		return []int64{}, nil
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, infraerrors.BadRequest("INVALID_GROUP_IDS", "group_ids must contain positive integers")
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+// MediaAccountHasGroupID 判断媒体账号是否显式绑定了指定分组。
+func MediaAccountHasGroupID(acc MediaAccountRecord, groupID int64) bool {
+	if groupID <= 0 {
+		return false
+	}
+	for _, gid := range acc.GroupIDs {
+		if gid == groupID {
+			return true
+		}
+	}
+	return false
+}
+
+// MediaAccountMatchesGroupScope 判断媒体账号是否命中给定的分组作用域规则。
+func MediaAccountMatchesGroupScope(acc MediaAccountRecord, scope MediaGroupScope) bool {
+	if !scope.Enforce {
+		return true
+	}
+	if scope.GroupID > 0 && MediaAccountHasGroupID(acc, scope.GroupID) {
+		return true
+	}
+	if scope.IncludeUnassigned && len(acc.GroupIDs) == 0 {
+		return true
+	}
+	return false
+}
+
+func filterMediaAccountsByGroupScope(accounts []MediaAccountRecord, scope MediaGroupScope) []MediaAccountRecord {
+	if !scope.Enforce || len(accounts) == 0 {
+		return accounts
+	}
+	out := make([]MediaAccountRecord, 0, len(accounts))
+	for _, acc := range accounts {
+		if MediaAccountMatchesGroupScope(acc, scope) {
+			out = append(out, acc)
+		}
+	}
+	return out
+}
+
 // MediaAccountRecord 对应 PostgreSQL media_accounts 表记录（同时复用为 Admin 列表脱敏视图）。
 type MediaAccountRecord struct {
 	ID                      int64                      `json:"id"`
@@ -68,6 +145,8 @@ type MediaAccountRecord struct {
 	APIKeyConfigured        bool                       `json:"api_key_configured"`
 	APIKeyMasked            string                     `json:"api_key_masked"`
 	SupportedModels         []MediaAccountModelBinding `json:"supported_models"`
+	GroupIDs                []int64                    `json:"group_ids"`
+	Groups                  []MediaAccountGroupBrief   `json:"groups"`
 	ConcurrencyLimit        int                        `json:"concurrency_limit"`
 	ActiveTasks             int                        `json:"active_tasks"`
 	Priority                int                        `json:"priority"`
@@ -131,6 +210,7 @@ type MediaAccountListFilter struct {
 	LogicalModel string
 	Status       string
 	Search       string
+	GroupID      *int64
 	Page         int
 	PageSize     int
 }
@@ -160,6 +240,7 @@ type CreateMediaAccountInput struct {
 	BaseURL           string                     `json:"base_url"`
 	APIKey            string                     `json:"api_key"`
 	SupportedModels   []MediaAccountModelBinding `json:"supported_models"`
+	GroupIDs          []int64                    `json:"group_ids"`
 	ConcurrencyLimit  int                        `json:"concurrency_limit"`
 	Priority          int                        `json:"priority"`
 	Weight            int                        `json:"weight"`
@@ -172,7 +253,7 @@ type CreateMediaAccountInput struct {
 	Extra             map[string]any             `json:"extra,omitempty"`
 }
 
-// UpdateMediaAccountInput 对应 PUT /api/v1/admin/media-accounts/:id 请求体（api_key 为空保持原密钥不变）。
+// UpdateMediaAccountInput 对应 PUT /api/v1/admin/media-accounts/:id 请求体（api_key 为空保持原密钥不变；group_ids 省略保持不变，传 [] 清空，传非空全量替换）。
 type UpdateMediaAccountInput struct {
 	Name              string                     `json:"name"`
 	Modality          string                     `json:"modality"`
@@ -180,6 +261,7 @@ type UpdateMediaAccountInput struct {
 	BaseURL           string                     `json:"base_url"`
 	APIKey            string                     `json:"api_key"`
 	SupportedModels   []MediaAccountModelBinding `json:"supported_models"`
+	GroupIDs          *[]int64                   `json:"group_ids"`
 	ConcurrencyLimit  int                        `json:"concurrency_limit"`
 	Priority          int                        `json:"priority"`
 	Weight            int                        `json:"weight"`

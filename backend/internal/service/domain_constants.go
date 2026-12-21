@@ -55,6 +55,7 @@ const (
 	// PlatformOllamaCloud 是 Ollama Cloud 订阅制聚合上游。
 	PlatformOllamaCloud = domain.PlatformOllamaCloud
 	PlatformComposite   = domain.PlatformComposite
+	PlatformMidjourney  = domain.PlatformMidjourney
 	// PlatformKiro is retained for unsupported-platform threshold tests and legacy
 	// account rows. Scheduling-threshold evaluation never pauses kiro accounts.
 	PlatformKiro = "kiro"

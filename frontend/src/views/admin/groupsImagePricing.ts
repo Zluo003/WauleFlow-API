@@ -3,14 +3,23 @@ export const imagePricingPlatforms = new Set([
   "composite",
   "gemini",
   "grok",
+  "midjourney",
   "openai",
 ]);
 
 export const supportsImagePricingPlatform = (platform: string): boolean =>
   imagePricingPlatforms.has(platform);
 
+export const isMidjourneyGroupPlatform = (platform: string): boolean =>
+  platform === "midjourney";
+
 // 与后端 DefaultAllowImageGenerationForPlatform 一致：这些平台新建分组默认允许生图。
-const imageGenerationDefaultPlatforms = new Set(["antigravity", "gemini", "grok"]);
+const imageGenerationDefaultPlatforms = new Set([
+  "antigravity",
+  "gemini",
+  "grok",
+  "midjourney",
+]);
 
 export const defaultAllowImageGenerationForPlatform = (platform: string): boolean =>
   imageGenerationDefaultPlatforms.has(platform);
@@ -43,6 +52,12 @@ const defaultImagePricePlaceholders: Record<
     image_price_1k: "0.02",
     image_price_2k: "0.02",
     image_price_4k: "0.02",
+  },
+  // Midjourney 分组按次计费（人民币 ¥，与 users.balance 同口径）：1K=四宫格生图/次，4K=选图放大/次
+  midjourney: {
+    image_price_1k: "0.3",
+    image_price_2k: "",
+    image_price_4k: "0.6",
   },
 };
 

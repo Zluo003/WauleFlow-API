@@ -82,9 +82,9 @@ func IsConcretePlatform(id string) bool {
 	return ok
 }
 
-// IsGroupPlatform 报告 id 是否可作为分组平台（具体平台或 composite）。
+// IsGroupPlatform 报告 id 是否可作为分组平台（具体平台、composite 或媒体专用平台 midjourney）。
 func IsGroupPlatform(id string) bool {
-	return id == PlatformComposite || IsConcretePlatform(id)
+	return id == PlatformComposite || id == PlatformMidjourney || IsConcretePlatform(id)
 }
 
 // ConcretePlatformIDs 返回全部具体平台标识，按展示顺序。

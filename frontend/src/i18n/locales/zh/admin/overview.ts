@@ -1002,6 +1002,7 @@ export default {
         typesafe: 'TypeSafe / Jev',
         ollama_cloud: 'Ollama Cloud',
         composite: 'Composite',
+        midjourney: 'Midjourney',
       },
       saving: '保存中...',
       noGroups: '暂无分组',
@@ -1118,7 +1119,15 @@ export default {
         batchGeminiOnlyHint: '批量生图当前仅支持 Gemini 分组。',
         modeHint: '默认关闭独立倍率时，图片费用 = 图片价格 × 当前分组有效倍率；开启独立倍率后，图片费用 = 图片价格 × 生图独立倍率。',
         finalPricePreview: '最终单张价格预览',
-        notConfigured: '未配置'
+        notConfigured: '未配置',
+        midjourneyTitle: 'Midjourney 按次计费（CNY / ¥）',
+        midjourneyDescription: '配置本分组 Midjourney V9 按次基础单价（人民币 ¥，与用户余额同口径）。留空将使用基准价（四宫格生图 ¥0.30/次，选图放大 ¥0.60/次），实际扣费 = 基础单价 × 生效倍率。',
+        midjourneyPrice1kLabel: '四宫格生图 (1K/次 · ¥)',
+        midjourneyPrice4kLabel: '选图放大 (4K/次 · ¥)',
+        midjourneyModeHint: '默认关闭独立倍率时，按次实扣 = 基础单价 × 当前分组有效倍率；开启独立倍率后，按次实扣 = 基础单价 × 生图独立倍率。',
+        midjourneyFinalPricePreview: '最终按次价格预览（CNY / ¥）',
+        midjourneyPreview1kLabel: '四宫格生图 (1K/次)',
+        midjourneyPreview4kLabel: '选图放大 (4K/次)'
       },
       videoPricing: {
         title: '视频生成计费',

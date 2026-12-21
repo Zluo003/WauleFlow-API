@@ -103,6 +103,12 @@ export interface MediaAccountExtra {
   [key: string]: unknown
 }
 
+export interface MediaAccountGroupSummary {
+  id: number
+  name: string
+  platform: string
+}
+
 export interface MediaAccount {
   id: number
   name: string
@@ -127,6 +133,8 @@ export interface MediaAccount {
   last_error: string
   notes: string
   extra?: MediaAccountExtra
+  group_ids?: number[]
+  groups?: MediaAccountGroupSummary[]
   created_at: string
   updated_at: string
 }
@@ -142,6 +150,7 @@ export interface ListMediaAccountsParams {
   modality?: MediaModality
   adapter_type?: string
   logical_model?: string
+  group_id?: number
   status?: string
   search?: string
   page?: number
@@ -173,6 +182,7 @@ export interface CreateMediaAccountRequest {
   schedulable?: boolean
   notes?: string
   extra?: MediaAccountExtra
+  group_ids?: number[]
 }
 
 export interface UpdateMediaAccountRequest {
@@ -192,6 +202,7 @@ export interface UpdateMediaAccountRequest {
   schedulable?: boolean
   notes?: string
   extra?: MediaAccountExtra
+  group_ids?: number[]
 }
 
 export interface UpdateMediaAccountStatusRequest {
@@ -753,6 +764,7 @@ export async function list(
   }
   if (params.adapter_type) query.adapter_type = params.adapter_type
   if (params.logical_model) query.logical_model = params.logical_model
+  if (params.group_id && params.group_id > 0) query.group_id = params.group_id
   if (params.status) query.status = params.status
   if (params.search?.trim()) query.search = params.search.trim()
 

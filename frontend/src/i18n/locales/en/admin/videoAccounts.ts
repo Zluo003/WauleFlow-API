@@ -18,10 +18,10 @@ export default {
       audioTotalAndActive: '{total} audio accounts · {covered}/{modelTotal} models covered',
     },
     poolNotice: {
-      video: 'Enabled and schedulable video accounts are automatically routed through the unified yingzo omnichannel gateway pool and synced to signed-in clients without manual group binding.',
-      image: 'Enabled and schedulable image accounts are automatically routed through the unified yingzo omnichannel gateway pool and synced to signed-in clients without manual group binding.',
-      audio: 'Enabled and schedulable audio accounts are automatically routed through the unified yingzo omnichannel gateway pool and synced to signed-in clients without manual group binding.',
-      compact: 'Auto-routed via unified yingzo gateway pool once enabled',
+      video: 'Video accounts without group bindings default to the global yingzo pool; bind accounts to specific groups for isolated scheduling by group API keys.',
+      image: 'Image accounts without group bindings default to the global yingzo pool; bind accounts to dedicated groups (such as Midjourney groups) for isolated scheduling and per-group pricing.',
+      audio: 'Audio accounts without group bindings default to the global yingzo pool; bind accounts to specific groups for isolated scheduling by group API keys.',
+      compact: 'Supports multi-group binding; unbound accounts default to the global yingzo pool',
     },
     coverage: {
       title: 'Video Model Provider Coverage',
@@ -35,6 +35,7 @@ export default {
     filters: {
       searchPlaceholder: 'Search account name, host, or notes...',
       allAdapters: 'All Adapters',
+      allGroups: 'All Groups',
       allStatuses: 'All Statuses',
     },
     status: {
@@ -47,6 +48,7 @@ export default {
       account: 'Account & Notes',
       adapter: 'Upstream Adapter',
       models: 'Bound Logical Models',
+      groups: 'Groups',
       scheduling: 'Concurrency & Scheduling',
       health: 'Health & Schedulable',
     },
@@ -172,6 +174,12 @@ export default {
       channelLabel: 'Channel',
       queueFullHint: 'At capacity; new tasks will queue automatically',
     },
+    groups: {
+      defaultPool: 'Default Pool',
+      defaultPoolTooltip: 'Not bound to any dedicated group; routed via the default global yingzo pool and excluded from isolated custom groups',
+      midjourneyHint: 'Select one or more Midjourney groups (for isolated downstream API keys & per-group pricing) or Composite groups (e.g. yingzo). Leave empty to keep in the default global pool only.',
+      generalHint: 'Optionally bind to groups; leave empty to default to the global yingzo pool.',
+    },
     placeholders: {
       name: 'e.g. MaiToken-HappyWan Primary',
       imageName: 'e.g. MaiToken-Seedream 5.5 Primary',
@@ -183,7 +191,7 @@ export default {
       discordTokenKeep: 'Leave blank to keep existing encrypted token',
       discordServerId: 'e.g. 112233445566778899',
       discordChannelId: 'e.g. 998877665544332211',
-      discordProxyUrl: 'http://127.0.0.1:7890 or socks5://user:pass@host:port',
+      discordProxyUrl: "http://127.0.0.1:7890 or socks5://user:pass{'@'}host:port",
       notes: 'Optional notes for ownership, channel source, or quota limits',
     },
     modal: {
@@ -212,6 +220,7 @@ export default {
         models: 'Bound Video Logical Models',
         imageModels: 'Bound Image Logical Models',
         audioModels: 'Bound Audio Logical Models',
+        groups: 'Assigned Groups (Optional)',
         scheduling: 'Concurrency & Scheduling',
       },
     },

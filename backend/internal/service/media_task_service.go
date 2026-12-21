@@ -36,6 +36,7 @@ type MediaTaskRecord struct {
 	IdempotencyKey string            `json:"-"`
 	UserID         int64             `json:"-"`
 	APIKeyID       *int64            `json:"-"`
+	GroupID        *int64            `json:"-"`
 	LedgerScope    string            `json:"-"`
 	TeamID         *int64            `json:"-"`
 	TeamMemberID   *int64            `json:"-"`
@@ -262,6 +263,218 @@ func (s *MediaTaskService) SetYingzoPricingService(svc *YingzoPricingService) {
 	s.yingzoPricingSvc = svc
 }
 
+type mediaGatewayGroupCtxKey struct{}
+
+// WithMediaGatewayGroupContext 将当前网关请求 APIKey 绑定的分组注入 context，供目录过滤、分组隔离调度与分组定价使用。
+func WithMediaGatewayGroupContext(ctx context.Context, group *Group) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if group == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, mediaGatewayGroupCtxKey{}, group)
+}
+
+// MediaGatewayGroupFromContext 提取当前网关请求绑定的分组（无分组时返回 nil, false）。
+func MediaGatewayGroupFromContext(ctx context.Context) (*Group, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	group, ok := ctx.Value(mediaGatewayGroupCtxKey{}).(*Group)
+	if !ok || group == nil {
+		return nil, false
+	}
+	return group, true
+}
+
+func (s *MediaTaskService) isYingzoManagedGroup(group *Group) bool {
+	if group == nil {
+		return false
+	}
+	if s != nil && s.yingzoPricingSvc != nil {
+		return s.yingzoPricingSvc.IsYingzoManagedGroup(group)
+	}
+	name := strings.ToLower(strings.TrimSpace(group.Name))
+	return name == YingzoTierDefault || name == YingzoTierVIP || name == YingzoTierSVIP
+}
+
+func (s *MediaTaskService) resolveMediaGroupScopeForGroup(group *Group) MediaGroupScope {
+	if group == nil {
+		return MediaGroupScope{
+			Enforce:           true,
+			GroupID:           0,
+			IncludeUnassigned: true,
+		}
+	}
+	return MediaGroupScope{
+		Enforce:           true,
+		GroupID:           group.ID,
+		IncludeUnassigned: s.isYingzoManagedGroup(group),
+	}
+}
+
+func (s *MediaTaskService) resolveTaskMediaGroupScope(ctx context.Context, task *MediaTaskRecord) MediaGroupScope {
+	if task == nil {
+		return MediaGroupScope{}
+	}
+	if task.GroupID != nil && *task.GroupID > 0 {
+		if includeUnassigned, ok := optionalBoolFromParams(task.Params, "_group_scope_include_unassigned"); ok {
+			return MediaGroupScope{
+				Enforce:           true,
+				GroupID:           *task.GroupID,
+				IncludeUnassigned: includeUnassigned,
+			}
+		}
+		if s != nil && s.groupRepo != nil {
+			if g, err := s.groupRepo.GetByID(ctx, *task.GroupID); err == nil && g != nil {
+				return s.resolveMediaGroupScopeForGroup(g)
+			}
+		}
+		return MediaGroupScope{
+			Enforce:           true,
+			GroupID:           *task.GroupID,
+			IncludeUnassigned: false,
+		}
+	}
+	return MediaGroupScope{
+		Enforce:           true,
+		GroupID:           0,
+		IncludeUnassigned: true,
+	}
+}
+
+func (s *MediaTaskService) validateGatewayGroupAccess(group *Group, modality, model string) error {
+	if group == nil {
+		return nil
+	}
+	if modality == MediaModalityImage && !GroupAllowsImageGeneration(group) {
+		return infraerrors.Forbidden("IMAGE_GENERATION_DISABLED", ImageGenerationPermissionMessage())
+	}
+	if group.ModelAllowlistEnabled() && !group.ModelAllowlist.Allows(model) {
+		return infraerrors.NotFound("MODEL_NOT_ALLOWED", fmt.Sprintf("Model %q is not available for this group", model))
+	}
+	return nil
+}
+
+func effectiveGroupImageMultiplier(group *Group) float64 {
+	if group == nil {
+		return 1.0
+	}
+	if group.ImageRateIndependent {
+		if group.ImageRateMultiplier >= 0 {
+			return group.ImageRateMultiplier
+		}
+		return 1.0
+	}
+	if group.RateMultiplier > 0 {
+		return group.RateMultiplier
+	}
+	return 1.0
+}
+
+func (s *MediaTaskService) resolveMidjourneyGroupUnitPrice(
+	ctx context.Context,
+	group *Group,
+	spec BuiltinImageModelSpec,
+	isUpscale bool,
+) (basePrice float64, effMult float64, finalPrice float64) {
+	if isUpscale {
+		if group != nil && group.ImagePrice4K != nil && *group.ImagePrice4K >= 0 {
+			basePrice = *group.ImagePrice4K
+		} else if s != nil && s.yingzoPricingSvc != nil {
+			q, _ := s.yingzoPricingSvc.QuoteImage(ctx, YingzoTierDefault, spec.ID, 4096, 4096, 0, 1, false, 0, "4K")
+			basePrice = q.EstimatedCost
+		} else {
+			basePrice = spec.Tier2KPrice
+		}
+	} else {
+		if group != nil && group.ImagePrice1K != nil && *group.ImagePrice1K >= 0 {
+			basePrice = *group.ImagePrice1K
+		} else if s != nil && s.yingzoPricingSvc != nil {
+			q, _ := s.yingzoPricingSvc.QuoteImage(ctx, YingzoTierDefault, spec.ID, 1024, 1024, 0, 1, false, 0, "1K")
+			basePrice = q.EstimatedCost
+		} else {
+			basePrice = spec.Tier1KPrice
+		}
+	}
+	effMult = effectiveGroupImageMultiplier(group)
+	finalPrice = QuantizeUsageBillingAmount(basePrice * effMult)
+	return basePrice, effMult, finalPrice
+}
+
+func (s *MediaTaskService) quoteMidjourneyForGroup(
+	ctx context.Context,
+	group *Group,
+	spec BuiltinImageModelSpec,
+	isUpscale bool,
+	refCount int,
+) (*MediaQuoteResponse, MediaTaskUsage, map[string]any) {
+	if group != nil && !s.isYingzoManagedGroup(group) {
+		basePrice, effMult, finalPrice := s.resolveMidjourneyGroupUnitPrice(ctx, group, spec, isUpscale)
+		tierLabel := "四宫格生图(1K)"
+		tier1KCount := 1
+		if isUpscale {
+			tierLabel = "选图放大(4K)"
+			tier1KCount = 0
+		}
+		var rule string
+		if math.Abs(effMult-1.0) < 0.0001 {
+			rule = fmt.Sprintf("分组按次计费 · %s（¥%.2f/次）", tierLabel, finalPrice)
+		} else {
+			rule = fmt.Sprintf("分组按次计费 · %s（¥%.2f × %s = ¥%.2f/次）", tierLabel, basePrice, strconv.FormatFloat(effMult, 'f', -1, 64), finalPrice)
+		}
+		usage := MediaTaskUsage{
+			BillingMode:  ImageBillingModePerRequest,
+			OutputImages: 1,
+			RefImages:    refCount,
+			Tier1KCount:  tier1KCount,
+			Currency:     "CNY",
+		}
+		pricingMeta := map[string]any{
+			"pricing_source":        "group",
+			"group_id":              group.ID,
+			"group_unit_price":      basePrice,
+			"group_rate_multiplier": effMult,
+			"group_settled_price":   finalPrice,
+			"currency":              "CNY",
+		}
+		return &MediaQuoteResponse{
+			Currency:      "CNY",
+			EstimatedCost: finalPrice,
+			HoldAmount:    finalPrice,
+			PricingRule:   rule,
+		}, usage, pricingMeta
+	}
+
+	if s != nil && s.yingzoPricingSvc != nil {
+		effTier := s.resolveEffectiveTierFromContext(ctx, nil)
+		if isUpscale {
+			quote, usage := s.yingzoPricingSvc.QuoteImage(ctx, effTier, spec.ID, 4096, 4096, 0, 1, false, 0, "4K")
+			return quote, usage, nil
+		}
+		quote, usage := s.yingzoPricingSvc.QuoteImage(ctx, effTier, spec.ID, 1024, 1024, refCount, 1, false, 0, "1K")
+		return quote, usage, nil
+	}
+
+	rateMult, pricingOverride := 1.0, map[string]any(nil)
+	if s != nil && s.mediaAccountSvc != nil {
+		tierHint := "1K"
+		if isUpscale {
+			tierHint = ""
+		}
+		rateMult, pricingOverride = s.mediaAccountSvc.PreviewImageAccountPricing(ctx, spec.ID, tierHint)
+	}
+	quote, usage := CalculateMidjourneyQuote(spec, isUpscale, rateMult, pricingOverride)
+	return quote, usage, nil
+}
+
+func (s *MediaTaskService) buildMidjourneyGroupPricingSummary(ctx context.Context, group *Group, spec BuiltinImageModelSpec) string {
+	_, _, p1k := s.resolveMidjourneyGroupUnitPrice(ctx, group, spec, false)
+	_, _, p4k := s.resolveMidjourneyGroupUnitPrice(ctx, group, spec, true)
+	return fmt.Sprintf("四宫格生图(1K): ¥%.2f/次 · 选图放大(4K): ¥%.2f/次", p1k, p4k)
+}
+
 func (s *MediaTaskService) resolveEffectiveTierFromContext(ctx context.Context, apiKey *APIKey) string {
 	if s == nil || s.yingzoPricingSvc == nil {
 		return YingzoTierDefault
@@ -481,27 +694,28 @@ func (s *MediaTaskService) GetAppCatalogForAPIKey(ctx context.Context, apiKey *A
 
 	targetGroup := s.resolveCatalogTargetGroup(ctx, apiKey)
 	allowImageGen := GroupAllowsImageGeneration(targetGroup)
+	mediaGroupScope := s.resolveMediaGroupScopeForGroup(targetGroup)
 
-	// 1) 优先从活跃可调度 media_accounts 动态聚合脱敏视频、图片与音频模型目录（含分辨率并集与联动 rules）
+	// 1) 优先从活跃可调度 media_accounts 按分组隔离规则动态聚合脱敏视频、图片与音频模型目录（含分辨率并集与联动 rules）
 	seenVideo := make(map[string]struct{})
 	seenImage := make(map[string]struct{})
 	seenAudio := make(map[string]struct{})
 	if s.mediaAccountSvc != nil {
-		if activeVideoModels, err := s.mediaAccountSvc.ListActiveCatalogVideoModels(ctx); err == nil {
+		if activeVideoModels, err := s.mediaAccountSvc.ListActiveCatalogVideoModelsForGroup(ctx, mediaGroupScope); err == nil {
 			for _, vm := range activeVideoModels {
 				seenVideo[strings.ToLower(vm.ID)] = struct{}{}
 				resp.VideoModels = append(resp.VideoModels, vm)
 			}
 		}
 		if allowImageGen {
-			if activeImageModels, err := s.mediaAccountSvc.ListActiveCatalogImageModels(ctx); err == nil {
+			if activeImageModels, err := s.mediaAccountSvc.ListActiveCatalogImageModelsForGroup(ctx, mediaGroupScope); err == nil {
 				for _, im := range activeImageModels {
 					seenImage[strings.ToLower(im.ID)] = struct{}{}
 					resp.ImageModels = append(resp.ImageModels, im)
 				}
 			}
 		}
-		if activeAudioModels, err := s.mediaAccountSvc.ListActiveCatalogAudioModels(ctx); err == nil {
+		if activeAudioModels, err := s.mediaAccountSvc.ListActiveCatalogAudioModelsForGroup(ctx, mediaGroupScope); err == nil {
 			for _, am := range activeAudioModels {
 				seenAudio[strings.ToLower(am.ID)] = struct{}{}
 				resp.AudioModels = append(resp.AudioModels, am)
@@ -655,6 +869,12 @@ func (s *MediaTaskService) GetAppCatalogForAPIKey(ctx context.Context, apiKey *A
 		}
 		for i := range resp.ImageModels {
 			im := &resp.ImageModels[i]
+			if targetGroup != nil && !s.isYingzoManagedGroup(targetGroup) && IsMidjourneyImageModel(im.ID) {
+				if mjSpec, ok := GetBuiltinImageModelSpec(im.ID); ok {
+					im.PricingSummary = s.buildMidjourneyGroupPricingSummary(ctx, targetGroup, mjSpec)
+					continue
+				}
+			}
 			im.PricingSummary = s.yingzoPricingSvc.BuildImagePricingSummary(ctx, tier, im.ID, im.ImageSizes)
 		}
 		for i := range resp.VideoModels {
@@ -679,6 +899,34 @@ func (s *MediaTaskService) GetAppCatalogForAPIKey(ctx context.Context, apiKey *A
 			am := &resp.AudioModels[i]
 			am.PricingSummary = s.yingzoPricingSvc.BuildAudioPricingSummary(ctx, tier, am.ID)
 		}
+	}
+
+	// 若目标分组非 yingzo 体系且未注入 YingzoPricingService，同样按分组定价填充 Midjourney V9 摘要
+	if s.yingzoPricingSvc == nil && targetGroup != nil && !s.isYingzoManagedGroup(targetGroup) {
+		for i := range resp.ImageModels {
+			im := &resp.ImageModels[i]
+			if IsMidjourneyImageModel(im.ID) {
+				if mjSpec, ok := GetBuiltinImageModelSpec(im.ID); ok {
+					im.PricingSummary = s.buildMidjourneyGroupPricingSummary(ctx, targetGroup, mjSpec)
+				}
+			}
+		}
+	}
+
+	// 若目标分组启用了模型白名单，按白名单过滤对外可见的多模态模型
+	if targetGroup != nil && targetGroup.ModelAllowlistEnabled() {
+		filterMedia := func(in []CatalogMediaModel) []CatalogMediaModel {
+			out := make([]CatalogMediaModel, 0, len(in))
+			for _, m := range in {
+				if targetGroup.ModelAllowlist.Allows(m.ID) {
+					out = append(out, m)
+				}
+			}
+			return out
+		}
+		resp.ImageModels = filterMedia(resp.ImageModels)
+		resp.VideoModels = filterMedia(resp.VideoModels)
+		resp.AudioModels = filterMedia(resp.AudioModels)
 	}
 
 	return resp, nil
@@ -767,7 +1015,11 @@ func (s *MediaTaskService) Quote(ctx context.Context, req MediaQuoteRequest) (*M
 	if model == "" {
 		return nil, infraerrors.BadRequest("MODEL_REQUIRED", "model is required")
 	}
-	if s.yingzoPricingSvc != nil && !s.yingzoPricingSvc.IsModelEnabledForModality(ctx, modality, model) {
+	gatewayGroup, _ := MediaGatewayGroupFromContext(ctx)
+	if err := s.validateGatewayGroupAccess(gatewayGroup, modality, model); err != nil {
+		return nil, err
+	}
+	if s.yingzoPricingSvc != nil && (gatewayGroup == nil || s.isYingzoManagedGroup(gatewayGroup)) && !s.yingzoPricingSvc.IsModelEnabledForModality(ctx, modality, model) {
 		return nil, infraerrors.NotFound("MODEL_DISABLED", fmt.Sprintf("Model %q is currently disabled", model))
 	}
 	if modality == MediaModalityImage {
@@ -782,16 +1034,7 @@ func (s *MediaTaskService) Quote(ctx context.Context, req MediaQuoteRequest) (*M
 					if idx, hasIdx := optionalIntFromParams(req.Params, "upscale_index"); hasIdx && (idx < 1 || idx > 4) {
 						return nil, infraerrors.BadRequest("INVALID_UPSCALE_INDEX", "params.upscale_index must be an integer between 1 and 4")
 					}
-					if s.yingzoPricingSvc != nil {
-						effTier := s.resolveEffectiveTierFromContext(ctx, nil)
-						quote, _ := s.yingzoPricingSvc.QuoteImage(ctx, effTier, spec.ID, 4096, 4096, 0, 1, false, 0, "4K")
-						return quote, nil
-					}
-					rateMult, pricingOverride := 1.0, map[string]any(nil)
-					if s.mediaAccountSvc != nil {
-						rateMult, pricingOverride = s.mediaAccountSvc.PreviewImageAccountPricing(ctx, spec.ID, "")
-					}
-					quote, _ := CalculateMidjourneyQuote(spec, true, rateMult, pricingOverride)
+					quote, _, _ := s.quoteMidjourneyForGroup(ctx, gatewayGroup, spec, true, 0)
 					return quote, nil
 				}
 				sizeOrRes := firstNonEmpty(stringFromParams(req.Params, "resolution"), stringFromParams(req.Params, "size"))
@@ -809,16 +1052,7 @@ func (s *MediaTaskService) Quote(ctx context.Context, req MediaQuoteRequest) (*M
 					return nil, infraerrors.BadRequest("INVALID_IMAGE_COUNT", "n must be 1 for midjourney-v9")
 				}
 				refCount := intFromParams(req.InputMeta, "image_count", 0)
-				if s.yingzoPricingSvc != nil {
-					effTier := s.resolveEffectiveTierFromContext(ctx, nil)
-					quote, _ := s.yingzoPricingSvc.QuoteImage(ctx, effTier, spec.ID, 1024, 1024, refCount, 1, false, 0, "1K")
-					return quote, nil
-				}
-				rateMult, pricingOverride := 1.0, map[string]any(nil)
-				if s.mediaAccountSvc != nil {
-					rateMult, pricingOverride = s.mediaAccountSvc.PreviewImageAccountPricing(ctx, spec.ID, "1K")
-				}
-				quote, _ := CalculateMidjourneyQuote(spec, false, rateMult, pricingOverride)
+				quote, _, _ := s.quoteMidjourneyForGroup(ctx, gatewayGroup, spec, false, refCount)
 				return quote, nil
 			}
 			sizeOrRes := firstNonEmpty(stringFromParams(req.Params, "resolution"), stringFromParams(req.Params, "size"))
@@ -1136,7 +1370,11 @@ func (s *MediaTaskService) CreateTask(
 	if model == "" {
 		return nil, infraerrors.BadRequest("MODEL_REQUIRED", "model is required")
 	}
-	if s.yingzoPricingSvc != nil && !s.yingzoPricingSvc.IsModelEnabledForModality(ctx, modality, model) {
+	gatewayGroup, _ := MediaGatewayGroupFromContext(ctx)
+	if err := s.validateGatewayGroupAccess(gatewayGroup, modality, model); err != nil {
+		return nil, err
+	}
+	if s.yingzoPricingSvc != nil && (gatewayGroup == nil || s.isYingzoManagedGroup(gatewayGroup)) && !s.yingzoPricingSvc.IsModelEnabledForModality(ctx, modality, model) {
 		return nil, infraerrors.NotFound("MODEL_DISABLED", fmt.Sprintf("Model %q is currently disabled", model))
 	}
 	switch modality {
@@ -1295,6 +1533,14 @@ func (s *MediaTaskService) CreateTask(
 		req.Params["_mj_upscale_index"] = prepMeta.upscaleIndex
 	}
 
+	var taskGroupID *int64
+	if gatewayGroup != nil && gatewayGroup.ID > 0 {
+		gid := gatewayGroup.ID
+		taskGroupID = &gid
+		scope := s.resolveMediaGroupScopeForGroup(gatewayGroup)
+		req.Params["_group_scope_include_unassigned"] = scope.IncludeUnassigned
+	}
+
 	quoteCtx := WithBillingLedgerContext(ctx, ledger)
 	quote, err := s.Quote(quoteCtx, MediaQuoteRequest{
 		Modality:  modality,
@@ -1307,13 +1553,32 @@ func (s *MediaTaskService) CreateTask(
 		return nil, err
 	}
 	effectiveTier := s.resolveEffectiveTierFromContext(quoteCtx, nil)
+	billingMeta := map[string]any{
+		"currency":       quote.Currency,
+		"pricing_rule":   quote.PricingRule,
+		"effective_tier": effectiveTier,
+	}
+	if taskGroupID != nil {
+		billingMeta["group_id"] = *taskGroupID
+	}
+	// 若命中非 yingzo 托管分组的 Midjourney 分组按次定价，写入定价快照保障异步结算与建单预冻结 100% 一致
+	if modality == MediaModalityImage && IsMidjourneyImageModel(model) && gatewayGroup != nil && !s.isYingzoManagedGroup(gatewayGroup) {
+		if mjSpec, ok := GetBuiltinImageModelSpec(model); ok {
+			isUpscale := strings.EqualFold(action, "upscale")
+			refCount := intFromParams(req.InputMeta, "image_count", 0)
+			_, _, groupPricingMeta := s.quoteMidjourneyForGroup(quoteCtx, gatewayGroup, mjSpec, isUpscale, refCount)
+			for k, v := range groupPricingMeta {
+				billingMeta[k] = v
+			}
+		}
+	}
 
 	taskIDPrefix := "mt_"
 	if modality == MediaModalityVideo || modality == MediaModalityImage || modality == MediaModalityAudio {
 		taskIDPrefix = "med_"
 	}
 	holdAmount := quote.HoldAmount
-	if holdAmount <= 0 {
+	if holdAmount <= 0 && quote.EstimatedCost > 0 {
 		holdAmount = quote.EstimatedCost
 	}
 	taskID := taskIDPrefix + strings.ReplaceAll(uuid.NewString(), "-", "")
@@ -1347,6 +1612,7 @@ func (s *MediaTaskService) CreateTask(
 		IdempotencyKey: idemKey,
 		UserID:         userID,
 		APIKeyID:       apiKeyID,
+		GroupID:        taskGroupID,
 		LedgerScope:    ledger.NormalizedScope(),
 		TeamID:         ledger.TeamID,
 		TeamMemberID:   ledger.TeamMemberID,
@@ -1359,7 +1625,7 @@ func (s *MediaTaskService) CreateTask(
 		Input:          req.Input,
 		Params:         req.Params,
 		Outputs:        []MediaTaskOutput{},
-		BillingMeta:    map[string]any{"currency": quote.Currency, "pricing_rule": quote.PricingRule, "effective_tier": effectiveTier},
+		BillingMeta:    billingMeta,
 		HoldID:         hold.HoldID,
 		EstimatedCost:  quote.EstimatedCost,
 		HoldAmount:     hold.HoldAmount,
@@ -1828,7 +2094,7 @@ func (s *MediaTaskService) submitVideoTaskViaAccountPool(ctx context.Context, ta
 	} else {
 		res := NormalizeVideoResolution(stringFromParams(task.Params, "resolution"), "")
 		var err error
-		candidates, err = s.mediaAccountSvc.SelectCandidates(ctx, task.Model, res)
+		candidates, err = s.mediaAccountSvc.SelectCandidatesForGroup(ctx, task.Model, res, s.resolveTaskMediaGroupScope(ctx, task))
 		if err != nil {
 			return true, s.failTaskAndRelease(ctx, task, "VIDEO_DISPATCH_ERROR", "failed to schedule video generation task")
 		}
@@ -2355,7 +2621,8 @@ func (s *MediaTaskService) submitImageTaskViaAccountPool(ctx context.Context, ta
 			tier = resolveImageBillingTierForQuote(task.Params)
 		}
 
-		sel, err := s.mediaAccountSvc.SelectImageCandidatesWithStatus(ctx, task.Model, tier)
+		scope := s.resolveTaskMediaGroupScope(ctx, task)
+		sel, err := s.mediaAccountSvc.SelectImageCandidatesWithStatusForGroup(ctx, task.Model, tier, scope)
 		if err != nil {
 			return true, s.failTaskAndRelease(ctx, task, "IMAGE_DISPATCH_ERROR", "failed to schedule image generation task")
 		}
@@ -2675,6 +2942,25 @@ func (s *MediaTaskService) resolveImageActualCost(
 		for _, b := range blobs {
 			tempOutputs = append(tempOutputs, MediaTaskOutput{Width: b.Width, Height: b.Height})
 		}
+		if task.BillingMeta != nil && strings.EqualFold(strings.TrimSpace(videoAsString(task.BillingMeta["pricing_source"])), "group") {
+			if settledPrice, ok := toFloat64(task.BillingMeta["group_settled_price"]); ok && settledPrice >= 0 {
+				tier1KCount := 1
+				if isUpscale {
+					tier1KCount = 0
+				}
+				finalUsage := MediaTaskUsage{
+					BillingMode:  ImageBillingModePerRequest,
+					OutputImages: 1,
+					RefImages:    refCount,
+					Tier1KCount:  tier1KCount,
+					Currency:     "CNY",
+				}
+				task.BillingMeta["billing_mode"] = finalUsage.BillingMode
+				task.BillingMeta["currency"] = "CNY"
+				task.BillingMeta["usage"] = finalUsage
+				return QuantizeUsageBillingAmount(settledPrice)
+			}
+		}
 		if s.yingzoPricingSvc != nil {
 			tier := s.resolveEffectiveTierForTask(ctx, task)
 			cost, finalUsage := s.yingzoPricingSvc.SettleImageActualCost(ctx, tier, spec.ID, refCount, tempOutputs, fallbackW, fallbackH, mjTier)
@@ -2766,7 +3052,7 @@ func (s *MediaTaskService) resolveImageActualCost(
 }
 
 func (s *MediaTaskService) submitAudioTaskViaAccountPool(ctx context.Context, task *MediaTaskRecord) (bool, error) {
-	candidates, err := s.mediaAccountSvc.SelectAudioCandidates(ctx, task.Model)
+	candidates, err := s.mediaAccountSvc.SelectAudioCandidatesForGroup(ctx, task.Model, s.resolveTaskMediaGroupScope(ctx, task))
 	if err != nil {
 		return true, s.failTaskAndRelease(ctx, task, "AUDIO_DISPATCH_ERROR", "failed to schedule audio generation task")
 	}
@@ -3620,6 +3906,22 @@ func (s *MediaTaskService) prepareMidjourneyUpscaleSource(
 	}
 	if src.MediaAccountID == nil || *src.MediaAccountID <= 0 {
 		return nil, midjourneyUpscalePrepMeta{}, infraerrors.BadRequest("MIDJOURNEY_SOURCE_UNAVAILABLE", "source Midjourney task is missing account binding")
+	}
+
+	// 自建分组隔离安全校验：若当前请求绑定非 yingzo 分组且与源任务分组不同，要求源账号也显式绑定了当前分组，防止跨分组越权借用专属账号
+	if gatewayGroup, ok := MediaGatewayGroupFromContext(ctx); ok && gatewayGroup != nil && !s.isYingzoManagedGroup(gatewayGroup) {
+		sameGroup := src.GroupID != nil && *src.GroupID == gatewayGroup.ID
+		if !sameGroup {
+			allowed := false
+			if s.mediaAccountSvc != nil {
+				if acc, _, _, accErr := s.mediaAccountSvc.GetImageCredentialsByAccountID(ctx, *src.MediaAccountID); accErr == nil && acc != nil {
+					allowed = MediaAccountHasGroupID(*acc, gatewayGroup.ID)
+				}
+			}
+			if !allowed {
+				return nil, midjourneyUpscalePrepMeta{}, infraerrors.Forbidden("MIDJOURNEY_SOURCE_GROUP_MISMATCH", "source Midjourney grid task does not belong to current API key group")
+			}
+		}
 	}
 
 	// 校验 7 天选图放大有效期

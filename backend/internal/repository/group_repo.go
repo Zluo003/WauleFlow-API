@@ -847,6 +847,20 @@ func (r *groupRepository) GetAccountCount(ctx context.Context, groupID int64) (t
 		FROM account_groups ag JOIN accounts a ON a.id = ag.account_id
 		WHERE ag.group_id = $1`, groupAccountAvailableSQL, groupAccountTemporarilyLimitedSQL),
 		[]any{groupID}, &total, &active, &rateLimited)
+	if err != nil {
+		return
+	}
+	var mediaTotal, mediaActive int64
+	if mediaErr := scanSingleRow(ctx, r.sql, `SELECT
+			COUNT(*),
+			COUNT(*) FILTER (WHERE ma.status = 'active' AND ma.schedulable = true AND (ma.temp_unschedulable_until IS NULL OR ma.temp_unschedulable_until <= NOW()))
+		FROM media_account_groups mag JOIN media_accounts ma ON ma.id = mag.media_account_id
+		WHERE mag.group_id = $1`,
+		[]any{groupID}, &mediaTotal, &mediaActive); mediaErr != nil {
+		return 0, 0, mediaErr
+	}
+	total += mediaTotal
+	active += mediaActive
 	return
 }
 
@@ -915,6 +929,10 @@ func (r *groupRepository) deleteCascade(ctx context.Context, id int64, requireEm
 			SELECT 1 FROM account_groups ag
 			JOIN accounts a ON a.id = ag.account_id
 			WHERE ag.group_id = $1 AND a.deleted_at IS NULL
+		) OR EXISTS (
+			SELECT 1 FROM media_account_groups mag
+			JOIN media_accounts ma ON ma.id = mag.media_account_id
+			WHERE mag.group_id = $1
 		)`, []any{id}, &hasAccount); err != nil {
 			return nil, err
 		}
@@ -957,8 +975,11 @@ func (r *groupRepository) deleteCascade(ctx context.Context, id int64, requireEm
 		return nil, err
 	}
 
-	// 3. Delete account_groups join rows.
+	// 3. Delete account_groups and media_account_groups join rows (groups 采用软删除，外键 ON DELETE CASCADE 不会触发).
 	if _, err := exec.ExecContext(ctx, "DELETE FROM account_groups WHERE group_id = $1", id); err != nil {
+		return nil, err
+	}
+	if _, err := exec.ExecContext(ctx, "DELETE FROM media_account_groups WHERE group_id = $1", id); err != nil {
 		return nil, err
 	}
 
@@ -1072,6 +1093,43 @@ func (r *groupRepository) loadAccountCounts(ctx context.Context, groupIDs []int6
 		counts[groupID] = c
 	}
 	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+
+	mediaRows, mediaErr := r.sql.QueryContext(
+		ctx,
+		`SELECT mag.group_id,
+			COUNT(*) AS total,
+			COUNT(*) FILTER (WHERE ma.status = 'active' AND ma.schedulable = true AND (ma.temp_unschedulable_until IS NULL OR ma.temp_unschedulable_until <= NOW())) AS active,
+			COUNT(*) FILTER (WHERE ma.status = 'active' AND ma.schedulable = true AND ma.temp_unschedulable_until > NOW()) AS rate_limited
+		FROM media_account_groups mag
+		JOIN media_accounts ma ON ma.id = mag.media_account_id
+		WHERE mag.group_id = ANY($1)
+		GROUP BY mag.group_id`,
+		pq.Array(groupIDs),
+	)
+	if mediaErr != nil {
+		return nil, mediaErr
+	}
+	defer func() {
+		if closeErr := mediaRows.Close(); closeErr != nil && err == nil {
+			err = closeErr
+			counts = nil
+		}
+	}()
+	for mediaRows.Next() {
+		var groupID int64
+		var mc groupAccountCounts
+		if err = mediaRows.Scan(&groupID, &mc.Total, &mc.Active, &mc.RateLimited); err != nil {
+			return nil, err
+		}
+		existing := counts[groupID]
+		existing.Total += mc.Total
+		existing.Active += mc.Active
+		existing.RateLimited += mc.RateLimited
+		counts[groupID] = existing
+	}
+	if err = mediaRows.Err(); err != nil {
 		return nil, err
 	}
 

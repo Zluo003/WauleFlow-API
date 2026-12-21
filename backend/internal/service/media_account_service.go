@@ -223,6 +223,12 @@ func (s *MediaAccountService) List(ctx context.Context, filter MediaAccountListF
 		ids := make([]int64, 0, len(items))
 		for i := range items {
 			items[i].OutputStorageRule = items[i].ResolveOutputStorageRule()
+			if items[i].GroupIDs == nil {
+				items[i].GroupIDs = []int64{}
+			}
+			if items[i].Groups == nil {
+				items[i].Groups = []MediaAccountGroupBrief{}
+			}
 			ids = append(ids, items[i].ID)
 		}
 		if activeMap, cntErr := s.repo.CountActiveTasksByAccountIDs(ctx, ids); cntErr == nil {
@@ -496,6 +502,11 @@ func (s *MediaAccountService) Create(ctx context.Context, input CreateMediaAccou
 		}
 	}
 
+	groupIDs, groupErr := normalizeMediaAccountGroupIDs(input.GroupIDs)
+	if groupErr != nil {
+		return nil, groupErr
+	}
+
 	rec := &MediaAccountRecord{
 		Name:              name,
 		Modality:          modality,
@@ -505,6 +516,8 @@ func (s *MediaAccountService) Create(ctx context.Context, input CreateMediaAccou
 		APIKeyConfigured:  true,
 		APIKeyMasked:      masked,
 		SupportedModels:   bindings,
+		GroupIDs:          groupIDs,
+		Groups:            []MediaAccountGroupBrief{},
 		ConcurrencyLimit:  concurrency,
 		Priority:          priority,
 		Weight:            weight,
@@ -642,6 +655,16 @@ func (s *MediaAccountService) Update(ctx context.Context, id int64, input Update
 		}
 	}
 	prevAdapterType := existing.AdapterType
+
+	if input.GroupIDs != nil {
+		groupIDs, groupErr := normalizeMediaAccountGroupIDs(*input.GroupIDs)
+		if groupErr != nil {
+			return nil, groupErr
+		}
+		existing.GroupIDs = groupIDs
+	} else if existing.GroupIDs == nil {
+		existing.GroupIDs = []int64{}
+	}
 
 	existing.Name = name
 	existing.Modality = modality
@@ -893,6 +916,11 @@ func (s *MediaAccountService) TestByID(ctx context.Context, id int64) (*MediaAcc
 
 // SelectCandidates 按 priority ASC + 同级 weight 加权随机 + 并发上限 + 冷却过滤生成候选供应商账号队列。
 func (s *MediaAccountService) SelectCandidates(ctx context.Context, logicalModel, resolution string) ([]VideoDispatchCandidate, error) {
+	return s.SelectCandidatesForGroup(ctx, logicalModel, resolution, MediaGroupScope{})
+}
+
+// SelectCandidatesForGroup 按分组隔离规则生成候选视频供应商账号队列。
+func (s *MediaAccountService) SelectCandidatesForGroup(ctx context.Context, logicalModel, resolution string, scope MediaGroupScope) ([]VideoDispatchCandidate, error) {
 	if s == nil || s.repo == nil {
 		return nil, nil
 	}
@@ -900,6 +928,7 @@ func (s *MediaAccountService) SelectCandidates(ctx context.Context, logicalModel
 	if err != nil {
 		return nil, err
 	}
+	accounts = filterMediaAccountsByGroupScope(accounts, scope)
 	if len(accounts) == 0 {
 		return nil, nil
 	}
@@ -1023,6 +1052,11 @@ func (s *MediaAccountService) RecordSubmitFailure(ctx context.Context, accountID
 
 // ListActiveCatalogVideoModels 聚合全部活跃可调度视频账号暴露的脱敏视频模型目录。
 func (s *MediaAccountService) ListActiveCatalogVideoModels(ctx context.Context) ([]CatalogMediaModel, error) {
+	return s.ListActiveCatalogVideoModelsForGroup(ctx, MediaGroupScope{})
+}
+
+// ListActiveCatalogVideoModelsForGroup 按分组隔离规则聚合活跃视频账号暴露的脱敏视频模型目录。
+func (s *MediaAccountService) ListActiveCatalogVideoModelsForGroup(ctx context.Context, scope MediaGroupScope) ([]CatalogMediaModel, error) {
 	if s == nil || s.repo == nil {
 		return []CatalogMediaModel{}, nil
 	}
@@ -1030,7 +1064,7 @@ func (s *MediaAccountService) ListActiveCatalogVideoModels(ctx context.Context) 
 	if err != nil {
 		return nil, err
 	}
-	return AggregateActiveVideoCatalogModels(accounts), nil
+	return AggregateActiveVideoCatalogModels(filterMediaAccountsByGroupScope(accounts, scope)), nil
 }
 
 // HasModelConfigured 判断给定逻辑模型是否在活跃视频账号池中配置（用于支持自定义逻辑模型路由判定）。
@@ -1068,6 +1102,11 @@ func (s *MediaAccountService) SelectImageCandidates(ctx context.Context, logical
 
 // SelectImageCandidatesWithStatus 在选号的同时返回池内健康账号总数与满并发账号数，供调度层在全满并发时自动排队而非退单。
 func (s *MediaAccountService) SelectImageCandidatesWithStatus(ctx context.Context, logicalModel, resolutionTier string) (ImageDispatchSelection, error) {
+	return s.SelectImageCandidatesWithStatusForGroup(ctx, logicalModel, resolutionTier, MediaGroupScope{})
+}
+
+// SelectImageCandidatesWithStatusForGroup 按分组隔离规则筛选候选图片账号，并返回池内健康/满并发统计以支撑满并发自动入列排队。
+func (s *MediaAccountService) SelectImageCandidatesWithStatusForGroup(ctx context.Context, logicalModel, resolutionTier string, scope MediaGroupScope) (ImageDispatchSelection, error) {
 	var result ImageDispatchSelection
 	if s == nil || s.repo == nil {
 		return result, nil
@@ -1076,6 +1115,7 @@ func (s *MediaAccountService) SelectImageCandidatesWithStatus(ctx context.Contex
 	if err != nil {
 		return result, err
 	}
+	accounts = filterMediaAccountsByGroupScope(accounts, scope)
 	if len(accounts) == 0 {
 		return result, nil
 	}
@@ -1243,6 +1283,11 @@ func (s *MediaAccountService) GetImageCredentialsByAccountID(ctx context.Context
 
 // ListActiveCatalogImageModels 聚合全部活跃可调度图片账号暴露的脱敏图片模型目录。
 func (s *MediaAccountService) ListActiveCatalogImageModels(ctx context.Context) ([]CatalogMediaModel, error) {
+	return s.ListActiveCatalogImageModelsForGroup(ctx, MediaGroupScope{})
+}
+
+// ListActiveCatalogImageModelsForGroup 按分组隔离规则聚合活跃可调度图片账号暴露的脱敏图片模型目录。
+func (s *MediaAccountService) ListActiveCatalogImageModelsForGroup(ctx context.Context, scope MediaGroupScope) ([]CatalogMediaModel, error) {
 	if s == nil || s.repo == nil {
 		return []CatalogMediaModel{}, nil
 	}
@@ -1250,11 +1295,16 @@ func (s *MediaAccountService) ListActiveCatalogImageModels(ctx context.Context) 
 	if err != nil {
 		return nil, err
 	}
-	return AggregateActiveImageCatalogModels(accounts), nil
+	return AggregateActiveImageCatalogModels(filterMediaAccountsByGroupScope(accounts, scope)), nil
 }
 
 // HasImageModelConfigured 判断给定逻辑模型是否在活跃图片账号池中配置。
 func (s *MediaAccountService) HasImageModelConfigured(ctx context.Context, logicalModel string) bool {
+	return s.HasImageModelConfiguredForGroup(ctx, logicalModel, MediaGroupScope{})
+}
+
+// HasImageModelConfiguredForGroup 按分组隔离规则判断给定逻辑模型是否在活跃图片账号池中配置。
+func (s *MediaAccountService) HasImageModelConfiguredForGroup(ctx context.Context, logicalModel string, scope MediaGroupScope) bool {
 	if s == nil || s.repo == nil {
 		return false
 	}
@@ -1266,6 +1316,7 @@ func (s *MediaAccountService) HasImageModelConfigured(ctx context.Context, logic
 	if err != nil {
 		return false
 	}
+	accounts = filterMediaAccountsByGroupScope(accounts, scope)
 	for _, acc := range accounts {
 		if acc.Status != MediaAccountStatusActive || !acc.Schedulable {
 			continue
@@ -1291,6 +1342,11 @@ func (s *MediaAccountService) PreviewImageAccountPricing(ctx context.Context, lo
 
 // SelectAudioCandidates 按 priority ASC + 同级 weight 加权随机 + 并发上限 + 冷却过滤生成音频候选账号队列。
 func (s *MediaAccountService) SelectAudioCandidates(ctx context.Context, logicalModel string) ([]AudioDispatchCandidate, error) {
+	return s.SelectAudioCandidatesForGroup(ctx, logicalModel, MediaGroupScope{})
+}
+
+// SelectAudioCandidatesForGroup 按分组隔离规则生成音频候选账号队列。
+func (s *MediaAccountService) SelectAudioCandidatesForGroup(ctx context.Context, logicalModel string, scope MediaGroupScope) ([]AudioDispatchCandidate, error) {
 	if s == nil || s.repo == nil {
 		return nil, nil
 	}
@@ -1298,6 +1354,7 @@ func (s *MediaAccountService) SelectAudioCandidates(ctx context.Context, logical
 	if err != nil {
 		return nil, err
 	}
+	accounts = filterMediaAccountsByGroupScope(accounts, scope)
 	if len(accounts) == 0 {
 		return nil, nil
 	}
@@ -1388,6 +1445,11 @@ func (s *MediaAccountService) GetAudioCredentialsByAccountID(ctx context.Context
 
 // ListActiveCatalogAudioModels 聚合全部活跃可调度音频账号暴露的脱敏音频模型目录。
 func (s *MediaAccountService) ListActiveCatalogAudioModels(ctx context.Context) ([]CatalogMediaModel, error) {
+	return s.ListActiveCatalogAudioModelsForGroup(ctx, MediaGroupScope{})
+}
+
+// ListActiveCatalogAudioModelsForGroup 按分组隔离规则聚合活跃音频账号暴露的脱敏音频模型目录。
+func (s *MediaAccountService) ListActiveCatalogAudioModelsForGroup(ctx context.Context, scope MediaGroupScope) ([]CatalogMediaModel, error) {
 	if s == nil || s.repo == nil {
 		return []CatalogMediaModel{}, nil
 	}
@@ -1395,7 +1457,7 @@ func (s *MediaAccountService) ListActiveCatalogAudioModels(ctx context.Context) 
 	if err != nil {
 		return nil, err
 	}
-	return AggregateActiveAudioCatalogModels(accounts), nil
+	return AggregateActiveAudioCatalogModels(filterMediaAccountsByGroupScope(accounts, scope)), nil
 }
 
 // HasAudioModelConfigured 判断给定逻辑模型是否在活跃音频账号池中配置。

@@ -84,6 +84,13 @@
     <circle cx="18" cy="18" r="3" />
     <path stroke-linecap="round" stroke-linejoin="round" d="M8.7 10.7 15.3 7.3M8.7 13.3l6.6 3.4" />
   </svg>
+  <!-- Midjourney sailboat mark -->
+  <svg v-else-if="platform === 'midjourney'" :class="sizeClass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 17.5c2.2 1.2 4.6 1.2 6.8 0 2.2 1.2 4.6 1.2 6.8 0 1-.5 1.8-1 2.4-1.5" />
+    <path d="M5.5 15.2 10.5 5c1.8 2.8 2.4 6.2 1.8 10.2" />
+    <path d="M12.2 15.2c1.2-3.4 2.7-6.1 4.5-8.2 1.1 2.5 1.7 5.2 1.8 8.2" />
+    <path d="M4.5 15.2h15" />
+  </svg>
   <!-- Fallback: generic platform icon -->
   <svg v-else :class="sizeClass" fill="currentColor" viewBox="0 0 24 24">
     <path

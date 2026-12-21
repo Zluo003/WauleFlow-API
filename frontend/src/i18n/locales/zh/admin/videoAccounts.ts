@@ -18,10 +18,10 @@ export default {
       audioTotalAndActive: '共 {total} 个音频账号 · 已覆盖 {covered}/{modelTotal} 个音频模型',
     },
     poolNotice: {
-      video: '启用并开启调度的视频账号将自动归入 yingzo 统一全模态聚合网关调度池，客户端登录后即可同步使用，无需手动绑定分组。',
-      image: '启用并开启调度的图片账号将自动归入 yingzo 统一全模态聚合网关调度池，客户端登录后即可同步使用，无需手动绑定分组。',
-      audio: '启用并开启调度的音频账号将自动归入 yingzo 统一全模态聚合网关调度池，客户端登录后即可同步使用，无需手动绑定分组。',
-      compact: '启用后自动归入 yingzo 统一全模态网关调度池，客户端登录即同步',
+      video: '未绑定分组的视频账号默认归入 yingzo 全局调度池；绑定至指定分组后，支持按分组隔离调度给对应 API Key。',
+      image: '未绑定分组的图片账号默认归入 yingzo 全局调度池；将账号绑定至自建分组（如 Midjourney 分组）后，下游使用该分组的 API Key 将隔离调度组内账号并按分组价格计费。',
+      audio: '未绑定分组的音频账号默认归入 yingzo 全局调度池；绑定至指定分组后，支持按分组隔离调度给对应 API Key。',
+      compact: '支持多选绑定分组；未绑定分组时默认归入 yingzo 全局调度池',
     },
     coverage: {
       title: '视频模型供应商覆盖',
@@ -35,6 +35,7 @@ export default {
     filters: {
       searchPlaceholder: '搜索账号名称、地址或备注...',
       allAdapters: '全部适配器',
+      allGroups: '全部分组',
       allStatuses: '全部状态',
     },
     status: {
@@ -47,6 +48,7 @@ export default {
       account: '账号与备注',
       adapter: '上游适配器',
       models: '绑定逻辑模型',
+      groups: '所属分组',
       scheduling: '并发与调度',
       health: '状态与可调度',
     },
@@ -172,6 +174,12 @@ export default {
       channelLabel: '频道',
       queueFullHint: '并发已满，新任务将自动入列等待',
     },
+    groups: {
+      defaultPool: '默认全局池',
+      defaultPoolTooltip: '未绑定独立分组，默认归属 yingzo 全局池调度；自建分组无法调度未绑定的账号',
+      midjourneyHint: '可多选加入新建的 Midjourney 分组（供下游独立 API Key 隔离调用与按分组定价）或 Composite 聚合分组（如 yingzo）。留空不选时仅归属默认全局池。',
+      generalHint: '可选绑定至分组；留空不选时默认归属 yingzo 全局池调度。',
+    },
     placeholders: {
       name: '例如：MaiToken-HappyWan 主力',
       imageName: '例如：MaiToken-Seedream 5.5 主力',
@@ -183,7 +191,7 @@ export default {
       discordTokenKeep: '留空则保持原加密 Token 不变',
       discordServerId: '例如：112233445566778899',
       discordChannelId: '例如：998877665544332211',
-      discordProxyUrl: 'http://127.0.0.1:7890 或 socks5://user:pass@host:port',
+      discordProxyUrl: "http://127.0.0.1:7890 或 socks5://user:pass{'@'}host:port",
       notes: '可选，记录账号归属、渠道来源或限额说明',
     },
     modal: {
@@ -212,6 +220,7 @@ export default {
         models: '绑定视频逻辑模型',
         imageModels: '绑定图片逻辑模型',
         audioModels: '绑定音频逻辑模型',
+        groups: '所属分组（可选）',
         scheduling: '并发与调度策略',
       },
     },

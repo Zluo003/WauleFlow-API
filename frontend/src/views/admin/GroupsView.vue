@@ -158,9 +158,11 @@
                                 ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400'
                               : value === 'opencode_go'
                                 ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
-                              : value === 'ollama_cloud'
-                                ? 'bg-stone-100 text-stone-800 dark:bg-stone-900/30 dark:text-stone-300'
-                                : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
+                                : value === 'ollama_cloud'
+                                  ? 'bg-stone-100 text-stone-800 dark:bg-stone-900/30 dark:text-stone-300'
+                                  : value === 'midjourney'
+                                    ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
+                                    : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
               ]"
             >
               <PlatformIcon :platform="value" size="xs" />
@@ -891,10 +893,18 @@
           <label
             class="block mb-2 font-medium text-gray-700 dark:text-gray-300"
           >
-            {{ t(imagePricingI18nKey(createForm.platform, "title")) }}
+            {{
+              isMidjourneyGroupPlatform(createForm.platform)
+                ? t("admin.groups.imagePricing.midjourneyTitle")
+                : t(imagePricingI18nKey(createForm.platform, "title"))
+            }}
           </label>
           <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
-            {{ t(imagePricingI18nKey(createForm.platform, "description")) }}
+            {{
+              isMidjourneyGroupPlatform(createForm.platform)
+                ? t("admin.groups.imagePricing.midjourneyDescription")
+                : t(imagePricingI18nKey(createForm.platform, "description"))
+            }}
           </p>
           <div class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
@@ -944,19 +954,28 @@
               placeholder="1"
             />
           </div>
-          <div class="grid grid-cols-3 gap-3">
+          <div
+            class="grid gap-3"
+            :class="isMidjourneyGroupPlatform(createForm.platform) ? 'grid-cols-2' : 'grid-cols-3'"
+          >
             <div>
-              <label class="input-label">1K ($)</label>
+              <label class="input-label">
+                {{
+                  isMidjourneyGroupPlatform(createForm.platform)
+                    ? t("admin.groups.imagePricing.midjourneyPrice1kLabel")
+                    : "1K ($)"
+                }}
+              </label>
               <input
                 v-model.number="createForm.image_price_1k"
                 type="number"
-                step="0.001"
+                :step="isMidjourneyGroupPlatform(createForm.platform) ? '0.01' : '0.001'"
                 min="0"
                 class="input"
                 :placeholder="getImagePricePlaceholder(createForm.platform, 'image_price_1k')"
               />
             </div>
-            <div>
+            <div v-if="!isMidjourneyGroupPlatform(createForm.platform)">
               <label class="input-label">2K ($)</label>
               <input
                 v-model.number="createForm.image_price_2k"
@@ -968,11 +987,17 @@
               />
             </div>
             <div>
-              <label class="input-label">4K ($)</label>
+              <label class="input-label">
+                {{
+                  isMidjourneyGroupPlatform(createForm.platform)
+                    ? t("admin.groups.imagePricing.midjourneyPrice4kLabel")
+                    : "4K ($)"
+                }}
+              </label>
               <input
                 v-model.number="createForm.image_price_4k"
                 type="number"
-                step="0.001"
+                :step="isMidjourneyGroupPlatform(createForm.platform) ? '0.01' : '0.001'"
                 min="0"
                 class="input"
                 :placeholder="getImagePricePlaceholder(createForm.platform, 'image_price_4k')"
@@ -980,13 +1005,24 @@
             </div>
           </div>
           <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
-            {{ t(imagePricingI18nKey(createForm.platform, "modeHint")) }}
+            {{
+              isMidjourneyGroupPlatform(createForm.platform)
+                ? t("admin.groups.imagePricing.midjourneyModeHint")
+                : t(imagePricingI18nKey(createForm.platform, "modeHint"))
+            }}
           </p>
           <div class="mt-2 rounded-lg bg-gray-50 p-3 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300">
             <div class="mb-1 font-medium">
-              {{ t(imagePricingI18nKey(createForm.platform, "finalPricePreview")) }}
+              {{
+                isMidjourneyGroupPlatform(createForm.platform)
+                  ? t("admin.groups.imagePricing.midjourneyFinalPricePreview")
+                  : t(imagePricingI18nKey(createForm.platform, "finalPricePreview"))
+              }}
             </div>
-            <div class="grid grid-cols-3 gap-2">
+            <div
+              class="grid gap-2"
+              :class="isMidjourneyGroupPlatform(createForm.platform) ? 'grid-cols-2' : 'grid-cols-3'"
+            >
               <div
                 v-for="item in createImageFinalPricePreview"
                 :key="item.label"
@@ -1042,7 +1078,7 @@
             </div>
           </div>
           <p
-            v-else-if="createForm.platform !== 'gemini'"
+            v-else-if="createForm.platform !== 'gemini' && !isMidjourneyGroupPlatform(createForm.platform)"
             class="mt-4 border-t border-dashed border-gray-200 pt-4 text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400"
           >
             {{ t("admin.groups.imagePricing.batchGeminiOnlyHint") }}
@@ -1448,7 +1484,10 @@
         </div>
 
 
-        <div class="border-t border-gray-200 pt-4 mt-4 dark:border-dark-400">
+        <div
+          v-if="!isMidjourneyGroupPlatform(createForm.platform)"
+          class="border-t border-gray-200 pt-4 mt-4 dark:border-dark-400"
+        >
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0 flex-1">
               <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t("admin.groups.modelPricing.title") }}</h4>
@@ -2487,10 +2526,18 @@
           <label
             class="block mb-2 font-medium text-gray-700 dark:text-gray-300"
           >
-            {{ t(imagePricingI18nKey(editForm.platform, "title")) }}
+            {{
+              isMidjourneyGroupPlatform(editForm.platform)
+                ? t("admin.groups.imagePricing.midjourneyTitle")
+                : t(imagePricingI18nKey(editForm.platform, "title"))
+            }}
           </label>
           <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
-            {{ t(imagePricingI18nKey(editForm.platform, "description")) }}
+            {{
+              isMidjourneyGroupPlatform(editForm.platform)
+                ? t("admin.groups.imagePricing.midjourneyDescription")
+                : t(imagePricingI18nKey(editForm.platform, "description"))
+            }}
           </p>
           <div class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
@@ -2540,19 +2587,28 @@
               placeholder="1"
             />
           </div>
-          <div class="grid grid-cols-3 gap-3">
+          <div
+            class="grid gap-3"
+            :class="isMidjourneyGroupPlatform(editForm.platform) ? 'grid-cols-2' : 'grid-cols-3'"
+          >
             <div>
-              <label class="input-label">1K ($)</label>
+              <label class="input-label">
+                {{
+                  isMidjourneyGroupPlatform(editForm.platform)
+                    ? t("admin.groups.imagePricing.midjourneyPrice1kLabel")
+                    : "1K ($)"
+                }}
+              </label>
               <input
                 v-model.number="editForm.image_price_1k"
                 type="number"
-                step="0.001"
+                :step="isMidjourneyGroupPlatform(editForm.platform) ? '0.01' : '0.001'"
                 min="0"
                 class="input"
                 :placeholder="getImagePricePlaceholder(editForm.platform, 'image_price_1k')"
               />
             </div>
-            <div>
+            <div v-if="!isMidjourneyGroupPlatform(editForm.platform)">
               <label class="input-label">2K ($)</label>
               <input
                 v-model.number="editForm.image_price_2k"
@@ -2564,11 +2620,17 @@
               />
             </div>
             <div>
-              <label class="input-label">4K ($)</label>
+              <label class="input-label">
+                {{
+                  isMidjourneyGroupPlatform(editForm.platform)
+                    ? t("admin.groups.imagePricing.midjourneyPrice4kLabel")
+                    : "4K ($)"
+                }}
+              </label>
               <input
                 v-model.number="editForm.image_price_4k"
                 type="number"
-                step="0.001"
+                :step="isMidjourneyGroupPlatform(editForm.platform) ? '0.01' : '0.001'"
                 min="0"
                 class="input"
                 :placeholder="getImagePricePlaceholder(editForm.platform, 'image_price_4k')"
@@ -2576,13 +2638,24 @@
             </div>
           </div>
           <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
-            {{ t(imagePricingI18nKey(editForm.platform, "modeHint")) }}
+            {{
+              isMidjourneyGroupPlatform(editForm.platform)
+                ? t("admin.groups.imagePricing.midjourneyModeHint")
+                : t(imagePricingI18nKey(editForm.platform, "modeHint"))
+            }}
           </p>
           <div class="mt-2 rounded-lg bg-gray-50 p-3 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300">
             <div class="mb-1 font-medium">
-              {{ t(imagePricingI18nKey(editForm.platform, "finalPricePreview")) }}
+              {{
+                isMidjourneyGroupPlatform(editForm.platform)
+                  ? t("admin.groups.imagePricing.midjourneyFinalPricePreview")
+                  : t(imagePricingI18nKey(editForm.platform, "finalPricePreview"))
+              }}
             </div>
-            <div class="grid grid-cols-3 gap-2">
+            <div
+              class="grid gap-2"
+              :class="isMidjourneyGroupPlatform(editForm.platform) ? 'grid-cols-2' : 'grid-cols-3'"
+            >
               <div
                 v-for="item in editImageFinalPricePreview"
                 :key="item.label"
@@ -2638,7 +2711,7 @@
             </div>
           </div>
           <p
-            v-else-if="editForm.platform !== 'gemini'"
+            v-else-if="editForm.platform !== 'gemini' && !isMidjourneyGroupPlatform(editForm.platform)"
             class="mt-4 border-t border-dashed border-gray-200 pt-4 text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400"
           >
             {{ t("admin.groups.imagePricing.batchGeminiOnlyHint") }}
@@ -3054,7 +3127,10 @@
         />
 
 
-        <div class="border-t border-gray-200 pt-4 mt-4 dark:border-dark-400">
+        <div
+          v-if="!isMidjourneyGroupPlatform(editForm.platform)"
+          class="border-t border-gray-200 pt-4 mt-4 dark:border-dark-400"
+        >
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0 flex-1">
               <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t("admin.groups.modelPricing.title") }}</h4>
@@ -4321,6 +4397,7 @@ import {
   getImagePricePlaceholder,
   getVideoPricePlaceholder,
   imagePricingI18nKey,
+  isMidjourneyGroupPlatform,
   supportsImagePricingPlatform,
   supportsVideoPricingPlatform,
   videoPricingI18nKey,
@@ -4699,8 +4776,12 @@ const invalidRequestFallbackOptionsForEdit = computed(() => {
   return options;
 });
 
-const canCopyAccountsFromGroup = (targetPlatform: GroupPlatform, sourcePlatform: GroupPlatform) =>
-  targetPlatform === "composite" || sourcePlatform === targetPlatform;
+const canCopyAccountsFromGroup = (targetPlatform: GroupPlatform, sourcePlatform: GroupPlatform) => {
+  if (isMidjourneyGroupPlatform(targetPlatform) || isMidjourneyGroupPlatform(sourcePlatform)) {
+    return false;
+  }
+  return targetPlatform === "composite" || sourcePlatform === targetPlatform;
+};
 
 const copyAccountsGroupLabel = (g: AdminGroup) => {
   const count = g.account_count || 0;
@@ -4803,7 +4884,7 @@ const rateMultipliersGroup = ref<AdminGroup | null>(null);
 const showRPMOverridesModal = ref(false);
 const rpmOverridesGroup = ref<AdminGroup | null>(null);
 const sortableGroups = ref<AdminGroup[]>([]);
-type ConcreteGroupPlatform = Exclude<GroupPlatform, "composite">;
+type ConcreteGroupPlatform = Exclude<GroupPlatform, "composite" | "midjourney">;
 type CompositeRouteFormState = {
   public_model: string;
   match_type: CompositeRouteMatchType;
@@ -5402,7 +5483,10 @@ const parsePreviewPrice = (value: number | string | null | undefined) => {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 };
 
-const formatImagePricePreview = (value: number | string | null | undefined) => {
+const formatImagePricePreview = (
+  value: number | string | null | undefined,
+  currencySymbol: "$" | "¥" = "$",
+) => {
   if (value === null || value === undefined || value === "") {
     return t("admin.groups.imagePricing.notConfigured");
   }
@@ -5410,7 +5494,7 @@ const formatImagePricePreview = (value: number | string | null | undefined) => {
   if (!Number.isFinite(price) || price < 0) {
     return t("admin.groups.imagePricing.notConfigured");
   }
-  return `$${price.toFixed(6).replace(/0+$/, "").replace(/\.$/, "")}`;
+  return `${currencySymbol}${price.toFixed(6).replace(/0+$/, "").replace(/\.$/, "")}`;
 };
 
 const formatVideoPricePreview = (value: number | string | null | undefined) => {
@@ -5429,6 +5513,30 @@ const buildImageFinalPricePreview = (form: ImagePricingFormState) => {
     ? normalizePreviewNumber(form.image_rate_multiplier, 1)
     : normalizePreviewNumber(form.rate_multiplier, 1);
   const multiplier = imageMultiplier;
+  if (isMidjourneyGroupPlatform(form.platform)) {
+    const mjTiers = [
+      {
+        key: "image_price_1k" as const,
+        label: t("admin.groups.imagePricing.midjourneyPreview1kLabel"),
+      },
+      {
+        key: "image_price_4k" as const,
+        label: t("admin.groups.imagePricing.midjourneyPreview4kLabel"),
+      },
+    ];
+    return mjTiers.map((tier) => {
+      const basePrice =
+        parsePreviewPrice(form[tier.key]) ??
+        getDefaultImagePreviewPrice(form.platform, tier.key);
+      return {
+        label: tier.label,
+        value:
+          basePrice !== null
+            ? formatImagePricePreview(basePrice * multiplier, "¥")
+            : t("admin.groups.imagePricing.notConfigured"),
+      };
+    });
+  }
   return imagePricingTiers.map((tier) => {
     const basePrice =
       parsePreviewPrice(form[tier.key]) ??
@@ -5976,10 +6084,15 @@ const handleCreateGroup = async () => {
       requestData.video_rate_multiplier,
     );
     // 媒体价格输入清空时 v-model.number 产生 ""，直接提交会被后端 *float64 反序列化拒绝（400），
-    // 创建时按"未配置"（null）处理。
+    // 创建时按"未配置"（null）处理；Midjourney 平台不使用 2K 与逐模型 token 定价，强制置空。
     requestData.image_price_1k = emptyToNull(requestData.image_price_1k);
-    requestData.image_price_2k = emptyToNull(requestData.image_price_2k);
+    requestData.image_price_2k = isMidjourneyGroupPlatform(createForm.platform)
+      ? null
+      : emptyToNull(requestData.image_price_2k);
     requestData.image_price_4k = emptyToNull(requestData.image_price_4k);
+    if (isMidjourneyGroupPlatform(createForm.platform)) {
+      requestData.model_pricing = [];
+    }
     requestData.video_price_480p = emptyToNull(requestData.video_price_480p);
     requestData.video_price_720p = emptyToNull(requestData.video_price_720p);
     requestData.video_price_1080p = emptyToNull(requestData.video_price_1080p);
@@ -6345,7 +6458,9 @@ const handleUpdateGroup = async () => {
     // NULL，从而真正清除已配置的价格。
     const emptyPriceToClear = (v: any) => (v === "" || v === null ? -1 : v);
     payload.image_price_1k = emptyPriceToClear(payload.image_price_1k);
-    payload.image_price_2k = emptyPriceToClear(payload.image_price_2k);
+    payload.image_price_2k = isMidjourneyGroupPlatform(editForm.platform)
+      ? -1
+      : emptyPriceToClear(payload.image_price_2k);
     payload.image_price_4k = emptyPriceToClear(payload.image_price_4k);
     payload.video_price_480p = emptyPriceToClear(payload.video_price_480p);
     payload.video_price_720p = emptyPriceToClear(payload.video_price_720p);
@@ -6727,6 +6842,10 @@ watch(
       createForm.require_privacy_set = false;
     }
     createForm.allow_image_generation = defaultAllowImageGenerationForPlatform(newVal);
+    if (isMidjourneyGroupPlatform(newVal)) {
+      createForm.image_price_2k = null;
+      createForm.model_pricing = [];
+    }
     resetDisabledBatchImagePricing(createForm);
     resetModelAllowlistState(createModelAllowlistState);
     loadModelAllowlistCandidates("create", 0, newVal);

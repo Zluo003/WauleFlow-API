@@ -1492,6 +1492,12 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		return
 	}
 
+	// midjourney 专用媒体分组固定暴露 midjourney-v9，严禁回落 Claude 默认模型。
+	if platform == service.PlatformMidjourney {
+		writeModelsList(c, platform, []string{service.ImageModelMidjourneyV9})
+		return
+	}
+
 	writeModelsListResponse(c, claude.DefaultModels)
 }
 
@@ -1783,6 +1789,8 @@ func defaultModelIDsForPlatform(platform string) []string {
 		return []string{"jev-latest"}
 	case service.PlatformOllamaCloud:
 		return service.DefaultOllamaCloudModelIDs()
+	case service.PlatformMidjourney:
+		return []string{service.ImageModelMidjourneyV9}
 	case service.PlatformComposite:
 		ids := make([]string, 0)
 		seen := make(map[string]struct{})

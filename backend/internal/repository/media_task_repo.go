@@ -27,7 +27,7 @@ func NewMediaUsageRecorder(db *sql.DB) service.MediaUsageRecorder {
 }
 
 const selectMediaTaskColumns = `
-SELECT id, task_id, client_task_id, idempotency_key, user_id, api_key_id,
+SELECT id, task_id, client_task_id, idempotency_key, user_id, api_key_id, group_id,
        ledger_scope, team_id, team_member_id, modality, action, model,
        media_account_id, adapter_type, upstream_model,
        provider_name, upstream_task_id, status, progress,
@@ -65,7 +65,7 @@ func (r *mediaTaskRepository) CreateTask(ctx context.Context, task *service.Medi
 
 	return r.db.QueryRowContext(ctx, `
 		INSERT INTO media_tasks (
-			task_id, client_task_id, idempotency_key, user_id, api_key_id,
+			task_id, client_task_id, idempotency_key, user_id, api_key_id, group_id,
 			ledger_scope, team_id, team_member_id, modality, action, model,
 			media_account_id, adapter_type, upstream_model,
 			provider_name, upstream_task_id, status, progress,
@@ -74,18 +74,18 @@ func (r *mediaTaskRepository) CreateTask(ctx context.Context, task *service.Medi
 			error_code, error_message, retry_count,
 			next_poll_at, started_at, completed_at, created_at, updated_at
 		) VALUES (
-			$1, $2, $3, $4, $5,
-			$6, $7, $8, $9, $10, $11,
-			$12, $13, $14,
-			$15, $16, $17, $18,
-			$19, $20, $21, $22,
-			$23, $24, $25, $26,
-			$27, $28, $29,
-			$30, $31, $32, NOW(), NOW()
+			$1, $2, $3, $4, $5, $6,
+			$7, $8, $9, $10, $11, $12,
+			$13, $14, $15,
+			$16, $17, $18, $19,
+			$20, $21, $22, $23,
+			$24, $25, $26, $27,
+			$28, $29, $30,
+			$31, $32, $33, NOW(), NOW()
 		)
 		RETURNING id, created_at, updated_at
 	`,
-		task.TaskID, task.ClientTaskID, task.IdempotencyKey, task.UserID, task.APIKeyID,
+		task.TaskID, task.ClientTaskID, task.IdempotencyKey, task.UserID, task.APIKeyID, task.GroupID,
 		task.LedgerScope, task.TeamID, task.TeamMemberID, task.Modality, task.Action, task.Model,
 		task.MediaAccountID, task.AdapterType, task.UpstreamModel,
 		task.ProviderName, task.UpstreamTaskID, task.Status, task.Progress,
@@ -350,12 +350,12 @@ func (r *mediaTaskRepository) RecordMediaUsageLog(ctx context.Context, rec servi
 
 func (r *mediaTaskRepository) scanTaskRow(scanner holdRowScanner) (*service.MediaTaskRecord, error) {
 	var rec service.MediaTaskRecord
-	var apiKeyID, teamID, teamMemberID, mediaAccountID sql.NullInt64
+	var apiKeyID, groupID, teamID, teamMemberID, mediaAccountID sql.NullInt64
 	var nextPollAt, startedAt, completedAt sql.NullTime
 	var inputRaw, paramsRaw, outputsRaw, billingMetaRaw []byte
 
 	err := scanner.Scan(
-		&rec.ID, &rec.TaskID, &rec.ClientTaskID, &rec.IdempotencyKey, &rec.UserID, &apiKeyID,
+		&rec.ID, &rec.TaskID, &rec.ClientTaskID, &rec.IdempotencyKey, &rec.UserID, &apiKeyID, &groupID,
 		&rec.LedgerScope, &teamID, &teamMemberID, &rec.Modality, &rec.Action, &rec.Model,
 		&mediaAccountID, &rec.AdapterType, &rec.UpstreamModel,
 		&rec.ProviderName, &rec.UpstreamTaskID, &rec.Status, &rec.Progress,
@@ -373,6 +373,10 @@ func (r *mediaTaskRepository) scanTaskRow(scanner holdRowScanner) (*service.Medi
 	if apiKeyID.Valid {
 		v := apiKeyID.Int64
 		rec.APIKeyID = &v
+	}
+	if groupID.Valid {
+		v := groupID.Int64
+		rec.GroupID = &v
 	}
 	if teamID.Valid {
 		v := teamID.Int64

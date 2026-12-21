@@ -525,6 +525,27 @@
           </div>
         </div>
 
+        <!-- Group Assignment -->
+        <div class="rounded-xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-dark-700 dark:bg-dark-900/40">
+          <div class="mb-2.5 flex items-center justify-between gap-2">
+            <span class="text-sm font-semibold text-gray-900 dark:text-white">
+              {{ t('admin.videoAccounts.modal.sections.groups') }}
+            </span>
+          </div>
+          <GroupSelector
+            :model-value="form.group_ids"
+            :groups="eligibleGroups"
+            @update:model-value="handleGroupIdsChange"
+          />
+          <p class="mt-2 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
+            {{
+              isMidjourneyDiscord
+                ? t('admin.videoAccounts.groups.midjourneyHint')
+                : t('admin.videoAccounts.groups.generalHint')
+            }}
+          </p>
+        </div>
+
         <!-- Scheduling Parameters -->
         <div class="rounded-xl border border-gray-200/80 bg-gray-50/50 p-4 dark:border-dark-700 dark:bg-dark-900/40">
           <div class="mb-3 flex items-center justify-between">
@@ -801,9 +822,13 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import GroupSelector from '@/components/common/GroupSelector.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores/app'
+import { adminAPI } from '@/api/admin'
+import { supportsImagePricingPlatform } from '@/views/admin/groupsImagePricing'
+import type { AdminGroup } from '@/types'
 import {
   DEFAULT_AUDIO_ADAPTERS,
   DEFAULT_AUDIO_MODELS,
@@ -828,12 +853,14 @@ interface Props {
   show: boolean
   account?: MediaAccount | null
   catalog?: MediaAccountsCatalogResponse | null
+  groups?: AdminGroup[]
   defaultModality?: MediaModality
 }
 
 const props = withDefaults(defineProps<Props>(), {
   account: null,
   catalog: null,
+  groups: () => [],
   defaultModality: 'video'
 })
 
@@ -846,6 +873,7 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 const localCatalog = ref<MediaAccountsCatalogResponse | null>(null)
+const localGroups = ref<AdminGroup[]>([])
 const showApiKey = ref(false)
 const advancedExpanded = ref(false)
 const saving = ref(false)
@@ -870,10 +898,36 @@ const form = reactive({
   output_storage_rule: 'follow_global' as MediaOutputStorageRule,
   status: 'active' as 'active' | 'disabled',
   schedulable: true,
-  notes: ''
+  notes: '',
+  group_ids: [] as number[]
 })
 
 const isMidjourneyDiscord = computed(() => form.adapter_type === 'midjourney_discord')
+
+const allAvailableGroups = computed<AdminGroup[]>(() =>
+  props.groups && props.groups.length > 0 ? props.groups : localGroups.value
+)
+
+// 按适配器类型筛选可绑定分组：
+// - midjourney_discord：展示 midjourney 专属分组与 composite 聚合分组
+// - 其他媒体适配器：展示 composite 聚合分组与支持生图的分组（排除 midjourney 专属分组）
+const eligibleGroups = computed<AdminGroup[]>(() => {
+  const selectedIds = new Set(form.group_ids)
+  return allAvailableGroups.value.filter((group) => {
+    if (isEdit.value && selectedIds.has(group.id)) return true
+    if (isMidjourneyDiscord.value) {
+      return group.platform === 'midjourney' || group.platform === 'composite'
+    }
+    return (
+      group.platform === 'composite' ||
+      (group.platform !== 'midjourney' && supportsImagePricingPlatform(group.platform))
+    )
+  })
+})
+
+function handleGroupIdsChange(ids: number[]) {
+  form.group_ids = ids
+}
 
 const dialogTitle = computed(() => {
   if (form.modality === 'image') {
@@ -1047,6 +1101,7 @@ function switchModality(nextModality: MediaModality) {
   form.proxy_url = ''
   form.concurrency_limit = firstAdapter.type === 'midjourney_discord' ? 3 : 5
   form.output_storage_rule = 'follow_global'
+  form.group_ids = []
   setModelSelection(firstAdapter.default_models, nextModels, firstAdapter)
 }
 
@@ -1069,6 +1124,9 @@ function selectAdapter(type: MediaAdapterType) {
     } else if (type !== 'midjourney_discord' && prevType === 'midjourney_discord' && form.concurrency_limit === 3) {
       form.concurrency_limit = 5
     }
+    // 清理不兼容目标适配器的已选分组
+    const allowedIds = new Set(eligibleGroups.value.map((g) => g.id))
+    form.group_ids = form.group_ids.filter((id) => allowedIds.has(id))
     setModelSelection(meta.default_models, undefined, meta)
   } else if (type === 'midjourney_discord') {
     form.base_url = ''
@@ -1154,6 +1212,9 @@ function initForm() {
     form.status = acc.status || 'active'
     form.schedulable = acc.schedulable ?? true
     form.notes = acc.notes || ''
+    form.group_ids = Array.isArray(acc.group_ids)
+      ? [...acc.group_ids]
+      : (acc.groups?.map((g) => g.id) ?? [])
 
     const targetModels =
       accModality === 'image'
@@ -1237,7 +1298,17 @@ function initForm() {
     form.status = 'active'
     form.schedulable = true
     form.notes = ''
+    form.group_ids = []
     setModelSelection(firstAdapter.default_models, targetModels, firstAdapter)
+  }
+}
+
+async function ensureGroupsLoaded() {
+  if (props.groups && props.groups.length > 0) return
+  try {
+    localGroups.value = await adminAPI.groups.getAll()
+  } catch {
+    // 分组列表拉取失败时静默降级，不阻塞账号创建/编辑
   }
 }
 
@@ -1267,7 +1338,7 @@ watch(
   () => props.show,
   async (visible) => {
     if (!visible) return
-    await ensureCatalogLoaded()
+    await Promise.all([ensureCatalogLoaded(), ensureGroupsLoaded()])
     initForm()
   },
   { immediate: true }
@@ -1418,7 +1489,8 @@ async function handleSubmit() {
       status: form.status,
       schedulable: form.schedulable,
       notes: form.notes.trim(),
-      extra: isMidjourneyDiscord.value ? buildDiscordExtraPayload() : undefined
+      extra: isMidjourneyDiscord.value ? buildDiscordExtraPayload() : undefined,
+      group_ids: [...form.group_ids]
     }
 
     let saved: MediaAccount

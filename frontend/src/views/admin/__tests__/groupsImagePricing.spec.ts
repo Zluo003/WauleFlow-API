@@ -8,6 +8,7 @@ import {
   getVideoPricePlaceholder,
   imagePricingPlatforms,
   imagePricingI18nKey,
+  isMidjourneyGroupPlatform,
   supportsImagePricingPlatform,
   supportsVideoPricingPlatform,
   videoPricingI18nKey,
@@ -28,12 +29,25 @@ describe("groups image pricing platform support", () => {
     expect(supportsImagePricingPlatform("anthropic")).toBe(false);
   });
 
-  it("defaults image generation on for Grok and Gemini-family groups only", () => {
+  it("defaults image generation on for Grok, Gemini-family, and Midjourney groups", () => {
     expect(defaultAllowImageGenerationForPlatform("grok")).toBe(true);
     expect(defaultAllowImageGenerationForPlatform("gemini")).toBe(true);
     expect(defaultAllowImageGenerationForPlatform("antigravity")).toBe(true);
+    expect(defaultAllowImageGenerationForPlatform("midjourney")).toBe(true);
     expect(defaultAllowImageGenerationForPlatform("composite")).toBe(false);
     expect(defaultAllowImageGenerationForPlatform("openai")).toBe(false);
+  });
+
+  it("includes Midjourney groups with 1K/4K per-call CNY defaults", () => {
+    expect(supportsImagePricingPlatform("midjourney")).toBe(true);
+    expect(isMidjourneyGroupPlatform("midjourney")).toBe(true);
+    expect(isMidjourneyGroupPlatform("openai")).toBe(false);
+    expect(getImagePricePlaceholder("midjourney", "image_price_1k")).toBe("0.3");
+    expect(getImagePricePlaceholder("midjourney", "image_price_2k")).toBe("");
+    expect(getImagePricePlaceholder("midjourney", "image_price_4k")).toBe("0.6");
+    expect(getDefaultImagePreviewPrice("midjourney", "image_price_1k")).toBe(0.3);
+    expect(getDefaultImagePreviewPrice("midjourney", "image_price_2k")).toBeNull();
+    expect(getDefaultImagePreviewPrice("midjourney", "image_price_4k")).toBe(0.6);
   });
 
   it("includes Composite groups in image pricing controls", () => {

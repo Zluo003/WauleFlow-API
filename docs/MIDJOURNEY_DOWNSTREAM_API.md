@@ -63,17 +63,23 @@
    - **分辨率与数量**：阶段一仅支持留空 / `"1K"` / `"auto"`，且 `n` 只能省略或为 `1`（传 `"2K"`、`"4K"` 或 `n > 1` 会返回 `400`）。
    - **纯参数提示词**：若提示词只包含 `--*` 参数导致清洗后为空，任务会在执行阶段因 `INVALID_PROMPT` 失败并全额退款；下游应在前端提示用户输入自然语言描述。
 
-### 1.4 号池调度、满并发自动排队与二阶段锁号
+### 1.4 号池调度、分组隔离、满并发自动排队与二阶段锁号
 
-- **阶段一（自动选号 + 满并发排队）**：网关从健康的 `midjourney_discord` 号池中按 `priority ASC` + 同级 `weight` 加权随机自动选号，并在单号遇鉴权/风控/限流错误时透明 Failover 到其他健康账号。**当号池中存在健康启用账号但全部达到并发上限（默认单号 3 并发）时，任务不会失败退单**，而是保持 `status: "queued"` 自动入列等待；每当任意任务进入终态释放槽位，网关立即唤醒排队中的任务（并辅以定时 FIFO 扫描兜底）。单任务最大排队等待上限为 **30 分钟**，超时后自动失败并全额退还预扣费用。
-- **阶段二（严格锁号 + 源号满并发排队）**：选图放大必须由生成原四宫格的同一 Discord 账号执行，网关**绝不 Failover 换号**。若源账号健康启用但当前正满并发，放大任务同样保持 `status: "queued"` 自动等待槽位释放；仅当源账号已被禁用、删除或处于风控冷却期时，才返回失败并全额退款。
+- **分组隔离调度（支持独立 `midjourney` 分组）**：
+  - **自建分组（如管理员新建的 `midjourney` 专属分组或自定义 `composite` 分组）**：模型目录、选号、Failover 与满并发排队**严格隔离**，仅在显式绑定到该分组的 `midjourney_discord` 账号中调度，绝不串用未分组的全局池账号或其他分组的专属账号。
+  - **默认 `yingzo` / `vip` / `svip` 托管分组及无分组 App Key**：调度「绑定了当前托管分组 **或** 未绑定任何分组的全局默认池账号」。同一 MJ 账号可多选同时绑定多个分组并共享其并发上限。
+- **阶段一（自动选号 + 满并发排队）**：网关从当前分组可见的健康 `midjourney_discord` 号池中按 `priority ASC` + 同级 `weight` 加权随机自动选号，并在单号遇鉴权/风控/限流错误时透明 Failover 到同组内其他健康账号。**当组内存在健康启用账号但全部达到并发上限（默认单号 3 并发）时，任务不会失败退单**，而是保持 `status: "queued"` 自动入列等待；每当任意任务进入终态释放槽位，网关立即唤醒排队中的任务（并辅以定时 FIFO 扫描兜底）。单任务最大排队等待上限为 **30 分钟**，超时后自动失败并全额退还预扣费用。
+- **阶段二（严格锁号 + 源号满并发排队）**：选图放大必须由生成原四宫格的同一 Discord 账号执行，网关**绝不 Failover 换号**（跨自建分组调用时需源任务属于同一分组或源账号也绑定了当前分组，否则返回 `403 MIDJOURNEY_SOURCE_GROUP_MISMATCH`）。若源账号健康启用但当前正满并发，放大任务同样保持 `status: "queued"` 自动等待槽位释放；仅当源账号已被禁用、删除或处于风控冷却期时，才返回失败并全额退款。
 
-### 1.5 按次计费（预扣 / 结算 / 全额退款）
+### 1.5 按次计费（分组独立定价 / 三档会员价 / 预扣结算闭环）
 
-- 货币口径：人民币（`CNY`），按用户/团队出资方生效会员等级（`svip > vip > yingzo`）独立定价。
-- 按次一口价（1 次 = 1 张，不按实际像素面积浮动，不额外收取参考图费）：
-  - **阶段一四宫格生图（`action: "generate"`）**：按该模型 `1K` 单价计费（系统默认 `¥0.30/次`，以管理后台配置为准）。
-  - **阶段二选图 4K 放大（`action: "upscale"`）**：按该模型 `4K` 单价计费（系统默认 `¥0.60/次`，以管理后台配置为准）。
+- 货币口径：人民币（`CNY`），与账户余额 `users.balance` 同口径直扣，按次一口价（1 次 = 1 张，不按实际像素面积浮动，不额外收取参考图费）。
+- **两套计费优先级（询价 `Quote`、目录 `pricing_summary`、预冻结 `BalanceHold`、实际结算四处完全一致）**：
+  1. **自建独立分组（如 `midjourney` 专属分组或自定义非 `yingzo` 分组）**：优先按该分组配置的图片按次单价 × 生效倍率计费：
+     - **阶段一四宫格生图（`action: "generate"`）**：读取分组 `image_price_1k`（未填时回退基准价 `¥0.30`）× 分组生效倍率（`image_rate_independent ? image_rate_multiplier : rate_multiplier`，默认 `1.0`）；
+     - **阶段二选图 4K 放大（`action: "upscale"`）**：读取分组 `image_price_4k`（未填时回退基准价 `¥0.60`）× 分组生效倍率；
+     - 下单时将分组定价快照写入任务，保证在途任务结算与预冻结金额 100% 一致（不受中途调价影响）。
+  2. **默认 `yingzo` / `vip` / `svip` 托管分组及无分组 App Key**：按出资方生效会员等级（`svip > vip > yingzo`）执行定价中心配置的单价（系统默认 1K `¥0.30/次`、4K `¥0.60/次`）。
 - 资金闭环：
   1. `CreateTask` 时按实时报价原子预冻结 `hold_amount`（初始租约 30 分钟，排队与运行期间自动顺延，防止正常排队超时误释放）；
   2. 任务 `succeeded` 并完成 OSS 转存后按实际单价结算；
@@ -100,6 +106,9 @@
 > 1. **禁止在 URL Query 中传 API Key**（`?key=` / `?api_key=`），网关会直接返回 `400 api_key_in_query_deprecated`。
 > 2. **余额为 0 时的查询/撤单豁免（`skipBilling`）**：`GET /v1/app/catalog`、`POST /v1/media/quote`、`GET /v1/media/tasks`、`GET /v1/media/tasks/:task_id`、`POST /v1/media/tasks/:task_id/cancel`、`GET /v1/images/tasks/:task_id`、`GET /v1/images/tasks/:task_id/content` 即使账号余额耗尽也可正常拉取状态、下载已完成成品或撤单。而 `GET /v1/images/models`、`POST /v1/images/quote`、`GET /v1/images/tasks`、`GET /v1/images/:task_id/content`、`POST /v1/images/tasks/:task_id/cancel` 会走常规余额检查，因此**强烈推荐统一使用 `/v1/app/catalog` 与 `/v1/media/*` 端点**（下载使用 `outputs[].download_url` 或 `GET /v1/images/tasks/:task_id/content`）。
 > 3. 若你的服务仅持有 API Key（无用户 JWT）且需要垫图，请直接将参考图托管在公网 HTTPS 地址（对象存储/CDN）后传 `https://` URL，无需调用 `/api/v1/storage/uploads/*`。
+
+> **独立 `midjourney` 分组接入说明（第三方下游推荐）**：
+> 管理员可在管理后台「分组管理」新建平台为 **`Midjourney`** 的专属分组（默认自动开启图片生成权限，可直接配置四宫格生图 1K/次与选图放大 4K/次单价及倍率），在「图片账号管理」添加/编辑 `midjourney_discord` 账号时勾选加入该分组，随后签发绑定该分组的 API Key（`sk-...`）交付给下游客户端。下游使用该 API Key 调用本文档全套 `/v1/*` 接口即可自动获得**分组专属号池隔离、分组按次定价与独立分组用量统计**。
 
 ### 2.3 幂等键与崩溃找回（`Idempotency-Key` / `client_task_id`）
 
@@ -1081,7 +1090,10 @@ sequenceDiagram
 | `400` | `INSUFFICIENT_BALANCE` | 账户可用余额不足以覆盖本次预冻结金额 | 提示用户充值后重试 |
 | `401` | `API_KEY_REQUIRED` / `INVALID_API_KEY` / `API_KEY_DISABLED` / `UNAUTHORIZED` | API Key / JWT 缺失、无效、被禁用或已过期 | 检查凭证并重新登录/更换 Key |
 | `403` | `INSUFFICIENT_BALANCE` | 鉴权中间件检测到账户余额 ≤ 0 | 提示用户充值（仍可调用 `skipBilling` 端点查历史任务与撤单） |
+| `403` | `IMAGE_GENERATION_DISABLED` | API Key 所属分组未开启图片生成权限（`allow_image_generation = false`） | 在管理后台为该分组开启图片生成权限，或换用 `midjourney` 专属分组 Key |
+| `403` | `MIDJOURNEY_SOURCE_GROUP_MISMATCH` | 自建分组 API Key 尝试放大由其他分组专属账号生成的四宫格 | 使用生成原四宫格时的同一分组 API Key 发起放大 |
 | `403` | `PROMPT_BLOCKED` | 提示词触发网关内容安全审核拦截 | 提示用户修改提示词，不自动重试 |
+| `404` | `MODEL_NOT_ALLOWED` | 分组启用了模型白名单且未包含 `midjourney-v9` | 在分组模型白名单中放行 `midjourney-v9` |
 | `404` | `MODEL_DISABLED` | `midjourney-v9` 在管理后台定价中心被关闭 | 刷新 `/v1/app/catalog` 隐藏该模型 |
 | `404` | `MEDIA_TASK_NOT_FOUND` | 任务不存在或不属于当前用户 | 检查 `task_id` |
 | `404` | `MEDIA_OUTPUT_NOT_FOUND` | 任务成品不存在或下载地址不可用 | 检查任务状态 |

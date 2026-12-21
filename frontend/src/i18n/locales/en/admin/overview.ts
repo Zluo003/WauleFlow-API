@@ -1086,6 +1086,7 @@ export default {
         typesafe: 'TypeSafe / Jev',
         ollama_cloud: 'Ollama Cloud',
         composite: 'Composite',
+        midjourney: 'Midjourney',
       },
       deleteConfirm:
         "Are you sure you want to delete '{name}'? All associated API keys will no longer belong to any group.",
@@ -1121,7 +1122,15 @@ export default {
         batchGeminiOnlyHint: 'Batch image generation is currently available only for Gemini groups.',
         modeHint: 'By default, image billing uses image price × current effective group multiplier. Independent mode uses image price × image multiplier.',
         finalPricePreview: 'Final per-image price preview',
-        notConfigured: 'Not configured'
+        notConfigured: 'Not configured',
+        midjourneyTitle: 'Midjourney Per-Call Pricing (CNY / ¥)',
+        midjourneyDescription: 'Configure per-call base prices in CNY (¥, same currency as user balance) for Midjourney V9 in this group. Leave blank to use baseline prices (¥0.30/call for 1K 4-grid generation, ¥0.60/call for 4K upscale). Actual charge = base price × effective multiplier.',
+        midjourneyPrice1kLabel: '4-Grid Generate (1K/call · ¥)',
+        midjourneyPrice4kLabel: 'Upscale (4K/call · ¥)',
+        midjourneyModeHint: 'By default, per-call billing uses base price × effective group multiplier. Independent mode uses base price × independent image multiplier.',
+        midjourneyFinalPricePreview: 'Final per-call price preview (CNY / ¥)',
+        midjourneyPreview1kLabel: '4-Grid Generate (1K/call)',
+        midjourneyPreview4kLabel: 'Upscale (4K/call)'
       },
       videoPricing: {
         title: 'Video Generation Pricing',

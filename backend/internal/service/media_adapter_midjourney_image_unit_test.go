@@ -1037,3 +1037,433 @@ func TestMidjourneyV9_VerifyRequiredCooldownFailoverAndAsyncFailureRefund(t *tes
 	acc3Reload, _ := accRepo.GetByID(ctx, acc3.ID)
 	require.Nil(t, acc3Reload.TempUnschedulableUntil, "MJ queue full must not cooldown healthy account")
 }
+
+func TestMidjourneyAccountGroupBindingCRUDAndFilter(t *testing.T) {
+	ctx := context.Background()
+	taskRepo := newMemMediaTaskRepo()
+	accRepo := newMemMediaAccountRepo(taskRepo)
+	accSvc := NewMediaAccountService(accRepo, nil)
+
+	// 1) 创建账号时绑定多个分组（自动去重）
+	created, err := accSvc.Create(ctx, CreateMediaAccountInput{
+		Name:        "MJ-Group-CRUD",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMidjourney,
+		APIKey:      "tok-group-crud",
+		GroupIDs:    []int64{101, 202, 101},
+		Extra:       map[string]any{"server_id": "10001", "channel_id": "20001"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []int64{101, 202}, created.GroupIDs)
+
+	// 2) 非法 group_ids（<= 0）返回 400
+	_, err = accSvc.Create(ctx, CreateMediaAccountInput{
+		Name:        "MJ-Invalid-Group",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMidjourney,
+		APIKey:      "tok-invalid-group",
+		GroupIDs:    []int64{0},
+		Extra:       map[string]any{"server_id": "10001", "channel_id": "20001"},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "group_ids")
+
+	// 3) Update 省略 GroupIDs（nil）保持原绑定不变
+	updatedKeep, err := accSvc.Update(ctx, created.ID, UpdateMediaAccountInput{
+		Name:        "MJ-Group-CRUD-Renamed",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMidjourney,
+		GroupIDs:    nil,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []int64{101, 202}, updatedKeep.GroupIDs)
+
+	// 4) List 按 group_id 精准筛选
+	gid101 := int64(101)
+	gid999 := int64(999)
+	listHit, err := accSvc.List(ctx, MediaAccountListFilter{Modality: MediaModalityImage, GroupID: &gid101})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), listHit.Total)
+	require.Equal(t, created.ID, listHit.Items[0].ID)
+
+	listMiss, err := accSvc.List(ctx, MediaAccountListFilter{Modality: MediaModalityImage, GroupID: &gid999})
+	require.NoError(t, err)
+	require.Equal(t, int64(0), listMiss.Total)
+
+	// 5) Update 传非空指针全量替换
+	replaceIDs := []int64{303}
+	updatedReplace, err := accSvc.Update(ctx, created.ID, UpdateMediaAccountInput{
+		Name:        "MJ-Group-CRUD-Replaced",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMidjourney,
+		GroupIDs:    &replaceIDs,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []int64{303}, updatedReplace.GroupIDs)
+
+	// 6) Update 传空切片指针清空分组绑定
+	emptyIDs := []int64{}
+	updatedCleared, err := accSvc.Update(ctx, created.ID, UpdateMediaAccountInput{
+		Name:        "MJ-Group-CRUD-Cleared",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMidjourney,
+		GroupIDs:    &emptyIDs,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, updatedCleared.GroupIDs)
+	require.Empty(t, updatedCleared.GroupIDs)
+}
+
+func TestMidjourneyGroupIsolationSchedulingAndCatalog(t *testing.T) {
+	ctx := context.Background()
+	taskRepo := newMemMediaTaskRepo()
+	accRepo := newMemMediaAccountRepo(taskRepo)
+	accSvc := NewMediaAccountService(accRepo, nil)
+	fakeClient := newFakeMidjourneyBridgeClient(t)
+	accSvc.SetImageAdapter(ImageAdapterMidjourney, NewMidjourneyImageAdapter(fakeClient))
+
+	yingzoGroup := &Group{ID: 1, Name: "yingzo", Platform: PlatformComposite, Status: StatusActive, AllowImageGeneration: true, RateMultiplier: 1.0}
+	mjGroupA := &Group{ID: 101, Name: "midjourney-client-a", Platform: PlatformMidjourney, Status: StatusActive, AllowImageGeneration: true, RateMultiplier: 1.0}
+	mjGroupB := &Group{ID: 102, Name: "midjourney-client-b", Platform: PlatformMidjourney, Status: StatusActive, AllowImageGeneration: true, RateMultiplier: 1.0}
+	mjGroupEmpty := &Group{ID: 103, Name: "midjourney-empty", Platform: PlatformMidjourney, Status: StatusActive, AllowImageGeneration: true, RateMultiplier: 1.0}
+
+	// 全局未分组老账号（归属 yingzo 默认池，绝不泄露到自建分组）
+	accGlobal, err := accSvc.Create(ctx, CreateMediaAccountInput{
+		Name:        "MJ-Global-Legacy",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMidjourney,
+		APIKey:      "tok-global",
+		Priority:    1,
+		Extra:       map[string]any{"server_id": "101", "channel_id": "201"},
+	})
+	require.NoError(t, err)
+
+	// 自建分组 A 专属账号
+	accGroupA, err := accSvc.Create(ctx, CreateMediaAccountInput{
+		Name:        "MJ-GroupA-Only",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMidjourney,
+		APIKey:      "tok-group-a",
+		Priority:    10,
+		GroupIDs:    []int64{mjGroupA.ID},
+		Extra:       map[string]any{"server_id": "102", "channel_id": "202"},
+	})
+	require.NoError(t, err)
+
+	// 自建分组 B + yingzo 共享账号
+	accSharedB, err := accSvc.Create(ctx, CreateMediaAccountInput{
+		Name:        "MJ-Shared-B-Yingzo",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMidjourney,
+		APIKey:      "tok-group-b",
+		Priority:    5,
+		GroupIDs:    []int64{mjGroupB.ID, yingzoGroup.ID},
+		Extra:       map[string]any{"server_id": "103", "channel_id": "203"},
+	})
+	require.NoError(t, err)
+
+	holdRepo := newMemBalanceHoldRepo()
+	const userID int64 = 7001
+	holdRepo.userBalances[userID] = 100.0
+	holdSvc := NewBalanceHoldService(holdRepo, nil, nil)
+	ossSvc, ossSrv := newTestOSSServiceForVideo(t)
+	defer ossSrv.Close()
+	mediaSvc := NewMediaTaskService(taskRepo, nil, nil, holdSvc, ossSvc, nil, nil)
+	mediaSvc.SetMediaAccountService(accSvc)
+
+	// 1) 目录隔离：空自建分组看不到 midjourney-v9；绑定了账号的分组 A 可见
+	catEmpty, err := mediaSvc.GetAppCatalogForAPIKey(ctx, &APIKey{UserID: userID, GroupID: &mjGroupEmpty.ID, Group: mjGroupEmpty})
+	require.NoError(t, err)
+	require.Empty(t, catEmpty.ImageModels)
+
+	catA, err := mediaSvc.GetAppCatalogForAPIKey(ctx, &APIKey{UserID: userID, GroupID: &mjGroupA.ID, Group: mjGroupA})
+	require.NoError(t, err)
+	require.Len(t, catA.ImageModels, 1)
+	require.Equal(t, ImageModelMidjourneyV9, catA.ImageModels[0].ID)
+
+	// 2) 调度隔离：分组 A 下单即使 accGlobal 优先级更高（1 < 10），也只能落到 accGroupA
+	ledger := BillingLedgerContext{Scope: BillingLedgerScopePersonal, MemberUserID: userID}
+	ctxA := WithMediaGatewayGroupContext(ctx, mjGroupA)
+	createdA, err := mediaSvc.CreateTask(ctxA, userID, nil, ledger, "mj-iso-a-1", CreateMediaTaskRequest{
+		Modality: MediaModalityImage,
+		Action:   "generate",
+		Model:    ImageModelMidjourneyV9,
+		Input:    MediaTaskInput{Prompt: "forest castle"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, mediaSvc.ProcessTaskOnce(ctx, createdA.TaskID))
+	recA, _ := taskRepo.GetTaskByID(ctx, createdA.TaskID)
+	require.NotNil(t, recA.GroupID)
+	require.Equal(t, mjGroupA.ID, *recA.GroupID)
+	require.NotNil(t, recA.MediaAccountID)
+	require.Equal(t, accGroupA.ID, *recA.MediaAccountID, "custom group A must strictly dispatch only accounts bound to group A")
+
+	// 3) 空自建分组下单 -> 不得借用全局老账号或其他分组账号，直接报 IMAGE_NO_AVAILABLE_ACCOUNT 并退款
+	ctxEmpty := WithMediaGatewayGroupContext(ctx, mjGroupEmpty)
+	createdEmpty, err := mediaSvc.CreateTask(ctxEmpty, userID, nil, ledger, "mj-iso-empty-1", CreateMediaTaskRequest{
+		Modality: MediaModalityImage,
+		Action:   "generate",
+		Model:    ImageModelMidjourneyV9,
+		Input:    MediaTaskInput{Prompt: "empty group"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, mediaSvc.ProcessTaskOnce(ctx, createdEmpty.TaskID))
+	recEmpty, _ := taskRepo.GetTaskByID(ctx, createdEmpty.TaskID)
+	require.Equal(t, MediaTaskStatusFailed, recEmpty.Status)
+	require.Equal(t, "IMAGE_NO_AVAILABLE_ACCOUNT", recEmpty.ErrorCode)
+
+	// 4) yingzo 托管分组：可调度 accGlobal(priority=1) 和 accSharedB(priority=5)，绝不包含 accGroupA
+	selYingzo, err := accSvc.SelectImageCandidatesWithStatusForGroup(ctx, ImageModelMidjourneyV9, "1K", mediaSvc.resolveMediaGroupScopeForGroup(yingzoGroup))
+	require.NoError(t, err)
+	require.Equal(t, 2, selYingzo.TotalHealthyAccounts)
+	candIDs := []int64{selYingzo.Candidates[0].Account.ID, selYingzo.Candidates[1].Account.ID}
+	require.Equal(t, []int64{accGlobal.ID, accSharedB.ID}, candIDs)
+}
+
+func TestMidjourneyGroupPricingQuoteHoldSettleAndSummary(t *testing.T) {
+	ctx := context.Background()
+	taskRepo := newMemMediaTaskRepo()
+	accRepo := newMemMediaAccountRepo(taskRepo)
+	accSvc := NewMediaAccountService(accRepo, nil)
+	fakeClient := newFakeMidjourneyBridgeClient(t)
+	accSvc.SetImageAdapter(ImageAdapterMidjourney, NewMidjourneyImageAdapter(fakeClient))
+
+	settingRepo := newTestOSSSettingRepo()
+	pricingSvc := NewYingzoPricingService(settingRepo, nil, nil, nil, nil, accSvc, nil, nil)
+
+	price1K := 0.50
+	price4K := 1.20
+	mjGroup := &Group{
+		ID:                   201,
+		Name:                 "midjourney-pro",
+		Platform:             PlatformMidjourney,
+		Status:               StatusActive,
+		AllowImageGeneration: true,
+		RateMultiplier:       2.0,
+		ImageRateIndependent: true,
+		ImageRateMultiplier:  1.5,
+		ImagePrice1K:         &price1K,
+		ImagePrice4K:         &price4K,
+	}
+	mjGroupFallback := &Group{
+		ID:                   202,
+		Name:                 "midjourney-default-price",
+		Platform:             PlatformMidjourney,
+		Status:               StatusActive,
+		AllowImageGeneration: true,
+		RateMultiplier:       2.0,
+	}
+	yingzoGroup := &Group{
+		ID:                   1,
+		Name:                 "yingzo",
+		Platform:             PlatformComposite,
+		Status:               StatusActive,
+		AllowImageGeneration: true,
+		RateMultiplier:       9.0, // yingzo 托管分组应继续走三档会员价，不乘分组倍率
+	}
+
+	accMJ, err := accSvc.Create(ctx, CreateMediaAccountInput{
+		Name:        "MJ-Pro-1",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMidjourney,
+		APIKey:      "tok-pro-1",
+		GroupIDs:    []int64{mjGroup.ID, mjGroupFallback.ID, yingzoGroup.ID},
+		Extra:       map[string]any{"server_id": "301", "channel_id": "401"},
+	})
+	require.NoError(t, err)
+
+	holdRepo := newMemBalanceHoldRepo()
+	const userID int64 = 7002
+	holdRepo.userBalances[userID] = 50.0
+	holdSvc := NewBalanceHoldService(holdRepo, nil, nil)
+	ossSvc, ossSrv := newTestOSSServiceForVideo(t)
+	defer ossSrv.Close()
+	mediaSvc := NewMediaTaskService(taskRepo, nil, nil, holdSvc, ossSvc, nil, nil)
+	mediaSvc.SetMediaAccountService(accSvc)
+	mediaSvc.SetYingzoPricingService(pricingSvc)
+
+	// 1) 目录价格摘要反映分组配置价格（1K: 0.50*1.5=0.75, 4K: 1.20*1.5=1.80）
+	catPro, err := mediaSvc.GetAppCatalogForAPIKey(ctx, &APIKey{UserID: userID, GroupID: &mjGroup.ID, Group: mjGroup})
+	require.NoError(t, err)
+	require.Len(t, catPro.ImageModels, 1)
+	require.Equal(t, "四宫格生图(1K): ¥0.75/次 · 选图放大(4K): ¥1.80/次", catPro.ImageModels[0].PricingSummary)
+
+	// 2) Quote 询价：分组显式价 × 独立倍率
+	ctxPro := WithMediaGatewayGroupContext(ctx, mjGroup)
+	qGen, err := mediaSvc.Quote(ctxPro, MediaQuoteRequest{Modality: MediaModalityImage, Action: "generate", Model: ImageModelMidjourneyV9})
+	require.NoError(t, err)
+	require.InDelta(t, 0.75, qGen.EstimatedCost, 1e-6)
+	require.Equal(t, "CNY", qGen.Currency)
+	require.Contains(t, qGen.PricingRule, "分组按次计费")
+
+	qUp, err := mediaSvc.Quote(ctxPro, MediaQuoteRequest{Modality: MediaModalityImage, Action: "upscale", Model: ImageModelMidjourneyV9, Params: map[string]any{"upscale_index": 2}})
+	require.NoError(t, err)
+	require.InDelta(t, 1.80, qUp.EstimatedCost, 1e-6)
+
+	// 3) 未配置 image_price_1k/4k 的自建分组：回退基准价（0.30/0.60）× RateMultiplier(2.0) = 0.60 / 1.20
+	ctxFb := WithMediaGatewayGroupContext(ctx, mjGroupFallback)
+	qFbGen, err := mediaSvc.Quote(ctxFb, MediaQuoteRequest{Modality: MediaModalityImage, Action: "generate", Model: ImageModelMidjourneyV9})
+	require.NoError(t, err)
+	require.InDelta(t, 0.60, qFbGen.EstimatedCost, 1e-6)
+	qFbUp, err := mediaSvc.Quote(ctxFb, MediaQuoteRequest{Modality: MediaModalityImage, Action: "upscale", Model: ImageModelMidjourneyV9, Params: map[string]any{"upscale_index": 1}})
+	require.NoError(t, err)
+	require.InDelta(t, 1.20, qFbUp.EstimatedCost, 1e-6)
+
+	// 4) yingzo 托管分组保持三档会员价（0.30 / 0.60），不受分组字段干扰
+	ctxYingzo := WithMediaGatewayGroupContext(ctx, yingzoGroup)
+	qYzGen, err := mediaSvc.Quote(ctxYingzo, MediaQuoteRequest{Modality: MediaModalityImage, Action: "generate", Model: ImageModelMidjourneyV9})
+	require.NoError(t, err)
+	require.InDelta(t, 0.30, qYzGen.EstimatedCost, 1e-6)
+
+	// 5) 建单预冻结 + 后台完成结算闭环（含中途改价验证快照一致性）
+	ledger := BillingLedgerContext{Scope: BillingLedgerScopePersonal, MemberUserID: userID}
+	created, err := mediaSvc.CreateTask(ctxPro, userID, nil, ledger, "mj-group-price-1", CreateMediaTaskRequest{
+		Modality: MediaModalityImage,
+		Action:   "generate",
+		Model:    ImageModelMidjourneyV9,
+		Input:    MediaTaskInput{Prompt: "golden temple"},
+	})
+	require.NoError(t, err)
+	require.InDelta(t, 0.75, created.EstimatedCost, 1e-6)
+	require.InDelta(t, 0.75, created.HoldAmount, 1e-6)
+
+	// 中途调高分组价格，验证在途任务结算仍按建单快照 0.75 结算
+	newPrice1K := 9.99
+	mjGroup.ImagePrice1K = &newPrice1K
+
+	fakeClient.submitImagineFn = func(_ context.Context, _ midjourney.AccountCredentials, _ midjourney.ImagineRequest) (string, error) {
+		return "mj_grp_grid_1", nil
+	}
+	require.NoError(t, mediaSvc.ProcessTaskOnce(ctx, created.TaskID))
+
+	fakeClient.SetSnapshot("mj_grp_grid_1", &midjourney.BridgeTaskSnapshot{
+		TaskID:    "mj_grp_grid_1",
+		AccountID: accMJ.ID,
+		Action:    midjourney.ActionImagine,
+		Status:    midjourney.TaskStatusSucceeded,
+		Progress:  100,
+		ImageURL:  "https://cdn.discordapp.com/attachments/1/2/grid.png",
+		Width:     2048,
+		Height:    2048,
+		MessageID: "msg-grp-1",
+		Flags:     0,
+		UButtons:  map[int]string{1: "MJ::JOB::upsample::1::u", 2: "MJ::JOB::upsample::2::u"},
+	})
+	require.NoError(t, mediaSvc.ProcessTaskOnce(ctx, created.TaskID))
+
+	settledRec, _ := taskRepo.GetTaskByID(ctx, created.TaskID)
+	require.Equal(t, MediaTaskStatusSucceeded, settledRec.Status)
+	require.InDelta(t, 0.75, settledRec.ActualCost, 1e-6)
+	require.InDelta(t, 49.25, holdRepo.userBalances[userID], 1e-6)
+}
+
+func TestMidjourneyGroupAccessGuardAndCrossGroupUpscaleCheck(t *testing.T) {
+	ctx := context.Background()
+	require.True(t, DefaultAllowImageGenerationForPlatform(PlatformMidjourney))
+	require.Equal(t, []string{ImageModelMidjourneyV9}, defaultModelsListCandidateIDs(PlatformMidjourney))
+	require.False(t, canCopyAccountsFromGroupPlatform(PlatformMidjourney, PlatformMidjourney))
+	require.False(t, canCopyAccountsFromGroupPlatform(PlatformMidjourney, PlatformOpenAI))
+	require.False(t, canCopyAccountsFromGroupPlatform(PlatformComposite, PlatformMidjourney))
+
+	taskRepo := newMemMediaTaskRepo()
+	accRepo := newMemMediaAccountRepo(taskRepo)
+	accSvc := NewMediaAccountService(accRepo, nil)
+	fakeClient := newFakeMidjourneyBridgeClient(t)
+	accSvc.SetImageAdapter(ImageAdapterMidjourney, NewMidjourneyImageAdapter(fakeClient))
+
+	groupNoImage := &Group{ID: 301, Name: "no-image-group", Platform: PlatformOpenAI, Status: StatusActive, AllowImageGeneration: false, RateMultiplier: 1.0}
+	groupAllowlist := &Group{
+		ID:                   302,
+		Name:                 "allowlist-group",
+		Platform:             PlatformComposite,
+		Status:               StatusActive,
+		AllowImageGeneration: true,
+		RateMultiplier:       1.0,
+		ModelAllowlist:       GroupModelAllowlist{Enabled: true, Models: []string{"seedream-5.5"}},
+	}
+	groupA := &Group{ID: 303, Name: "mj-group-a", Platform: PlatformMidjourney, Status: StatusActive, AllowImageGeneration: true, RateMultiplier: 1.0}
+	groupB := &Group{ID: 304, Name: "mj-group-b", Platform: PlatformMidjourney, Status: StatusActive, AllowImageGeneration: true, RateMultiplier: 1.0}
+
+	accA, err := accSvc.Create(ctx, CreateMediaAccountInput{
+		Name:        "MJ-Only-A",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMidjourney,
+		APIKey:      "tok-only-a",
+		GroupIDs:    []int64{groupA.ID},
+		Extra:       map[string]any{"server_id": "501", "channel_id": "601"},
+	})
+	require.NoError(t, err)
+
+	holdRepo := newMemBalanceHoldRepo()
+	const userID int64 = 7003
+	holdRepo.userBalances[userID] = 50.0
+	holdSvc := NewBalanceHoldService(holdRepo, nil, nil)
+	ossSvc, ossSrv := newTestOSSServiceForVideo(t)
+	defer ossSrv.Close()
+	mediaSvc := NewMediaTaskService(taskRepo, nil, nil, holdSvc, ossSvc, nil, nil)
+	mediaSvc.SetMediaAccountService(accSvc)
+	ledger := BillingLedgerContext{Scope: BillingLedgerScopePersonal, MemberUserID: userID}
+
+	// 1) 未开启 AllowImageGeneration 的分组 -> 403 IMAGE_GENERATION_DISABLED
+	_, err = mediaSvc.Quote(WithMediaGatewayGroupContext(ctx, groupNoImage), MediaQuoteRequest{
+		Modality: MediaModalityImage,
+		Model:    ImageModelMidjourneyV9,
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "IMAGE_GENERATION_DISABLED")
+
+	// 2) 分组模型白名单未包含 midjourney-v9 -> 404 MODEL_NOT_ALLOWED
+	_, err = mediaSvc.CreateTask(WithMediaGatewayGroupContext(ctx, groupAllowlist), userID, nil, ledger, "mj-al-1", CreateMediaTaskRequest{
+		Modality: MediaModalityImage,
+		Model:    ImageModelMidjourneyV9,
+		Input:    MediaTaskInput{Prompt: "blocked by allowlist"},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "MODEL_NOT_ALLOWED")
+
+	// 3) 分组 A 生成四宫格完成后，分组 B（源账号未绑定分组 B）发起放大 -> 403 MIDJOURNEY_SOURCE_GROUP_MISMATCH
+	ctxA := WithMediaGatewayGroupContext(ctx, groupA)
+	gridResp, err := mediaSvc.CreateTask(ctxA, userID, nil, ledger, "mj-cg-grid", CreateMediaTaskRequest{
+		Modality: MediaModalityImage,
+		Model:    ImageModelMidjourneyV9,
+		Input:    MediaTaskInput{Prompt: "starlight bridge"},
+	})
+	require.NoError(t, err)
+	fakeClient.submitImagineFn = func(_ context.Context, _ midjourney.AccountCredentials, _ midjourney.ImagineRequest) (string, error) {
+		return "mj_cg_grid_1", nil
+	}
+	require.NoError(t, mediaSvc.ProcessTaskOnce(ctx, gridResp.TaskID))
+	fakeClient.SetSnapshot("mj_cg_grid_1", &midjourney.BridgeTaskSnapshot{
+		TaskID:    "mj_cg_grid_1",
+		AccountID: accA.ID,
+		Action:    midjourney.ActionImagine,
+		Status:    midjourney.TaskStatusSucceeded,
+		Progress:  100,
+		ImageURL:  "https://cdn.discordapp.com/attachments/1/2/grid.png",
+		MessageID: "msg-cg-1",
+		UButtons:  map[int]string{1: "MJ::JOB::upsample::1::cg"},
+	})
+	require.NoError(t, mediaSvc.ProcessTaskOnce(ctx, gridResp.TaskID))
+
+	ctxB := WithMediaGatewayGroupContext(ctx, groupB)
+	_, err = mediaSvc.CreateTask(ctxB, userID, nil, ledger, "mj-cg-up-b", CreateMediaTaskRequest{
+		Modality: MediaModalityImage,
+		Action:   "upscale",
+		Model:    ImageModelMidjourneyV9,
+		Params:   map[string]any{"source_task_id": gridResp.TaskID, "upscale_index": 1},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "MIDJOURNEY_SOURCE_GROUP_MISMATCH")
+
+	// 4) 同分组 A 发起放大 -> 放行并锁定源账号 accA 且记录 groupA.ID
+	upResp, err := mediaSvc.CreateTask(ctxA, userID, nil, ledger, "mj-cg-up-a", CreateMediaTaskRequest{
+		Modality: MediaModalityImage,
+		Action:   "upscale",
+		Model:    ImageModelMidjourneyV9,
+		Params:   map[string]any{"source_task_id": gridResp.TaskID, "upscale_index": 1},
+	})
+	require.NoError(t, err)
+	upRec, _ := taskRepo.GetTaskByID(ctx, upResp.TaskID)
+	require.NotNil(t, upRec.GroupID)
+	require.Equal(t, groupA.ID, *upRec.GroupID)
+}

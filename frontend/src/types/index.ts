@@ -543,10 +543,10 @@ export interface PaginationConfig {
 // ==================== API Key & Group Types ====================
 
 /**
- * 分组平台：具体平台或 composite。具体平台以平台清单（constants/platformCatalog）
- * 为准，后端新登记的平台是 KnownAccountPlatform 之外的字符串。
+ * 分组平台：具体平台、composite 或媒体专用分组平台（midjourney）。
+ * 具体平台以平台清单（constants/platformCatalog）为准，后端新登记的平台是 KnownAccountPlatform 之外的字符串。
  */
-export type GroupPlatform = AccountPlatform | 'composite'
+export type GroupPlatform = AccountPlatform | 'composite' | 'midjourney'
 
 export type VideoModelPrices = Record<string, Record<string, number>>
 
@@ -712,7 +712,7 @@ export interface CompositeModelRoute {
   group_id: number
   public_model: string
   match_type: CompositeRouteMatchType
-  target_platform: Exclude<GroupPlatform, 'composite'>
+  target_platform: Exclude<GroupPlatform, 'composite' | 'midjourney'>
   upstream_model: string
   endpoint: CompositeRouteEndpoint
   priority: number
@@ -725,7 +725,7 @@ export interface CompositeModelRoute {
 export interface CompositeModelRouteInput {
   public_model: string
   match_type: CompositeRouteMatchType
-  target_platform: Exclude<GroupPlatform, 'composite'>
+  target_platform: Exclude<GroupPlatform, 'composite' | 'midjourney'>
   upstream_model?: string
   endpoint: CompositeRouteEndpoint
   priority?: number
@@ -743,9 +743,9 @@ export interface CompositeRouteDecision {
   source: CompositeRouteSource
   group_id: number
   public_model: string
-  target_platform: Exclude<GroupPlatform, 'composite'> | ''
+  target_platform: Exclude<GroupPlatform, 'composite' | 'midjourney'> | ''
   upstream_model: string
-  candidate_platforms?: Array<Exclude<GroupPlatform, 'composite'>>
+  candidate_platforms?: Array<Exclude<GroupPlatform, 'composite' | 'midjourney'>>
   endpoint: CompositeRouteEndpoint
   route?: CompositeModelRoute
   reason?: string
