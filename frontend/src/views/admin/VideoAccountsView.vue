@@ -763,7 +763,7 @@ import {
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { formatRelativeTime } from '@/utils/format'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
@@ -912,7 +912,8 @@ async function loadCatalog() {
 
 async function loadGroups() {
   try {
-    groups.value = await adminAPI.groups.getAll()
+    const data = await adminAPI.groups.getAll()
+    groups.value = Array.isArray(data) ? data : []
   } catch {
     groups.value = []
   }
@@ -1295,8 +1296,7 @@ function adapterLabel(type: MediaAdapterType): string {
     return t('admin.videoAccounts.audioAdapters.maitoken.shortName')
   }
   const key = `admin.videoAccounts.adapters.${type}.name`
-  const translated = t(key)
-  if (translated !== key) return translated
+  if (te(key)) return t(key)
   return currentAdapters.value.find((a) => a.type === type)?.name || type
 }
 

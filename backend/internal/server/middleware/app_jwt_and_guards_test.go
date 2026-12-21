@@ -237,6 +237,25 @@ func TestAPIKeyAuth_SkipBillingExemptsCatalogQuoteTasksAndCancelAtZeroBalance(t 
 	r.GET("/v1/media/tasks", okHandler)
 	r.GET("/v1/media/tasks/:task_id", okHandler)
 	r.POST("/v1/media/tasks/:task_id/cancel", okHandler)
+	r.POST("/v1/media/tasks", okHandler)
+	r.GET("/v1/images/models", okHandler)
+	r.GET("/images/models", okHandler)
+	r.POST("/v1/images/quote", okHandler)
+	r.POST("/images/quote", okHandler)
+	r.GET("/v1/images/tasks", okHandler)
+	r.GET("/images/tasks", okHandler)
+	r.GET("/v1/images/tasks/:task_id", okHandler)
+	r.GET("/images/tasks/:task_id", okHandler)
+	r.GET("/v1/images/tasks/:task_id/content", okHandler)
+	r.GET("/v1/images/:task_id/content", okHandler)
+	r.GET("/images/:task_id/content", okHandler)
+	r.POST("/v1/images/tasks/:task_id/cancel", okHandler)
+	r.POST("/images/tasks/:task_id/cancel", okHandler)
+	r.DELETE("/v1/images/tasks/:task_id", okHandler)
+	r.DELETE("/images/tasks/:task_id", okHandler)
+	r.POST("/v1/images/tasks", okHandler)
+	r.POST("/v1/images/generations", okHandler)
+	r.GET("/v1/images/batches/:id/content", okHandler)
 	r.POST("/v1/chat/completions", okHandler)
 
 	exemptCases := []struct {
@@ -249,6 +268,21 @@ func TestAPIKeyAuth_SkipBillingExemptsCatalogQuoteTasksAndCancelAtZeroBalance(t 
 		{http.MethodGet, "/v1/media/tasks"},
 		{http.MethodGet, "/v1/media/tasks/tsk_123"},
 		{http.MethodPost, "/v1/media/tasks/tsk_123/cancel"},
+		{http.MethodGet, "/v1/images/models"},
+		{http.MethodGet, "/images/models"},
+		{http.MethodPost, "/v1/images/quote"},
+		{http.MethodPost, "/images/quote"},
+		{http.MethodGet, "/v1/images/tasks"},
+		{http.MethodGet, "/images/tasks"},
+		{http.MethodGet, "/v1/images/tasks/med_123"},
+		{http.MethodGet, "/images/tasks/med_123"},
+		{http.MethodGet, "/v1/images/tasks/med_123/content"},
+		{http.MethodGet, "/v1/images/med_123/content"},
+		{http.MethodGet, "/images/med_123/content"},
+		{http.MethodPost, "/v1/images/tasks/med_123/cancel"},
+		{http.MethodPost, "/images/tasks/med_123/cancel"},
+		{http.MethodDelete, "/v1/images/tasks/med_123"},
+		{http.MethodDelete, "/images/tasks/med_123"},
 	}
 	for _, tc := range exemptCases {
 		t.Run("exempt "+tc.method+" "+tc.path, func(t *testing.T) {
@@ -260,14 +294,30 @@ func TestAPIKeyAuth_SkipBillingExemptsCatalogQuoteTasksAndCancelAtZeroBalance(t 
 		})
 	}
 
-	t.Run("billable endpoint still blocked at zero balance", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-		req.Header.Set("Authorization", "Bearer "+jwtToken)
-		r.ServeHTTP(w, req)
-		require.Equal(t, http.StatusForbidden, w.Code)
-		require.Contains(t, w.Body.String(), "INSUFFICIENT_BALANCE")
-	})
+	blockedCases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/v1/chat/completions"},
+		{http.MethodPost, "/v1/media/tasks"},
+		{http.MethodPost, "/v1/images/tasks"},
+		{http.MethodPost, "/v1/images/generations"},
+		{http.MethodGet, "/v1/images/batches/123/content"},
+	}
+	for _, tc := range blockedCases {
+		t.Run("billable endpoint still blocked at zero balance "+tc.method+" "+tc.path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer "+jwtToken)
+			r.ServeHTTP(w, req)
+			require.Equal(t, http.StatusForbidden, w.Code)
+			require.Contains(t, w.Body.String(), "INSUFFICIENT_BALANCE")
+		})
+	}
+	require.False(t, isSkipBillingGatewayRequest(http.MethodPost, "/v1/images/tasks/cancel"))
+	require.False(t, isSkipBillingGatewayRequest(http.MethodDelete, "/v1/images/tasks"))
+	require.False(t, isSkipBillingGatewayRequest(http.MethodDelete, "/v1/images/tasks/a/b"))
+	require.False(t, isSkipBillingGatewayRequest(http.MethodGet, "/v1/images/content"))
 }
 
 func TestAPIKeyAuth_TeamMemberUsesIsolatedTeamAllocatedBalanceOnly(t *testing.T) {
@@ -416,8 +466,136 @@ func TestUserSelfServiceAPIKeysGuardAndSubscriptionFeatureGuard(t *testing.T) {
 		rEnabled := gin.New()
 		rEnabled.Use(SubscriptionFeatureGuard(enabledSvc))
 		rEnabled.GET("/api/v1/subscriptions", func(c *gin.Context) { c.Status(http.StatusOK) })
-		w2 := httptest.NewRecorder()
-		rEnabled.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/api/v1/subscriptions", nil))
-		require.Equal(t, http.StatusOK, w2.Code)
+		wEnabled := httptest.NewRecorder()
+		rEnabled.ServeHTTP(wEnabled, httptest.NewRequest(http.MethodGet, "/api/v1/subscriptions", nil))
+		require.Equal(t, http.StatusOK, wEnabled.Code)
 	})
+}
+
+func TestBackendModeAndSelfServiceGuards_BlockNormalUserAndAllowAdmin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	repo := &bmSettingRepo{
+		values: map[string]string{
+			service.SettingKeyBackendModeEnabled:            "true",
+			service.SettingKeyDisableUserSelfServiceAPIKeys: "true",
+		},
+	}
+	settingSvc := service.NewSettingService(repo, &config.Config{})
+	require.NoError(t, settingSvc.UpdateSettings(context.Background(), &service.SystemSettings{
+		BackendModeEnabled:            true,
+		DisableUserSelfServiceAPIKeys: true,
+	}))
+	t.Cleanup(func() {
+		_ = settingSvc.UpdateSettings(context.Background(), &service.SystemSettings{
+			BackendModeEnabled:            false,
+			DisableUserSelfServiceAPIKeys: false,
+		})
+	})
+
+	runRoute := func(role, method, path string) *httptest.ResponseRecorder {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			if role != "" {
+				c.Set(string(ContextKeyUserRole), role)
+			}
+			c.Next()
+		})
+		r.Use(BackendModeUserGuard(settingSvc))
+		r.Use(UserSelfServiceAPIKeysGuard(settingSvc))
+		okHandler := func(c *gin.Context) { c.Status(http.StatusOK) }
+		r.GET("/api/v1/keys", okHandler)
+		r.POST("/api/v1/keys", okHandler)
+		r.GET("/api/v1/groups/available", okHandler)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		return w
+	}
+
+	for _, ep := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/keys"},
+		{http.MethodPost, "/api/v1/keys"},
+		{http.MethodGet, "/api/v1/groups/available"},
+	} {
+		t.Run("normal user blocked on "+ep.method+" "+ep.path, func(t *testing.T) {
+			w := runRoute(service.RoleUser, ep.method, ep.path)
+			require.Equal(t, http.StatusForbidden, w.Code)
+		})
+		t.Run("admin allowed on "+ep.method+" "+ep.path, func(t *testing.T) {
+			w := runRoute(service.RoleAdmin, ep.method, ep.path)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		})
+	}
+}
+
+func TestAPIKeyAuth_AdminCanUseExclusiveMidjourneyGroupWithoutAllowedGroups(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	mjGroup := &service.Group{
+		ID:                   7701,
+		Name:                 "mj-private",
+		Platform:             service.PlatformMidjourney,
+		IsExclusive:          true,
+		Status:               service.StatusActive,
+		AllowImageGeneration: true,
+		Hydrated:             true,
+	}
+	adminUser := &service.User{
+		ID:      1,
+		Role:    service.RoleAdmin,
+		Status:  service.StatusActive,
+		Balance: 10,
+	}
+	normalUser := &service.User{
+		ID:      2,
+		Role:    service.RoleUser,
+		Status:  service.StatusActive,
+		Balance: 10,
+	}
+	keyRepo := &stubAppManagedKeyRepo{
+		byKey: map[string]*service.APIKey{
+			"sk-admin-mj-exclusive": {
+				ID:      101,
+				UserID:  adminUser.ID,
+				Key:     "sk-admin-mj-exclusive",
+				Kind:    service.APIKeyKindUser,
+				Status:  service.StatusActive,
+				GroupID: &mjGroup.ID,
+				Group:   mjGroup,
+				User:    adminUser,
+			},
+			"sk-user-mj-exclusive": {
+				ID:      102,
+				UserID:  normalUser.ID,
+				Key:     "sk-user-mj-exclusive",
+				Kind:    service.APIKeyKindUser,
+				Status:  service.StatusActive,
+				GroupID: &mjGroup.ID,
+				Group:   mjGroup,
+				User:    normalUser,
+			},
+		},
+	}
+
+	cfg := &config.Config{RunMode: config.RunModeStandard}
+	apiKeySvc := service.NewAPIKeyService(keyRepo, nil, nil, nil, nil, nil, cfg)
+	r := gin.New()
+	r.Use(gin.HandlerFunc(NewAPIKeyAuthMiddleware(apiKeySvc, nil, cfg)))
+	r.POST("/v1/images/tasks", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	wAdmin := httptest.NewRecorder()
+	reqAdmin := httptest.NewRequest(http.MethodPost, "/v1/images/tasks", nil)
+	reqAdmin.Header.Set("Authorization", "Bearer sk-admin-mj-exclusive")
+	r.ServeHTTP(wAdmin, reqAdmin)
+	require.Equal(t, http.StatusOK, wAdmin.Code, wAdmin.Body.String())
+
+	wUser := httptest.NewRecorder()
+	reqUser := httptest.NewRequest(http.MethodPost, "/v1/images/tasks", nil)
+	reqUser.Header.Set("Authorization", "Bearer sk-user-mj-exclusive")
+	r.ServeHTTP(wUser, reqUser)
+	require.Equal(t, http.StatusForbidden, wUser.Code)
+	require.Contains(t, wUser.Body.String(), "GROUP_NOT_ALLOWED")
 }

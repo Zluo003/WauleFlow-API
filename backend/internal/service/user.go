@@ -133,10 +133,18 @@ func (u *User) BillingLedgerContext() BillingLedgerContext {
 
 // CanBindGroup checks whether a user can bind to a given group.
 // For standard groups:
+//   - Admins: can bind any active standard group (including exclusive groups)
 //   - Public groups (non-exclusive): bindable by every user, unless the user has
 //     RestrictPublicGroups set, in which case the group must be in AllowedGroups
 //   - Exclusive groups: only users with the group in AllowedGroups can bind
 func (u *User) CanBindGroup(groupID int64, isExclusive bool) bool {
+	if u == nil {
+		return false
+	}
+	// 管理员可绑定任意活跃标准分组（含专属分组），便于签发下游调用 API Key。
+	if u.IsAdmin() {
+		return true
+	}
 	// 公开分组（非专属）：默认所有用户都可以绑定；仅当该用户开启了公开分组
 	// 限制时，才需要落在 AllowedGroups 中。
 	if !isExclusive && !u.RestrictPublicGroups {

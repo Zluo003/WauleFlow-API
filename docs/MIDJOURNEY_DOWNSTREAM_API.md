@@ -104,11 +104,11 @@
 
 > **安全与计费注意事项**：
 > 1. **禁止在 URL Query 中传 API Key**（`?key=` / `?api_key=`），网关会直接返回 `400 api_key_in_query_deprecated`。
-> 2. **余额为 0 时的查询/撤单豁免（`skipBilling`）**：`GET /v1/app/catalog`、`POST /v1/media/quote`、`GET /v1/media/tasks`、`GET /v1/media/tasks/:task_id`、`POST /v1/media/tasks/:task_id/cancel`、`GET /v1/images/tasks/:task_id`、`GET /v1/images/tasks/:task_id/content` 即使账号余额耗尽也可正常拉取状态、下载已完成成品或撤单。而 `GET /v1/images/models`、`POST /v1/images/quote`、`GET /v1/images/tasks`、`GET /v1/images/:task_id/content`、`POST /v1/images/tasks/:task_id/cancel` 会走常规余额检查，因此**强烈推荐统一使用 `/v1/app/catalog` 与 `/v1/media/*` 端点**（下载使用 `outputs[].download_url` 或 `GET /v1/images/tasks/:task_id/content`）。
+> 2. **余额为 0 时的只读/报价/撤单豁免（`skipBilling`）**：以下目录、报价、任务查询、成品下载与撤单端点即使账号余额耗尽也可正常调用：`GET /v1/models`、`GET /v1/app/catalog`、`POST /v1/media/quote`、`GET /v1/media/tasks`、`GET /v1/media/tasks/:task_id`、`POST /v1/media/tasks/:task_id/cancel`、`GET /v1/images/models`（含 `/images/models`）、`POST /v1/images/quote`（含 `/images/quote`）、`GET /v1/images/tasks`（含 `/images/tasks`）、`GET /v1/images/tasks/:task_id`（含 `/images/tasks/:task_id`）、`GET /v1/images/tasks/:task_id/content`、`GET /v1/images/:task_id/content`（含 `/images/:task_id/content`）、`POST /v1/images/tasks/:task_id/cancel`（含 `/images/tasks/:task_id/cancel`）、`DELETE /v1/images/tasks/:task_id`（含 `/images/tasks/:task_id`）。真正下单创建任务的 `POST /v1/media/tasks`、`POST /v1/images/tasks`、`POST /v1/images/generations*`、`POST /v1/images/edits*` 仍严格校验账户余额。
 > 3. 若你的服务仅持有 API Key（无用户 JWT）且需要垫图，请直接将参考图托管在公网 HTTPS 地址（对象存储/CDN）后传 `https://` URL，无需调用 `/api/v1/storage/uploads/*`。
 
 > **独立 `midjourney` 分组接入说明（第三方下游推荐）**：
-> 管理员可在管理后台「分组管理」新建平台为 **`Midjourney`** 的专属分组（默认自动开启图片生成权限，可直接配置四宫格生图 1K/次与选图放大 4K/次单价及倍率），在「图片账号管理」添加/编辑 `midjourney_discord` 账号时勾选加入该分组，随后签发绑定该分组的 API Key（`sk-...`）交付给下游客户端。下游使用该 API Key 调用本文档全套 `/v1/*` 接口即可自动获得**分组专属号池隔离、分组按次定价与独立分组用量统计**。
+> 管理员可在管理后台「分组管理」新建平台为 **`Midjourney`** 的专属分组（默认自动开启图片生成权限，可直接配置四宫格生图 1K/次与选图放大 4K/次单价及倍率），在「图片账号管理」添加/编辑 `midjourney_discord` 账号时勾选加入该分组，随后在管理后台侧边栏「API 密钥（`/admin/keys`）」中直接创建并复制绑定该分组（含专属分组）的 API Key（`sk-...`）交付给下游客户端。下游使用该 API Key 调用本文档全套 `/v1/*` 接口即可自动获得**分组专属号池隔离、分组按次定价与独立分组用量统计**。
 
 ### 2.3 幂等键与崩溃找回（`Idempotency-Key` / `client_task_id`）
 
@@ -167,7 +167,7 @@ curl -sS "https://flow.waule.ai/v1/app/catalog" \
 #### B. 图片模型列表
 
 - **路径**：`GET /v1/images/models`
-- **鉴权**：API Key 或用户 JWT
+- **鉴权**：API Key 或用户 JWT（余额为 0 也可调用）
 
 ```bash
 curl -sS "https://flow.waule.ai/v1/images/models" \
@@ -328,7 +328,7 @@ curl -sS -X POST "https://flow.waule.ai/api/v1/storage/uploads/upl_3f9e8c1a2b4d4
 
 - **路径**：
   - `POST /v1/media/quote`（推荐，余额为 0 也可调用）
-  - `POST /v1/images/quote`（`modality` 可省略，自动补 `"image"`）
+  - `POST /v1/images/quote`（余额为 0 也可调用，`modality` 可省略，自动补 `"image"`）
 - **鉴权**：API Key 或用户 JWT
 
 #### A. 阶段一四宫格生图询价（`action: "generate"`，1K 单次价）
@@ -808,7 +808,7 @@ curl -sS "https://flow.waule.ai/v1/media/tasks/med_9c7a1f4b2d8e4a31b6c5d0e1f2a3b
 
 - **路径**：
   - `GET /v1/media/tasks`（推荐，余额为 0 也可调用；支持 Query：`modality=image`、`client_task_id`、`page`、`page_size` 最大 100）
-  - `GET /v1/images/tasks`（固定查图片模态；支持 Query：`client_task_id`、`page`、`page_size`）
+  - `GET /v1/images/tasks`（余额为 0 也可调用，固定查图片模态；支持 Query：`client_task_id`、`page`、`page_size`）
 
 ```bash
 curl -sS "https://flow.waule.ai/v1/media/tasks?modality=image&client_task_id=biz_grid_0001&page=1&page_size=20" \
@@ -890,7 +890,7 @@ curl -sS "https://flow.waule.ai/v1/media/tasks?modality=image&client_task_id=biz
 1. **方式一（推荐）**：直接下载 `GET /v1/media/tasks/:task_id` 响应中实时签发的 `outputs[0].download_url`（或 `images[0].url`）。每次查询任务详情都会基于 `outputs[i].object_key` 实时签发新的 OSS 下行预签名 URL（默认有效期 **1 小时 / 3600 秒**）。
 2. **方式二（302 跳转端点）**：
    - `GET /v1/images/tasks/:task_id/content`（推荐，余额为 0 也可调用；可选查询参数 `?index=0`，默认 `0`）
-   - `GET /v1/images/:task_id/content`（可选 `?index=0`）
+   - `GET /v1/images/:task_id/content`（余额为 0 也可调用；可选 `?index=0`）
    - > **注意**：网关**没有**注册 `/v1/media/tasks/:task_id/content` 路径，请勿调用该路径。
 
 ```bash
@@ -917,8 +917,8 @@ curl -sS -o output_4k.png "$OSS_URL"
 
 - **路径**：
   - `POST /v1/media/tasks/:task_id/cancel`（推荐，余额为 0 也可调用）
-  - `POST /v1/images/tasks/:task_id/cancel`
-  - `DELETE /v1/images/tasks/:task_id`
+  - `POST /v1/images/tasks/:task_id/cancel`（余额为 0 也可调用）
+  - `DELETE /v1/images/tasks/:task_id`（余额为 0 也可调用）
 - **行为**：
   - 若任务尚在 `queued` 或 `running`，会通知底层取消事件追踪、将状态置为 `cancelled`、**全额释放预冻结余额**，并立刻唤醒该账号上等待的下一个排队任务；
   - 若任务已处于终态（`succeeded` / `failed` / `cancelled`），接口幂等返回当前任务快照，不再重复撤单或退款。

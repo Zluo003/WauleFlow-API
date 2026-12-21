@@ -153,7 +153,7 @@
               >
                 {{
                   t('admin.videoAccounts.modal.recommendedCount', {
-                    count: adapter.recommended_models.length
+                    count: adapter.recommended_models?.length ?? 0
                   })
                 }}
               </span>
@@ -377,7 +377,7 @@
 
                     <!-- Image model feature badges -->
                     <span
-                      v-if="form.modality === 'image' && model.resolutions.length > 0"
+                      v-if="form.modality === 'image' && Array.isArray(model.resolutions) && model.resolutions.length > 0"
                       class="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-700 dark:bg-dark-700 dark:text-gray-200"
                     >
                       {{ imageResolutionRangeBadge(model.resolutions) }}
@@ -869,7 +869,7 @@ const emit = defineEmits<{
   (e: 'saved', account: MediaAccount): void
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const appStore = useAppStore()
 
 const localCatalog = ref<MediaAccountsCatalogResponse | null>(null)
@@ -991,7 +991,7 @@ const selectableModels = computed<MediaAdminModelCatalogItem[]>(() => {
   const recommended = new Set(currentAdapter.value?.recommended_models ?? [])
   return allModels.value.filter(
     (m) =>
-      m.supported_adapters.includes(adapterType) ||
+      (Array.isArray(m.supported_adapters) && m.supported_adapters.includes(adapterType)) ||
       recommended.has(m.id) ||
       Boolean(modelBindings[m.id])
   )
@@ -1050,11 +1050,12 @@ function clearBindings() {
 }
 
 function setModelSelection(
-  modelIds: string[],
+  modelIds: string[] | undefined,
   specs?: MediaAdminModelCatalogItem[],
   adapter?: MediaAdapterMeta
 ) {
   clearBindings()
+  if (!Array.isArray(modelIds) || modelIds.length === 0) return
   const lookup = specs ? new Map(specs.map((m) => [m.id, m])) : modelMap.value
   for (const id of modelIds) {
     const spec = lookup.get(id)
@@ -1306,7 +1307,8 @@ function initForm() {
 async function ensureGroupsLoaded() {
   if (props.groups && props.groups.length > 0) return
   try {
-    localGroups.value = await adminAPI.groups.getAll()
+    const data = await adminAPI.groups.getAll()
+    localGroups.value = Array.isArray(data) ? data : []
   } catch {
     // 分组列表拉取失败时静默降级，不阻塞账号创建/编辑
   }
@@ -1338,8 +1340,18 @@ watch(
   () => props.show,
   async (visible) => {
     if (!visible) return
-    await Promise.all([ensureCatalogLoaded(), ensureGroupsLoaded()])
+    // 首帧同步初始化表单，确保弹窗立即以正确模态渲染，避免等待异步请求导致闪烁或阻塞
     initForm()
+    const prevAdapterCount = adapters.value.length
+    await Promise.all([ensureCatalogLoaded(), ensureGroupsLoaded()])
+    if (
+      props.show &&
+      !isEdit.value &&
+      adapters.value.length !== prevAdapterCount &&
+      selectedModelIds.value.length === 0
+    ) {
+      initForm()
+    }
   },
   { immediate: true }
 )
@@ -1579,8 +1591,7 @@ function adapterDisplayName(adapter: MediaAdapterMeta): string {
     return t('admin.videoAccounts.audioAdapters.maitoken.name')
   }
   const key = `admin.videoAccounts.adapters.${adapter.type}.name`
-  const translated = t(key)
-  return translated !== key ? translated : adapter.name
+  return te(key) ? t(key) : adapter.name
 }
 
 function adapterDescription(adapter: MediaAdapterMeta): string {
@@ -1597,8 +1608,7 @@ function adapterDescription(adapter: MediaAdapterMeta): string {
     return t('admin.videoAccounts.audioAdapters.maitoken.description')
   }
   const key = `admin.videoAccounts.adapters.${adapter.type}.description`
-  const translated = t(key)
-  return translated !== key ? translated : adapter.description
+  return te(key) ? t(key) : adapter.description
 }
 
 function adapterCardClass(type: MediaAdapterType): string {

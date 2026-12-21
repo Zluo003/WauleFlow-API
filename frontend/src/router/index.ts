@@ -233,6 +233,26 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/keys',
+    name: 'AdminApiKeys',
+    component: () => import('@/views/user/KeysView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'API Keys',
+      titleKey: 'keys.title',
+      descriptionKey: 'keys.description'
+    }
+  },
+  {
+    path: '/keys',
+    redirect: '/admin/keys',
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true
+    }
+  },
+  {
     path: '/admin/channels',
     redirect: '/admin/channels/pricing'
   },

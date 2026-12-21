@@ -611,7 +611,7 @@ describe('user KeysView column settings', () => {
   })
 
   describe('create provider selection', () => {
-    const platforms = ['anthropic', 'openai', 'kimi', 'zhipu', 'deepseek', 'minimax', 'gemini', 'grok', 'antigravity', 'composite', 'opencode_go', 'typesafe']
+    const platforms = ['anthropic', 'openai', 'kimi', 'zhipu', 'deepseek', 'minimax', 'gemini', 'grok', 'antigravity', 'composite', 'midjourney', 'opencode_go', 'typesafe']
     const availableGroups = platforms.map((platform, index) => ({
       id: index + 1,
       // Deliberately ambiguous names: classification must follow the platform.
@@ -642,8 +642,23 @@ describe('user KeysView column settings', () => {
       await chooseProvider(wrapper, 'domestic')
       expect(optionIds(wrapper)).toEqual([3, 4, 5, 6])
       await chooseProvider(wrapper, 'other')
-      expect(optionIds(wrapper)).toEqual([7, 8, 9, 10, 11, 12])
-      expect(wrapper.findAllComponents({ name: 'Select' })[0].props('options')).toHaveLength(14)
+      expect(optionIds(wrapper)).toEqual([7, 8, 9, 10, 11, 12, 13])
+      expect(wrapper.findAllComponents({ name: 'Select' })[0].props('options')).toHaveLength(15)
+    })
+
+    it('allows selecting a midjourney group under other and creating an API key bound to it', async () => {
+      const wrapper = await openCreate()
+      await wrapper.get('[data-tour="key-form-name"]').setValue('MJ Downstream Key')
+      await chooseProvider(wrapper, 'other')
+      expect(optionIds(wrapper)).toContain(11)
+
+      await groupSelect(wrapper).vm.$emit('update:modelValue', 11)
+      vi.mocked(keysAPI.create).mockResolvedValue({ ...createApiKey(), name: 'MJ Downstream Key', group_id: 11 })
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+
+      expect(keysAPI.create).toHaveBeenCalledOnce()
+      expect(vi.mocked(keysAPI.create).mock.calls[0].slice(0, 2)).toEqual(['MJ Downstream Key', 11])
     })
 
     it('clears the previous group on provider change and submits only the newly selected group', async () => {
@@ -701,7 +716,7 @@ describe('user KeysView column settings', () => {
       await wrapper.get('[data-test="close-dialog"]').trigger('click')
       await getButtonByText(wrapper, 'common.edit').trigger('click')
       expect(wrapper.find('[data-tour="key-form-provider"]').exists()).toBe(false)
-      expect(optionIds(wrapper)).toHaveLength(12)
+      expect(optionIds(wrapper)).toHaveLength(13)
     })
   })
 

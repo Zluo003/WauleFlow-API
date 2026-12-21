@@ -795,25 +795,10 @@ func (spec BuiltinVideoModelSpec) BuildCatalogMediaModel(allowedResolutions []st
 			"title": "添加水印",
 			"value": false,
 		})
-	} else if spec.Family != "muse" {
-		rules = append(rules, map[string]any{
-			"type":  "inputNumber",
-			"field": "seed",
-			"title": "随机种子 (-1为随机)",
-			"value": -1,
-			"props": map[string]any{
-				"min":          -1,
-				"step":         1,
-				"stepStrictly": true,
-			},
-		})
 	}
 
-	var audio any
-	if spec.SupportsAudio {
-		audio = "optional"
-	}
-
+	// 所有视频模型不再向客户端下发随机种子(seed)规则与独立生成音频开关(audio)，
+	// 默认不向上游传递生成音频参数，交由上游模型按默认行为决定。
 	return CatalogMediaModel{
 		ID:                     spec.ID,
 		Label:                  spec.Label,
@@ -831,7 +816,6 @@ func (spec BuiltinVideoModelSpec) BuildCatalogMediaModel(allowedResolutions []st
 			},
 		},
 		Mode:        mode,
-		Audio:       audio,
 		Rules:       rules,
 		Description: spec.Description,
 	}
@@ -1301,8 +1285,7 @@ func AggregateActiveVideoCatalogModels(accounts []MediaAccountRecord) []CatalogM
 					Ratio:      copyVideoStrings(standardVideoRatios),
 				},
 			},
-			Mode:  []any{"text", "singleImage", "endFrameOptional", []string{"imageReference:9", "videoReference:3", "audioReference:3"}},
-			Audio: "optional",
+			Mode: []any{"text", "singleImage", "endFrameOptional", []string{"imageReference:9", "videoReference:3", "audioReference:3"}},
 		})
 	}
 	return out

@@ -153,30 +153,61 @@ func TestWave14_CatalogAndAll8ModelSeries(t *testing.T) {
 	require.Equal(t, 5, magiSpec.MaxRefAudios)
 	require.InDelta(t, 0.80, magiSpec.PricePerSecond["1080p"], 1e-6)
 
-	// 检查 Seedance 2.5 / Seedance 2.0 / HappyWan / Magi-2 的 Rules 字段组合
+	// 检查 Seedance 2.5 / Seedance 2.0 / HappyWan / Magi-2 的 Rules 字段组合（所有视频模型均已移除 seed 与 audio 开关）
 	sd25Spec, _ := GetBuiltinVideoModelSpec(VideoModelSeedance25)
 	sd25Model := sd25Spec.BuildCatalogMediaModel(nil)
-	require.Len(t, sd25Model.Rules, 3)
+	require.Len(t, sd25Model.Rules, 2)
 	require.Equal(t, "task_type", sd25Model.Rules[0]["field"])
 	require.Equal(t, "camera_fixed", sd25Model.Rules[1]["field"])
-	require.Equal(t, "seed", sd25Model.Rules[2]["field"])
-	require.Equal(t, -1, sd25Model.Rules[2]["value"])
+	require.Nil(t, sd25Model.Audio)
 
 	sd20Spec, _ := GetBuiltinVideoModelSpec(VideoModelSeedance20)
 	sd20Model := sd20Spec.BuildCatalogMediaModel(nil)
-	require.Len(t, sd20Model.Rules, 2)
+	require.Len(t, sd20Model.Rules, 1)
 	require.Equal(t, "camera_fixed", sd20Model.Rules[0]["field"])
-	require.Equal(t, "seed", sd20Model.Rules[1]["field"])
+	require.Nil(t, sd20Model.Audio)
 
 	hwSpec, _ := GetBuiltinVideoModelSpec(VideoModelHappyWan)
 	hwModel := hwSpec.BuildCatalogMediaModel(nil)
-	require.Len(t, hwModel.Rules, 2)
+	require.Len(t, hwModel.Rules, 1)
 	require.Equal(t, "task_type", hwModel.Rules[0]["field"])
-	require.Equal(t, "seed", hwModel.Rules[1]["field"])
+	require.Nil(t, hwModel.Audio)
 
 	magiModel := magiSpec.BuildCatalogMediaModel(nil)
-	require.Len(t, magiModel.Rules, 1)
-	require.Equal(t, "seed", magiModel.Rules[0]["field"])
+	require.Empty(t, magiModel.Rules)
+	require.Nil(t, magiModel.Audio)
+
+	// 核验全部内置视频模型目录均不暴露 seed/generate_audio/audio/sound 规则且不下发 audio 字段
+	for _, s := range builtinVideoModelSpecs {
+		cm := s.BuildCatalogMediaModel(nil)
+		require.Nil(t, cm.Audio, "video catalog model %s must omit audio toggle", s.ID)
+		for _, r := range cm.Rules {
+			field, _ := r["field"].(string)
+			require.NotContains(t, []string{"seed", "generate_audio", "audio", "sound"}, field, "video catalog model %s must not expose %s rule", s.ID, field)
+		}
+		raw, err := json.Marshal(cm)
+		require.NoError(t, err)
+		var decoded map[string]any
+		require.NoError(t, json.Unmarshal(raw, &decoded))
+		_, hasAudioKey := decoded["audio"]
+		require.False(t, hasAudioKey, "video catalog model %s JSON must omit audio key", s.ID)
+	}
+
+	// 自定义扩展视频模型同样不暴露 audio 字段与 seed 规则
+	aggCustom := AggregateActiveVideoCatalogModels([]MediaAccountRecord{
+		{
+			ID:          99,
+			Modality:    MediaModalityVideo,
+			Status:      MediaAccountStatusActive,
+			Schedulable: true,
+			SupportedModels: []MediaAccountModelBinding{
+				{LogicalModel: "custom-video-model", AllowedResolutions: []string{"720p"}, Enabled: true},
+			},
+		},
+	})
+	require.Len(t, aggCustom, 1)
+	require.Nil(t, aggCustom[0].Audio)
+	require.Empty(t, aggCustom[0].Rules)
 
 	// 账号绑定别名时目录聚合不丢项且 findEnabledBinding 支持双向别名匹配
 	aggVideo := AggregateActiveVideoCatalogModels([]MediaAccountRecord{
@@ -658,6 +689,139 @@ func TestWave14_ChinesePricingRulesAndOpenAIImagesAdapter(t *testing.T) {
 	require.Equal(t, "transparent", genPayload["background"])
 	require.Equal(t, "png", genPayload["output_format"])
 	require.Equal(t, "medium", genPayload["complexity"])
+}
+
+func TestVideoAdapters_DefaultOmitGenerateAudioAndSeedAndKeepStandardPricing(t *testing.T) {
+	var lastBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastBody = nil
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&lastBody))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"vid_default_audio_test_001"}`))
+	}))
+	defer srv.Close()
+
+	creds := VideoAccountCredentials{BaseURL: srv.URL, APIKey: "sk-video-default-test"}
+	assertOmitsAudioAndSeed := func(t *testing.T, adapterName string, body map[string]any) {
+		t.Helper()
+		require.NotNil(t, body, "%s must submit JSON body", adapterName)
+		for _, forbidden := range []string{"generate_audio", "audio", "sound", "seed"} {
+			_, exists := body[forbidden]
+			require.False(t, exists, "%s must omit %q by default when caller does not specify it (body=%v)", adapterName, forbidden, body)
+		}
+	}
+
+	buildSpec := func(t *testing.T, model string, resolution string, duration int, ratio string) *UnifiedVideoJobSpec {
+		t.Helper()
+		dur := duration
+		uReq := UnifiedVideoRequest{
+			Model:      model,
+			Prompt:     "sunlit ocean waves crashing on basalt cliffs",
+			Resolution: resolution,
+			Duration:   &dur,
+			Ratio:      ratio,
+		}
+		createReq := uReq.ToCreateMediaTaskRequest()
+		require.NoError(t, ValidateUnifiedVideoRequest(createReq, true))
+		task := &MediaTaskRecord{
+			TaskID:   "med_no_audio_seed_" + model,
+			Modality: MediaModalityVideo,
+			Model:    model,
+			Input:    createReq.Input,
+			Params:   createReq.Params,
+		}
+		spec, err := BuildUnifiedVideoJobSpec(context.Background(), nil, task, model, true)
+		require.NoError(t, err)
+		require.Nil(t, spec.GenerateAudio, "model %s must keep GenerateAudio nil when omitted", model)
+		require.Nil(t, spec.Seed, "model %s must keep Seed nil when omitted", model)
+		return spec
+	}
+
+	adapters := []struct {
+		name       string
+		adapter    VideoUpstreamAdapter
+		model      string
+		resolution string
+		duration   int
+		ratio      string
+	}{
+		{
+			name:       "seedance_official",
+			adapter:    NewSeedanceOfficialAdapter(srv.Client()),
+			model:      VideoModelSeedance25,
+			resolution: "720p",
+			duration:   5,
+			ratio:      "16:9",
+		},
+		{
+			name:       "maitoken_sdj_seedance_26_flash",
+			adapter:    NewMaiTokenSDJVideoAdapter(srv.Client()),
+			model:      VideoModelSeedance26Flash,
+			resolution: "720p",
+			duration:   5,
+			ratio:      "16:9",
+		},
+		{
+			name:       "maitoken_happywan",
+			adapter:    NewMaiTokenVideoAdapter(srv.Client()),
+			model:      VideoModelHappyWan,
+			resolution: "720p",
+			duration:   5,
+			ratio:      "16:9",
+		},
+		{
+			name:       "maitoken_muse",
+			adapter:    NewMaiTokenVideoAdapter(srv.Client()),
+			model:      VideoModelMuseVideo20,
+			resolution: "720p",
+			duration:   5,
+			ratio:      "16:9",
+		},
+		{
+			name:       "maitoken_kling",
+			adapter:    NewMaiTokenKlingVideoAdapter(srv.Client()),
+			model:      VideoModelKling45Preview,
+			resolution: "1080p",
+			duration:   5,
+			ratio:      "16:9",
+		},
+		{
+			name:       "xingapi",
+			adapter:    NewXingAPIVideoAdapter(srv.Client()),
+			model:      VideoModelHappyWan,
+			resolution: "720p",
+			duration:   5,
+			ratio:      "16:9",
+		},
+		{
+			name:       "oairegbox_muse",
+			adapter:    NewOairegboxVideoAdapter(srv.Client()),
+			model:      VideoModelMuseVideo20,
+			resolution: "720p",
+			duration:   5,
+			ratio:      "16:9",
+		},
+	}
+
+	for _, tc := range adapters {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := buildSpec(t, tc.model, tc.resolution, tc.duration, tc.ratio)
+			_, err := tc.adapter.Submit(context.Background(), creds, spec)
+			require.NoError(t, err)
+			assertOmitsAudioAndSeed(t, tc.name, lastBody)
+		})
+	}
+
+	// 验证未传 generate_audio 时，计费按模型标准（默认含音频）单价询价与结算，不发生降价漂移
+	pricingSvc := NewYingzoPricingService(nil, nil, nil, nil, nil, nil, nil, nil)
+	quote, usage := pricingSvc.QuoteVideo(context.Background(), YingzoTierDefault, VideoModelSeedance26Flash, "720p", 5, false, nil)
+	require.Equal(t, "CNY", quote.Currency)
+	require.Greater(t, quote.EstimatedCost, 0.0)
+	require.Equal(t, quote.EstimatedCost, quote.HoldAmount)
+	require.Equal(t, 5, usage.BillingSeconds)
+	settled, settledUsage := pricingSvc.SettleVideoActualCost(context.Background(), YingzoTierDefault, VideoModelSeedance26Flash, "720p", 5, false, 0, nil)
+	require.InDelta(t, quote.EstimatedCost, settled, 1e-6)
+	require.Equal(t, 5, settledUsage.BillingSeconds)
 }
 
 func wave14FloatPtr(v float64) *float64 {

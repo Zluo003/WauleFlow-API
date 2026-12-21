@@ -372,6 +372,10 @@ func isAsyncImageTaskRead(method, path string) bool {
 	return strings.HasPrefix(path, "/v1/images/tasks/") || strings.HasPrefix(path, "/images/tasks/")
 }
 
+func isSinglePathSegment(seg string) bool {
+	return seg != "" && !strings.Contains(seg, "/")
+}
+
 func isSkipBillingGatewayRequest(method, path string) bool {
 	trimmed := strings.TrimRight(path, "/")
 	if trimmed == "/v1/usage" || trimmed == "/v1/sub2api/billing" || isAsyncImageTaskRead(method, path) {
@@ -388,14 +392,37 @@ func isSkipBillingGatewayRequest(method, path string) bool {
 		if trimmed == "/v1/media/tasks" || strings.HasPrefix(trimmed, "/v1/media/tasks/") {
 			return true
 		}
-	case http.MethodPost:
-		if trimmed == "/v1/media/quote" {
+		if trimmed == "/v1/images/models" || trimmed == "/images/models" ||
+			trimmed == "/v1/images/tasks" || trimmed == "/images/tasks" {
 			return true
 		}
-		if strings.HasPrefix(trimmed, "/v1/media/tasks/") && strings.HasSuffix(trimmed, "/cancel") {
-			rest := strings.TrimSuffix(strings.TrimPrefix(trimmed, "/v1/media/tasks/"), "/cancel")
-			if rest != "" && !strings.Contains(rest, "/") {
-				return true
+		if strings.HasSuffix(trimmed, "/content") {
+			base := strings.TrimSuffix(trimmed, "/content")
+			for _, prefix := range []string{"/v1/images/", "/images/"} {
+				if strings.HasPrefix(base, prefix) && isSinglePathSegment(strings.TrimPrefix(base, prefix)) {
+					return true
+				}
+			}
+		}
+	case http.MethodPost:
+		if trimmed == "/v1/media/quote" || trimmed == "/v1/images/quote" || trimmed == "/images/quote" {
+			return true
+		}
+		if strings.HasSuffix(trimmed, "/cancel") {
+			base := strings.TrimSuffix(trimmed, "/cancel")
+			for _, prefix := range []string{"/v1/media/tasks/", "/v1/images/tasks/", "/images/tasks/"} {
+				if strings.HasPrefix(base, prefix) && isSinglePathSegment(strings.TrimPrefix(base, prefix)) {
+					return true
+				}
+			}
+		}
+	case http.MethodDelete:
+		for _, prefix := range []string{"/v1/images/tasks/", "/images/tasks/"} {
+			if strings.HasPrefix(trimmed, prefix) {
+				rest := strings.TrimPrefix(trimmed, prefix)
+				if isSinglePathSegment(rest) {
+					return true
+				}
 			}
 		}
 	}
