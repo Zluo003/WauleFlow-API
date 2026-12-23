@@ -107,16 +107,17 @@ func (a *APIMartAudioAdapter) Submit(ctx context.Context, creds VideoAccountCred
 			}
 		}
 		body["style"] = style
-		if !spec.Instrumental {
-			prompt := strings.TrimSpace(spec.Prompt)
-			if prompt == "" {
-				return nil, &UpstreamVideoError{
-					HTTPStatus:     http.StatusBadRequest,
-					Code:           "PROMPT_REQUIRED",
-					Message:        "lyrics prompt is required in custom song mode",
-					ShouldFailover: false,
-				}
+		prompt := strings.TrimSpace(spec.Prompt)
+		if !spec.Instrumental && prompt == "" {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "PROMPT_REQUIRED",
+				Message:        "lyrics prompt is required in custom song mode",
+				ShouldFailover: false,
 			}
+		}
+		// 自定义歌曲必填歌词；自定义纯音乐若填写结构性提示词则原样透传，为空时省略该字段
+		if prompt != "" {
 			body["prompt"] = prompt
 		}
 		if title := strings.TrimSpace(spec.Title); title != "" {

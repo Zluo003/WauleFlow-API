@@ -173,7 +173,7 @@ func TestSunoMusicRequestValidationAndNormalization(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "prompt")
 
-	// 3. 自定义纯音乐模式（custom=true && instrumental=true）：允许空 prompt，要求 style 非空，忽略 vocal_gender
+	// 3. 自定义纯音乐模式（custom=true && instrumental=true）：允许空 prompt，也支持选填结构性 prompt（<=5000 字），要求 style 非空，忽略 vocal_gender
 	normInst, err := ExtractAndValidateSunoMusicParams(map[string]any{
 		"custom":       true,
 		"instrumental": true,
@@ -184,6 +184,64 @@ func TestSunoMusicRequestValidationAndNormalization(t *testing.T) {
 	}, "", 0, 0, 0)
 	require.NoError(t, err)
 	require.Empty(t, normInst.VocalGender, "instrumental mode must omit vocal_gender")
+
+	structurePrompt := "[Intro - solo guzheng]\n[Build 1 - percussion enters]\n[Climax - full orchestra]\n[Outro - fade out]"
+	require.NoError(t, ValidateUnifiedAudioRequest(CreateMediaTaskRequest{
+		Modality: MediaModalityAudio,
+		Model:    AudioModelSunoV61,
+		Input:    MediaTaskInput{Prompt: structurePrompt},
+		Params: map[string]any{
+			"custom":        true,
+			"instrumental":  true,
+			"style":         "Chinese cinematic orchestral",
+			"negative_tags": "vocals, singing, pop, EDM",
+		},
+	}, false))
+
+	// 自定义纯音乐结构指令超过 5000 字符必须被拒绝
+	err = ValidateUnifiedAudioRequest(CreateMediaTaskRequest{
+		Modality: MediaModalityAudio,
+		Model:    AudioModelSunoV61,
+		Input:    MediaTaskInput{Prompt: strings.Repeat("构", 5001)},
+		Params: map[string]any{
+			"custom":       true,
+			"instrumental": true,
+			"style":        "Chinese cinematic orchestral",
+		},
+	}, false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "5000")
+
+	// BuildUnifiedAudioJobSpec 必须完整保留自定义纯音乐结构性 prompt，空 prompt 则为空字符串
+	specWithStructure, err := BuildUnifiedAudioJobSpec(context.Background(), nil, &MediaTaskRecord{
+		TaskID: "med_inst_struct",
+		Model:  AudioModelSunoV61,
+		Input:  MediaTaskInput{Prompt: structurePrompt},
+		Params: map[string]any{
+			"custom":        true,
+			"instrumental":  true,
+			"style":         "Chinese cinematic orchestral",
+			"negative_tags": "vocals, singing",
+		},
+	}, AudioModelSunoV61, false)
+	require.NoError(t, err)
+	require.True(t, specWithStructure.Custom)
+	require.True(t, specWithStructure.Instrumental)
+	require.Equal(t, structurePrompt, specWithStructure.Prompt)
+	require.Equal(t, "vocals, singing", specWithStructure.NegativeTags)
+
+	specEmptyPrompt, err := BuildUnifiedAudioJobSpec(context.Background(), nil, &MediaTaskRecord{
+		TaskID: "med_inst_empty",
+		Model:  AudioModelSunoV6,
+		Input:  MediaTaskInput{Prompt: ""},
+		Params: map[string]any{
+			"custom":       true,
+			"instrumental": true,
+			"style":        "ambient piano",
+		},
+	}, AudioModelSunoV6, false)
+	require.NoError(t, err)
+	require.Empty(t, specEmptyPrompt.Prompt)
 
 	// 4. 边界值校验：title > 80 / style > 1000 / lyrics > 5000 / duration < 10 or > 360 / 非法 vocal_gender
 	for _, bad := range []struct {
@@ -345,7 +403,7 @@ func TestAPIMartAudioAdapter_Submit_Poll_Errors_And_ZeroCostProbe(t *testing.T) 
 	require.False(t, probe402.OK)
 	require.Equal(t, http.StatusPaymentRequired, probe402.HTTPStatus)
 
-	// 2. Submit 三种核心场景：灵感纯音乐 / 自定义纯音乐（省略 prompt）/ 自定义歌词与风格词
+	// 2. Submit 四种核心场景：灵感纯音乐 / 自定义纯音乐（空 prompt 省略）/ 自定义纯音乐（带结构指令 prompt 原样透传）/ 自定义歌词与风格词
 	res1, err := adapter.Submit(context.Background(), creds, &UnifiedAudioJobSpec{
 		LogicalModel: AudioModelSunoV6,
 		IsMusic:      true,
@@ -367,6 +425,20 @@ func TestAPIMartAudioAdapter_Submit_Poll_Errors_And_ZeroCostProbe(t *testing.T) 
 	})
 	require.NoError(t, err)
 
+	structurePrompt := "[Intro - solo cello, slow tempo]\n[Build 1 - brass and taiko drums]\n[Climax - sweeping epic strings]\n[Outro - lingering piano]"
+	_, err = adapter.Submit(context.Background(), creds, &UnifiedAudioJobSpec{
+		LogicalModel: AudioModelSunoV61,
+		IsMusic:      true,
+		Custom:       true,
+		Instrumental: true,
+		Style:        "epic cinematic orchestral soundtrack",
+		NegativeTags: "vocals, singing, lyrics, pop, EDM",
+		Prompt:       structurePrompt,
+		Title:        "苍穹序曲",
+		Duration:     180,
+	})
+	require.NoError(t, err)
+
 	_, err = adapter.Submit(context.Background(), creds, &UnifiedAudioJobSpec{
 		LogicalModel: AudioModelSunoV61,
 		IsMusic:      true,
@@ -382,7 +454,7 @@ func TestAPIMartAudioAdapter_Submit_Poll_Errors_And_ZeroCostProbe(t *testing.T) 
 	require.NoError(t, err)
 
 	mu.Lock()
-	require.Len(t, capturedPayloads, 3)
+	require.Len(t, capturedPayloads, 4)
 	// Payload 1: 灵感纯音乐
 	p1 := capturedPayloads[0]
 	require.Equal(t, "ai-music", p1["model"])
@@ -394,7 +466,7 @@ func TestAPIMartAudioAdapter_Submit_Poll_Errors_And_ZeroCostProbe(t *testing.T) 
 		_, exists := p1[omitted]
 		require.Falsef(t, exists, "inspiration payload must omit %q", omitted)
 	}
-	// Payload 2: 自定义纯音乐（严禁发空 prompt）
+	// Payload 2: 自定义纯音乐（空 prompt 时必须省略 prompt 字段）
 	p2 := capturedPayloads[1]
 	require.Equal(t, "v6", p2["version"])
 	require.Equal(t, true, p2["custom"])
@@ -403,18 +475,30 @@ func TestAPIMartAudioAdapter_Submit_Poll_Errors_And_ZeroCostProbe(t *testing.T) 
 	require.Equal(t, "序章", p2["title"])
 	require.Equal(t, float64(60), p2["duration"])
 	_, hasPrompt := p2["prompt"]
-	require.False(t, hasPrompt, "custom instrumental mode must omit prompt")
-	// Payload 3: 自定义歌词与风格词（V6.1）
-	p3 := capturedPayloads[2]
-	require.Equal(t, "v6.1", p3["version"])
-	require.Equal(t, true, p3["custom"])
-	require.Equal(t, "city pop, synthwave", p3["style"])
-	require.Equal(t, "[Verse]\n夏夜霓虹闪烁", p3["prompt"])
-	require.Equal(t, "盛夏电台", p3["title"])
-	require.Equal(t, "screaming", p3["negative_tags"])
-	require.Equal(t, "Female", p3["vocal_gender"])
-	require.Equal(t, float64(150), p3["duration"])
-	_, hasTags := p3["tags"]
+	require.False(t, hasPrompt, "custom instrumental mode with empty prompt must omit prompt")
+	// Payload 3: 自定义纯音乐（带结构性 prompt 时必须原样透传给上游）
+	p3Struct := capturedPayloads[2]
+	require.Equal(t, "v6.1", p3Struct["version"])
+	require.Equal(t, true, p3Struct["custom"])
+	require.Equal(t, true, p3Struct["instrumental"])
+	require.Equal(t, "epic cinematic orchestral soundtrack", p3Struct["style"])
+	require.Equal(t, "vocals, singing, lyrics, pop, EDM", p3Struct["negative_tags"])
+	require.Equal(t, structurePrompt, p3Struct["prompt"])
+	require.Equal(t, "苍穹序曲", p3Struct["title"])
+	require.Equal(t, float64(180), p3Struct["duration"])
+	_, hasVocalGender := p3Struct["vocal_gender"]
+	require.False(t, hasVocalGender, "instrumental mode must omit vocal_gender")
+	// Payload 4: 自定义歌词与风格词（V6.1）
+	p4 := capturedPayloads[3]
+	require.Equal(t, "v6.1", p4["version"])
+	require.Equal(t, true, p4["custom"])
+	require.Equal(t, "city pop, synthwave", p4["style"])
+	require.Equal(t, "[Verse]\n夏夜霓虹闪烁", p4["prompt"])
+	require.Equal(t, "盛夏电台", p4["title"])
+	require.Equal(t, "screaming", p4["negative_tags"])
+	require.Equal(t, "Female", p4["vocal_gender"])
+	require.Equal(t, float64(150), p4["duration"])
+	_, hasTags := p4["tags"]
 	require.False(t, hasTags, "upstream submit must use style, never tags")
 	mu.Unlock()
 

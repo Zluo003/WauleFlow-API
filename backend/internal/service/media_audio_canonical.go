@@ -506,16 +506,14 @@ func ExtractAndValidateSunoMusicParams(params map[string]any, prompt string, ima
 		return out, infraerrors.BadRequest("NEGATIVE_TAGS_TOO_LONG", fmt.Sprintf("negative_tags length %d exceeds limit of %d characters", negRunes, SunoMusicNegativeTagsMaxChars))
 	}
 
-	if !instrumental {
-		// 自定义歌曲：prompt（歌词）必填 <= 5000 字
-		if trimmedPrompt == "" {
-			return out, infraerrors.BadRequest("PROMPT_REQUIRED", "lyrics prompt is required in custom song mode")
-		}
-		if promptRunes > SunoMusicLyricsMaxChars {
-			return out, infraerrors.BadRequest("PROMPT_TOO_LONG", fmt.Sprintf("lyrics length %d exceeds limit of %d characters", promptRunes, SunoMusicLyricsMaxChars))
-		}
+	if !instrumental && trimmedPrompt == "" {
+		// 自定义歌曲：prompt（歌词）必填
+		return out, infraerrors.BadRequest("PROMPT_REQUIRED", "lyrics prompt is required in custom song mode")
 	}
-	// 自定义纯音乐（custom=true && instrumental=true）允许空 prompt
+	// 自定义歌曲（歌词）与自定义纯音乐（结构指令）若填写 prompt，均须不超过 5000 Unicode 字符
+	if promptRunes > SunoMusicLyricsMaxChars {
+		return out, infraerrors.BadRequest("PROMPT_TOO_LONG", fmt.Sprintf("prompt length %d exceeds limit of %d characters", promptRunes, SunoMusicLyricsMaxChars))
+	}
 	return out, nil
 }
 
@@ -582,9 +580,6 @@ func BuildUnifiedAudioJobSpec(
 			return nil, err
 		}
 		prompt := strings.TrimSpace(task.Input.Prompt)
-		if norm.Custom && norm.Instrumental {
-			prompt = ""
-		}
 		return &UnifiedAudioJobSpec{
 			TaskID:         task.TaskID,
 			LogicalModel:   logicalModel,
