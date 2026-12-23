@@ -86,6 +86,7 @@ export default {
     },
     audioFeatures: {
       supportsVoiceDesign: '音色设计 / 多模态配音',
+      supportsMusicGeneration: 'AI 音乐 / 歌词创作',
       voiceCount: '{count} 音色',
       maxRefSummary: '参考图≤{images} · 音频≤{audios} · 视频≤{videos}',
     },
@@ -138,6 +139,11 @@ export default {
         name: 'MaiToken（Seed Audio 官方配音协议）',
         shortName: 'MaiToken 音频',
         description: 'MaiToken 官方 Seed Audio 1.5 异步语音生成与多模态配音协议（/v1/audio/generations），支持文本朗读、音色设计与视频/音频/图片多模态配音',
+      },
+      apimart: {
+        name: 'APIMart（Suno AI 音乐协议）',
+        shortName: 'APIMart 音乐',
+        description: 'APIMart AI 音乐异步生成协议（/v1/music/generations），支持 Suno V6 / V6.1 灵感纯音乐与自定义歌词风格生成歌曲',
       },
     },
     fields: {

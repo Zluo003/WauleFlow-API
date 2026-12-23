@@ -127,6 +127,7 @@ type PublicVideoTaskView struct {
 	AudioURL      string                   `json:"audio_url,omitempty"`
 	Draft         *MediaTaskDraftMeta      `json:"draft,omitempty"`
 	Midjourney    *MediaTaskMidjourneyMeta `json:"midjourney,omitempty"`
+	Music         *MediaTaskMusicMeta      `json:"music,omitempty"`
 	Outputs       []MediaTaskOutput        `json:"outputs"`
 	Images        []PublicImageItem        `json:"images,omitempty"`
 	Data          []PublicImageDataItem    `json:"data,omitempty"`
@@ -271,6 +272,7 @@ func ToPublicVideoTaskView(task *MediaTaskRecord) *PublicVideoTaskView {
 	}
 	draftMeta := ExtractDraftMetaFromBillingMeta(task.BillingMeta)
 	mjMeta := ExtractMidjourneyMetaFromBillingMeta(task.BillingMeta)
+	musicMeta := BuildPublicMusicMeta(task.Modality, task.Model, outputs, task.BillingMeta)
 
 	return &PublicVideoTaskView{
 		ID:            task.TaskID,
@@ -288,6 +290,7 @@ func ToPublicVideoTaskView(task *MediaTaskRecord) *PublicVideoTaskView {
 		AudioURL:      audioURL,
 		Draft:         draftMeta,
 		Midjourney:    mjMeta,
+		Music:         musicMeta,
 		Outputs:       outputs,
 		Images:        images,
 		Data:          dataItems,
@@ -1196,6 +1199,94 @@ func ExtractMidjourneyMetaFromBillingMeta(meta map[string]any) *MediaTaskMidjour
 		}
 	}
 	return out
+}
+
+// BuildPublicMusicMeta 构造音乐生成任务的对外脱敏 music.tracks 视图（按 index 对应 outputs[]，严禁泄露上游 URL / audio_id / 供应商标识）。
+func BuildPublicMusicMeta(modality, model string, outputs []MediaTaskOutput, billingMeta map[string]any) *MediaTaskMusicMeta {
+	if strings.ToLower(strings.TrimSpace(modality)) != MediaModalityAudio {
+		return nil
+	}
+	hasOutputMeta := false
+	for _, out := range outputs {
+		if strings.TrimSpace(out.Title) != "" || strings.TrimSpace(out.Tags) != "" || strings.TrimSpace(out.Lyrics) != "" {
+			hasOutputMeta = true
+			break
+		}
+	}
+	if len(outputs) > 0 && (hasOutputMeta || IsMusicAudioModel(model)) {
+		tracks := make([]MediaTaskMusicTrack, 0, len(outputs))
+		for i, out := range outputs {
+			idx := out.Index
+			if idx == 0 && i > 0 {
+				idx = i
+			}
+			tracks = append(tracks, MediaTaskMusicTrack{
+				Index:      idx,
+				Title:      strings.TrimSpace(out.Title),
+				Tags:       strings.TrimSpace(out.Tags),
+				Lyrics:     strings.TrimSpace(out.Lyrics),
+				DurationMS: out.DurationMS,
+			})
+		}
+		return &MediaTaskMusicMeta{Tracks: tracks}
+	}
+	return ExtractMusicMetaFromBillingMeta(billingMeta)
+}
+
+// ExtractMusicMetaFromBillingMeta 从持久化 billing_meta 解析脱敏对外 MediaTaskMusicMeta。
+func ExtractMusicMetaFromBillingMeta(meta map[string]any) *MediaTaskMusicMeta {
+	if len(meta) == 0 {
+		return nil
+	}
+	raw, ok := meta["music"]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case MediaTaskMusicMeta:
+		if len(v.Tracks) == 0 {
+			return nil
+		}
+		cp := make([]MediaTaskMusicTrack, len(v.Tracks))
+		copy(cp, v.Tracks)
+		return &MediaTaskMusicMeta{Tracks: cp}
+	case *MediaTaskMusicMeta:
+		if v == nil || len(v.Tracks) == 0 {
+			return nil
+		}
+		cp := make([]MediaTaskMusicTrack, len(v.Tracks))
+		copy(cp, v.Tracks)
+		return &MediaTaskMusicMeta{Tracks: cp}
+	case map[string]any:
+		rawTracks, ok := v["tracks"].([]any)
+		if !ok || len(rawTracks) == 0 {
+			return nil
+		}
+		tracks := make([]MediaTaskMusicTrack, 0, len(rawTracks))
+		for i, item := range rawTracks {
+			m := videoAsMap(item)
+			if m == nil {
+				continue
+			}
+			idx := videoAsInt(m["index"])
+			if idx == 0 && i > 0 {
+				idx = i
+			}
+			tracks = append(tracks, MediaTaskMusicTrack{
+				Index:      idx,
+				Title:      strings.TrimSpace(videoAsString(m["title"])),
+				Tags:       strings.TrimSpace(videoAsString(m["tags"])),
+				Lyrics:     strings.TrimSpace(videoAsString(m["lyrics"])),
+				DurationMS: videoAsInt64(m["duration_ms"]),
+			})
+		}
+		if len(tracks) == 0 {
+			return nil
+		}
+		return &MediaTaskMusicMeta{Tracks: tracks}
+	default:
+		return nil
+	}
 }
 
 func parseMidjourneyUpscaledIndices(raw any) []int {

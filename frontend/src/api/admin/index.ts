@@ -175,6 +175,7 @@ export type {
   MediaAdapterMeta,
   MediaAdminModelCatalogItem,
   ImageAdminModelCatalogItem,
+  AudioMusicLimits,
   AudioAdminModelCatalogItem,
   MediaLogicalModelSpec,
   MediaAccountsCatalogResponse,

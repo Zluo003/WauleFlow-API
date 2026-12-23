@@ -302,6 +302,8 @@ func TestAPIKeyAuth_SkipBillingExemptsCatalogQuoteTasksAndCancelAtZeroBalance(t 
 		{http.MethodPost, "/v1/media/tasks"},
 		{http.MethodPost, "/v1/images/tasks"},
 		{http.MethodPost, "/v1/images/generations"},
+		{http.MethodPost, "/v1/audio/tasks"},
+		{http.MethodPost, "/v1/audio/generations"},
 		{http.MethodGet, "/v1/images/batches/123/content"},
 	}
 	for _, tc := range blockedCases {
@@ -318,6 +320,15 @@ func TestAPIKeyAuth_SkipBillingExemptsCatalogQuoteTasksAndCancelAtZeroBalance(t 
 	require.False(t, isSkipBillingGatewayRequest(http.MethodDelete, "/v1/images/tasks"))
 	require.False(t, isSkipBillingGatewayRequest(http.MethodDelete, "/v1/images/tasks/a/b"))
 	require.False(t, isSkipBillingGatewayRequest(http.MethodGet, "/v1/images/content"))
+	require.True(t, isSkipBillingGatewayRequest(http.MethodGet, "/v1/audio/models"))
+	require.True(t, isSkipBillingGatewayRequest(http.MethodPost, "/v1/audio/quote"))
+	require.True(t, isSkipBillingGatewayRequest(http.MethodGet, "/v1/audio/tasks/med_123"))
+	require.True(t, isSkipBillingGatewayRequest(http.MethodGet, "/v1/audio/tasks/med_123/content"))
+	require.True(t, isSkipBillingGatewayRequest(http.MethodPost, "/v1/audio/tasks/med_123/cancel"))
+	require.True(t, isSkipBillingGatewayRequest(http.MethodDelete, "/v1/audio/tasks/med_123"))
+	require.False(t, isSkipBillingGatewayRequest(http.MethodPost, "/v1/audio/tasks"))
+	require.False(t, isSkipBillingGatewayRequest(http.MethodPost, "/v1/audio/tasks/cancel"))
+	require.False(t, isSkipBillingGatewayRequest(http.MethodDelete, "/v1/audio/tasks/a/b"))
 }
 
 func TestAPIKeyAuth_TeamMemberUsesIsolatedTeamAllocatedBalanceOnly(t *testing.T) {

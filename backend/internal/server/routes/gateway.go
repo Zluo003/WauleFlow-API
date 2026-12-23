@@ -1003,6 +1003,7 @@ func registerMediaGatewayRoutes(gateway *gin.RouterGroup, h *handler.Handlers) {
 	gateway.GET("/audio/models", h.MediaGateway.ListAudioModels)
 	gateway.POST("/audio/quote", h.MediaGateway.AudioQuote)
 	gateway.POST("/audio/generations", mediaPureJSON, h.MediaGateway.CreateAudioTask)
+	gateway.POST("/audio/tasks", mediaPureJSON, h.MediaGateway.CreateAudioTask)
 	gateway.GET("/audio/tasks", h.MediaGateway.ListAudioTasks)
 	gateway.GET("/audio/tasks/:task_id", h.MediaGateway.GetAudioTask)
 	gateway.GET("/audio/tasks/:task_id/content", h.MediaGateway.GetAudioContent)

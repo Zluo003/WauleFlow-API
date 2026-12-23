@@ -18,6 +18,7 @@ const (
 	VideoAdapterXingAPI          = "xingapi"
 	ImageAdapterOpenAIImages     = "openai_images"
 	ImageAdapterMidjourney       = "midjourney_discord"
+	AudioAdapterAPIMart          = "apimart"
 
 	MediaAccountStatusActive   = "active"
 	MediaAccountStatusDisabled = "disabled"
@@ -167,12 +168,13 @@ type MediaAccountRecord struct {
 }
 
 // ResolveOutputStorageRule 解析账号生效的产物存储规则（优先顶层字段，其次 extra，默认 follow_global）。
-// 注意：midjourney_discord 强制转存阿里云 OSS，绝不允许 forward_url 透传易过期的 Discord CDN 链接。
+// 注意：midjourney_discord 与 apimart 强制转存阿里云 OSS，绝不允许 forward_url 透传易过期或暴露上游域名的直链。
 func (r *MediaAccountRecord) ResolveOutputStorageRule() string {
 	if r == nil {
 		return MediaOutputStorageRuleFollowGlobal
 	}
-	if strings.EqualFold(strings.TrimSpace(r.AdapterType), ImageAdapterMidjourney) {
+	if strings.EqualFold(strings.TrimSpace(r.AdapterType), ImageAdapterMidjourney) ||
+		strings.EqualFold(strings.TrimSpace(r.AdapterType), AudioAdapterAPIMart) {
 		return MediaOutputStorageRuleFollowGlobal
 	}
 	if strings.EqualFold(strings.TrimSpace(r.OutputStorageRule), MediaOutputStorageRuleForwardURL) {
@@ -193,7 +195,8 @@ func (r *MediaAccountRecord) ShouldForwardOutputURL() bool {
 	if r == nil {
 		return false
 	}
-	if strings.EqualFold(strings.TrimSpace(r.AdapterType), ImageAdapterMidjourney) {
+	if strings.EqualFold(strings.TrimSpace(r.AdapterType), ImageAdapterMidjourney) ||
+		strings.EqualFold(strings.TrimSpace(r.AdapterType), AudioAdapterAPIMart) {
 		return false
 	}
 	modality := strings.ToLower(strings.TrimSpace(r.Modality))

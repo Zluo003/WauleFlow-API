@@ -84,7 +84,7 @@ func NewMediaAccountService(repo MediaAccountRepository, encryptor SecretEncrypt
 		httpClient:    client,
 		adapters:      make(map[string]VideoUpstreamAdapter, 6),
 		imageAdapters: make(map[string]ImageUpstreamAdapter, 4),
-		audioAdapters: make(map[string]AudioUpstreamAdapter, 1),
+		audioAdapters: make(map[string]AudioUpstreamAdapter, 2),
 	}
 	svc.registerDefaultAdapters(client)
 	return svc
@@ -106,6 +106,21 @@ func (s *MediaAccountService) registerDefaultAdapters(client *http.Client) {
 		s.imageAdapters[ImageAdapterMidjourney] = NewMidjourneyImageAdapter(nil)
 	}
 	s.audioAdapters[VideoAdapterMaiToken] = NewMaiTokenAudioAdapter(client)
+	s.audioAdapters[AudioAdapterAPIMart] = NewAPIMartAudioAdapter(client)
+}
+
+// SetAudioAdapter 允许替换或注入指定音频适配器实现（供单元测试使用）。
+func (s *MediaAccountService) SetAudioAdapter(adapterType string, adapter AudioUpstreamAdapter) {
+	if s == nil || adapter == nil {
+		return
+	}
+	key := strings.ToLower(strings.TrimSpace(adapterType))
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	s.audioAdapters[key] = adapter
+	s.mu.Unlock()
 }
 
 // SetImageAdapter 允许替换或注入指定图片适配器实现（供单元测试使用）。
@@ -805,7 +820,7 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 	if modality == MediaModalityAudio {
 		audioAdapter := s.GetAudioAdapter(adapterType)
 		if audioAdapter == nil {
-			return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken for audio modality")
+			return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken or apimart for audio modality")
 		}
 		if baseURL == "" {
 			if meta, ok := GetAudioAdapterCatalogItem(adapterType); ok {
@@ -1542,7 +1557,7 @@ func resolveAdapterDefaults(modality, adapterType string) (string, []string, err
 	case MediaModalityAudio:
 		meta, ok := GetAudioAdapterCatalogItem(adapterType)
 		if !ok {
-			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken for audio modality")
+			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken or apimart for audio modality")
 		}
 		return meta.DefaultBaseURL, meta.DefaultModels, nil
 	default:

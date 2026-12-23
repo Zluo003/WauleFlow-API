@@ -363,8 +363,14 @@
               />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class="truncate text-sm font-medium text-gray-900 dark:text-white">
-                    {{ model.label }}
+                  <span class="inline-flex min-w-0 items-center gap-1.5 truncate text-sm font-medium text-gray-900 dark:text-white">
+                    <ModelIcon
+                      v-if="form.modality === 'audio' && (model.family === 'suno' || model.id.toLowerCase().includes('suno'))"
+                      :model="model.id"
+                      size="16px"
+                      class="shrink-0"
+                    />
+                    <span class="truncate">{{ model.label }}</span>
                   </span>
                   <div class="flex shrink-0 flex-wrap items-center gap-1">
                     <!-- Video model feature badges -->
@@ -401,6 +407,12 @@
                       class="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:bg-violet-900/30 dark:text-violet-300"
                     >
                       {{ t('admin.videoAccounts.audioFeatures.supportsVoiceDesign') }}
+                    </span>
+                    <span
+                      v-if="form.modality === 'audio' && model.supports_music_generation"
+                      class="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:bg-rose-900/30 dark:text-rose-300"
+                    >
+                      {{ t('admin.videoAccounts.audioFeatures.supportsMusicGeneration') }}
                     </span>
 
                     <!-- Billing mode badge -->
@@ -825,6 +837,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
+import ModelIcon from '@/components/common/ModelIcon.vue'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import { supportsImagePricingPlatform } from '@/views/admin/groupsImagePricing'
@@ -1590,6 +1603,9 @@ function adapterDisplayName(adapter: MediaAdapterMeta): string {
   if (form.modality === 'audio' && adapter.type === 'maitoken') {
     return t('admin.videoAccounts.audioAdapters.maitoken.name')
   }
+  if (form.modality === 'audio' && adapter.type === 'apimart') {
+    return t('admin.videoAccounts.audioAdapters.apimart.name')
+  }
   const key = `admin.videoAccounts.adapters.${adapter.type}.name`
   return te(key) ? t(key) : adapter.name
 }
@@ -1606,6 +1622,9 @@ function adapterDescription(adapter: MediaAdapterMeta): string {
   }
   if (form.modality === 'audio' && adapter.type === 'maitoken') {
     return t('admin.videoAccounts.audioAdapters.maitoken.description')
+  }
+  if (form.modality === 'audio' && adapter.type === 'apimart') {
+    return t('admin.videoAccounts.audioAdapters.apimart.description')
   }
   const key = `admin.videoAccounts.adapters.${adapter.type}.description`
   return te(key) ? t(key) : adapter.description
@@ -1634,6 +1653,9 @@ function adapterCardClass(type: MediaAdapterType): string {
   if (type === 'midjourney_discord') {
     return 'border-purple-500 bg-purple-50/50 ring-1 ring-purple-500/30 dark:border-purple-400 dark:bg-purple-950/30'
   }
+  if (type === 'apimart') {
+    return 'border-rose-500 bg-rose-50/50 ring-1 ring-rose-500/30 dark:border-rose-400 dark:bg-rose-950/30'
+  }
   return 'border-amber-500 bg-amber-50/50 ring-1 ring-amber-500/30 dark:border-amber-400 dark:bg-amber-950/30'
 }
 
@@ -1644,6 +1666,7 @@ function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'maitoken') return 'bg-emerald-500'
   if (type === 'oairegbox') return 'bg-teal-500'
   if (type === 'midjourney_discord') return 'bg-purple-500'
+  if (type === 'apimart') return 'bg-rose-500'
   return 'bg-amber-500'
 }
 
@@ -1654,6 +1677,7 @@ function adapterCheckClass(type: MediaAdapterType): string {
   if (type === 'maitoken') return 'bg-emerald-600 text-white'
   if (type === 'oairegbox') return 'bg-teal-600 text-white'
   if (type === 'midjourney_discord') return 'bg-purple-600 text-white'
+  if (type === 'apimart') return 'bg-rose-600 text-white'
   return 'bg-amber-500 text-white'
 }
 
@@ -1675,6 +1699,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   }
   if (type === 'midjourney_discord') {
     return 'bg-purple-100/80 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
+  }
+  if (type === 'apimart') {
+    return 'bg-rose-100/80 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'
   }
   return 'bg-amber-100/80 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
 }

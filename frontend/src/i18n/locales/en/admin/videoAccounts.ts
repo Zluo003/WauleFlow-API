@@ -86,6 +86,7 @@ export default {
     },
     audioFeatures: {
       supportsVoiceDesign: 'Voice Design / Omni Dubbing',
+      supportsMusicGeneration: 'AI Music / Lyrics',
       voiceCount: '{count} voices',
       maxRefSummary: 'Images≤{images} · Audios≤{audios} · Videos≤{videos}',
     },
@@ -138,6 +139,11 @@ export default {
         name: 'MaiToken (Official Seed Audio Protocol)',
         shortName: 'MaiToken Audio',
         description: 'MaiToken official Seed Audio 1.5 async speech & multimodal dubbing protocol (/v1/audio/generations) with text reading, voice design, and video/audio/image dubbing',
+      },
+      apimart: {
+        name: 'APIMart (Suno AI Music)',
+        shortName: 'APIMart Music',
+        description: 'APIMart AI Music async generation protocol (/v1/music/generations) supporting Suno V6 / V6.1 instrumental and custom lyrics/style songs',
       },
     },
     fields: {

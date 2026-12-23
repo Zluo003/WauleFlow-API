@@ -220,20 +220,23 @@ func TestSeedAudio15CatalogAnd143Voices(t *testing.T) {
 	require.Equal(t, 1, catModel.ScenarioLimits[AudioScenarioOmniDubbing].MaxVideos)
 	require.True(t, catModel.ScenarioLimits[AudioScenarioOmniDubbing].ImageExclusiveWithAudioVideo)
 
-	// 验证 Admin 端音频目录结构
+	// 验证 Admin 端音频目录结构（包含 MaiToken + APIMart 与 Seed Audio 1.5 + Suno V6/V6.1）
 	adminCat := GetMediaAccountAdminCatalogByModality(MediaModalityAudio)
 	topAdapters, ok := adminCat.Adapters.([]AudioAdapterCatalogItem)
 	require.True(t, ok)
-	require.Len(t, topAdapters, 1)
+	require.Len(t, topAdapters, 2)
 	require.Equal(t, VideoAdapterMaiToken, topAdapters[0].Type)
+	require.Equal(t, AudioAdapterAPIMart, topAdapters[1].Type)
 	topModels, ok := adminCat.Models.([]AudioAdminModelCatalogItem)
 	require.True(t, ok)
-	require.Len(t, topModels, 1)
+	require.Len(t, topModels, 3)
 	require.Equal(t, AudioModelSeedAudio15, topModels[0].ID)
 	require.Equal(t, 143, topModels[0].VoiceCount)
 	require.True(t, topModels[0].SupportsVoiceDesign)
-	require.Len(t, adminCat.AudioAdapters, 1)
-	require.Len(t, adminCat.AudioModels, 1)
+	require.Equal(t, AudioModelSunoV6, topModels[1].ID)
+	require.Equal(t, AudioModelSunoV61, topModels[2].ID)
+	require.Len(t, adminCat.AudioAdapters, 2)
+	require.Len(t, adminCat.AudioModels, 3)
 }
 
 func TestSeedAudio15ScenarioValidationAndJobSpec(t *testing.T) {
@@ -828,13 +831,15 @@ func TestSeedAudio15EndToEnd_Quote_OverRefund_UnderCharge_FailRefund_CancelRefun
 	})
 	require.NoError(t, err)
 
-	// 验证 List(modality=audio) 与 model_coverage
+	// 验证 List(modality=audio) 与 model_coverage（含 Seed Audio 1.5 与 Suno V6 / V6.1）
 	listed, err := accSvc.List(context.Background(), MediaAccountListFilter{Modality: MediaModalityAudio})
 	require.NoError(t, err)
 	require.Equal(t, int64(2), listed.Total)
-	require.Len(t, listed.ModelCoverage, 1)
+	require.Len(t, listed.ModelCoverage, 3)
 	require.Equal(t, AudioModelSeedAudio15, listed.ModelCoverage[0].LogicalModel)
 	require.Equal(t, 2, listed.ModelCoverage[0].ActiveAccounts)
+	require.Equal(t, AudioModelSunoV6, listed.ModelCoverage[1].LogicalModel)
+	require.Equal(t, AudioModelSunoV61, listed.ModelCoverage[2].LogicalModel)
 
 	// 配置 WauleFlow 三档音频定价（yingzo: 0.05/0.12, vip: 0.04/0.10）
 	settingRepo := newSeedAudioMemSettingRepo()

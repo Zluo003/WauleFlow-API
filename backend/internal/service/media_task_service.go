@@ -1443,6 +1443,38 @@ func (s *MediaTaskService) CreateTask(
 		if promptLen > 0 && intFromParams(req.InputMeta, "prompt_length", 0) <= 0 {
 			req.InputMeta["prompt_length"] = promptLen
 		}
+		if IsMusicAudioModel(model) {
+			if norm, normErr := ExtractAndValidateSunoMusicParams(normParams, req.Input.Prompt, 0, 0, 0); normErr == nil {
+				normParams["custom"] = norm.Custom
+				normParams["instrumental"] = norm.Instrumental
+				if norm.Style != "" {
+					normParams["style"] = norm.Style
+				}
+				if norm.Title != "" {
+					normParams["title"] = norm.Title
+				}
+				if norm.NegativeTags != "" {
+					normParams["negative_tags"] = norm.NegativeTags
+				}
+				if norm.VocalGender != "" {
+					normParams["vocal_gender"] = norm.VocalGender
+				} else {
+					delete(normParams, "vocal_gender")
+				}
+				if norm.HasDuration {
+					normParams["duration"] = norm.Duration
+				} else {
+					delete(normParams, "duration")
+				}
+				if norm.AudioFormat != "" {
+					normParams["audio_format"] = norm.AudioFormat
+				}
+			}
+			if len(req.InputMeta) > 0 {
+				normParams["_input_meta"] = req.InputMeta
+			}
+			break
+		}
 		imgCount := len(collectAudioImageKeys(req.Input))
 		if intFromParams(req.InputMeta, "image_count", 0) == 0 && imgCount > 0 {
 			req.InputMeta["image_count"] = imgCount
@@ -3258,8 +3290,8 @@ func (s *MediaTaskService) fetchAudioOutputsForPersistence(
 					out = append(out, blob)
 					continue
 				}
-				// 直链下载失败且为首条输出时，降级走带鉴权 + 跨域剥离的 /v1/audio/tasks/{id}/content
-				if i == 0 && adapter != nil {
+				// 直链下载失败且为首条输出时，仅对支持 /content 端点的适配器降级走鉴权下载
+				if i == 0 && adapter != nil && !strings.EqualFold(adapter.Type(), AudioAdapterAPIMart) {
 					data2, mime2, err2 := adapter.DownloadContent(ctx, creds, task.UpstreamTaskID)
 					if err2 == nil {
 						blob.Data = data2
@@ -3375,7 +3407,7 @@ func sanitizePublicErrorText(raw, fallback string) string {
 	}
 	lower := strings.ToLower(msg)
 	// 防止把上游域名、Key、厂商名、Discord 内部凭据或代理账密泄漏给下游客户端
-	for _, sensitive := range []string{"http://", "https://", "socks5://", "socks5h://", "sk-", "bearer ", "mfa.", "authorization", "discord.com/api", "xingapi", "mai-token", "newtoken", "maitoken", "sdj分组"} {
+	for _, sensitive := range []string{"http://", "https://", "socks5://", "socks5h://", "sk-", "bearer ", "mfa.", "authorization", "discord.com/api", "apimart", "xingapi", "mai-token", "newtoken", "maitoken", "sdj分组"} {
 		if strings.Contains(lower, sensitive) {
 			return fallback
 		}
@@ -3527,6 +3559,9 @@ func (s *MediaTaskService) persistOutputsAndSettle(ctx context.Context, task *Me
 				Width:       blob.Width,
 				Height:      blob.Height,
 				DurationMS:  blob.DurationMS,
+				Title:       strings.TrimSpace(blob.Title),
+				Tags:        strings.TrimSpace(blob.Tags),
+				Lyrics:      strings.TrimSpace(blob.Lyrics),
 				Layer:       blob.Layer,
 			})
 			continue
@@ -3564,8 +3599,18 @@ func (s *MediaTaskService) persistOutputsAndSettle(ctx context.Context, task *Me
 			Width:      blob.Width,
 			Height:     blob.Height,
 			DurationMS: blob.DurationMS,
+			Title:      strings.TrimSpace(blob.Title),
+			Tags:       strings.TrimSpace(blob.Tags),
+			Lyrics:     strings.TrimSpace(blob.Lyrics),
 			Layer:      blob.Layer,
 		})
+	}
+
+	if musicMeta := BuildPublicMusicMeta(task.Modality, task.Model, outputs, nil); musicMeta != nil {
+		if task.BillingMeta == nil {
+			task.BillingMeta = map[string]any{}
+		}
+		task.BillingMeta["music"] = musicMeta
 	}
 
 	if actualCost <= 0 {

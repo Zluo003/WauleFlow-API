@@ -448,20 +448,50 @@ func downloadAudioBinary(ctx context.Context, baseClient *http.Client, targetURL
 
 func isValidAudioContentType(ct string) bool {
 	lower := strings.ToLower(strings.TrimSpace(ct))
+	if lower == "" {
+		return true
+	}
 	return strings.HasPrefix(lower, "audio/") ||
+		strings.HasPrefix(lower, "video/mp4") ||
 		strings.Contains(lower, "application/octet-stream") ||
 		strings.Contains(lower, "binary/octet-stream")
 }
 
-func resolveAudioMimeType(contentType, targetURL string, data []byte) string {
-	if strings.HasPrefix(contentType, "audio/") {
-		if semi := strings.Index(contentType, ";"); semi > 0 {
-			return strings.TrimSpace(contentType[:semi])
-		}
-		return contentType
+func normalizeAudioMimeAlias(raw string) string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if semi := strings.Index(lower, ";"); semi > 0 {
+		lower = strings.TrimSpace(lower[:semi])
 	}
+	switch lower {
+	case "audio/mp3", "audio/mpeg":
+		return "audio/mpeg"
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		return "audio/wav"
+	case "audio/mp4", "audio/m4a", "audio/x-m4a", "video/mp4":
+		return "audio/mp4"
+	case "audio/ogg", "audio/opus":
+		return "audio/ogg"
+	case "audio/flac", "audio/x-flac":
+		return "audio/flac"
+	case "audio/aac", "audio/x-aac":
+		return "audio/aac"
+	case "audio/webm":
+		return "audio/webm"
+	default:
+		if strings.HasPrefix(lower, "audio/") {
+			return lower
+		}
+		return ""
+	}
+}
+
+func detectAudioMimeFromMagic(data []byte) string {
 	if len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WAVE" {
 		return "audio/wav"
+	}
+	// ISO Base Media File Format (.m4a / MP4 audio container): bytes[4:8] == "ftyp"
+	if len(data) >= 12 && string(data[4:8]) == "ftyp" {
+		return "audio/mp4"
 	}
 	if len(data) >= 4 && string(data[0:4]) == "OggS" {
 		return "audio/ogg"
@@ -475,9 +505,21 @@ func resolveAudioMimeType(contentType, targetURL string, data []byte) string {
 	if len(data) >= 2 && data[0] == 0xff && (data[1]&0xe0) == 0xe0 {
 		return "audio/mpeg"
 	}
+	return ""
+}
+
+func resolveAudioMimeType(contentType, targetURL string, data []byte) string {
+	// 1. 优先采纳明确的音频 Content-Type（规范化常见别名如 audio/x-m4a -> audio/mp4）
+	if norm := normalizeAudioMimeAlias(contentType); norm != "" {
+		return norm
+	}
+	// 2. Content-Type 为 octet-stream / 空时按文件头魔数精确判别（支持 .wav/.m4a/.ogg/.flac/.mp3）
+	if magic := detectAudioMimeFromMagic(data); magic != "" {
+		return magic
+	}
 	detected := http.DetectContentType(data)
-	if strings.HasPrefix(detected, "audio/") {
-		return detected
+	if norm := normalizeAudioMimeAlias(detected); norm != "" {
+		return norm
 	}
 	return inferAudioMimeFromURL(targetURL)
 }

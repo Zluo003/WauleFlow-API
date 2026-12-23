@@ -15,6 +15,7 @@ export type MediaAdapterType =
   | 'xingapi'
   | 'openai_images'
   | 'midjourney_discord'
+  | 'apimart'
 export type MediaAccountStatus = 'active' | 'disabled'
 export type MediaOutputStorageRule = 'follow_global' | 'forward_url'
 
@@ -28,6 +29,16 @@ export interface MediaAdapterMeta {
   recommended_models: string[]
   default_upstream_models?: Record<string, string>
   default_model_resolutions?: Record<string, string[]>
+}
+
+export interface AudioMusicLimits {
+  prompt_max_chars: number
+  lyrics_max_chars: number
+  style_max_chars: number
+  title_max_chars: number
+  negative_tags_max_chars: number
+  min_duration_seconds: number
+  max_duration_seconds: number
 }
 
 export interface MediaAdminModelCatalogItem {
@@ -54,6 +65,8 @@ export interface MediaAdminModelCatalogItem {
   scenarios?: string[]
   supports_voice_design?: boolean
   voice_count?: number
+  supports_music_generation?: boolean
+  music_limits?: AudioMusicLimits
   pricing_summary: string
   supported_adapters: MediaAdapterType[]
 }
@@ -70,12 +83,14 @@ export interface ImageAdminModelCatalogItem extends MediaAdminModelCatalogItem {
 
 export interface AudioAdminModelCatalogItem extends MediaAdminModelCatalogItem {
   modality: 'audio'
-  scenarios: string[]
-  supports_voice_design: boolean
-  voice_count: number
-  max_ref_images: number
-  max_ref_audios: number
-  max_ref_videos: number
+  scenarios?: string[]
+  supports_voice_design?: boolean
+  voice_count?: number
+  supports_music_generation?: boolean
+  music_limits?: AudioMusicLimits
+  max_ref_images?: number
+  max_ref_audios?: number
+  max_ref_videos?: number
 }
 
 export interface MediaAccountsCatalogResponse {
@@ -398,6 +413,20 @@ export const DEFAULT_AUDIO_ADAPTERS: MediaAdapterMeta[] = [
     default_base_url: 'https://api.mai-token.com',
     default_models: ['seed-audio-1.5'],
     recommended_models: ['seed-audio-1.5']
+  },
+  {
+    type: 'apimart',
+    modality: 'audio',
+    name: 'APIMart（Suno AI 音乐协议）',
+    description:
+      'APIMart AI 音乐异步生成协议（/v1/music/generations），支持 Suno V6 / V6.1 灵感纯音乐与自定义歌词风格生成歌曲',
+    default_base_url: 'https://api.apimart.ai',
+    default_models: ['suno-v6', 'suno-v6.1'],
+    recommended_models: ['suno-v6', 'suno-v6.1'],
+    default_upstream_models: {
+      'suno-v6': 'ai-music',
+      'suno-v6.1': 'ai-music'
+    }
   }
 ]
 
@@ -652,6 +681,50 @@ export const DEFAULT_AUDIO_MODELS: AudioAdminModelCatalogItem[] = [
     max_ref_videos: 1,
     pricing_summary: '无参考视频: ¥0.05/秒 · 含参考视频: ¥0.10/秒',
     supported_adapters: ['maitoken']
+  },
+  {
+    id: 'suno-v6',
+    label: 'Suno V6',
+    modality: 'audio',
+    family: 'suno',
+    billing_mode: 'per_request',
+    currency: 'CNY',
+    resolutions: [],
+    ratios: [],
+    supports_music_generation: true,
+    music_limits: {
+      prompt_max_chars: 3000,
+      lyrics_max_chars: 5000,
+      style_max_chars: 1000,
+      title_max_chars: 80,
+      negative_tags_max_chars: 1000,
+      min_duration_seconds: 10,
+      max_duration_seconds: 360
+    },
+    pricing_summary: '¥0.80/次',
+    supported_adapters: ['apimart']
+  },
+  {
+    id: 'suno-v6.1',
+    label: 'Suno V6.1',
+    modality: 'audio',
+    family: 'suno',
+    billing_mode: 'per_request',
+    currency: 'CNY',
+    resolutions: [],
+    ratios: [],
+    supports_music_generation: true,
+    music_limits: {
+      prompt_max_chars: 3000,
+      lyrics_max_chars: 5000,
+      style_max_chars: 1000,
+      title_max_chars: 80,
+      negative_tags_max_chars: 1000,
+      min_duration_seconds: 10,
+      max_duration_seconds: 360
+    },
+    pricing_summary: '¥1.00/次',
+    supported_adapters: ['apimart']
   }
 ]
 

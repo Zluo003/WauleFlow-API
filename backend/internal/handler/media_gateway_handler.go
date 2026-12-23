@@ -124,6 +124,23 @@ func (h *MediaGatewayHandler) Quote(c *gin.Context) {
 	c.JSON(http.StatusOK, res)
 }
 
+func collectMediaAuditText(req service.CreateMediaTaskRequest) string {
+	parts := make([]string, 0, 3)
+	if p := strings.TrimSpace(req.Input.Prompt); p != "" {
+		parts = append(parts, p)
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Modality), service.MediaModalityAudio) && req.Params != nil {
+		for _, k := range []string{"style", "tags", "title"} {
+			if v, ok := req.Params[k].(string); ok {
+				if trimmed := strings.TrimSpace(v); trimmed != "" {
+					parts = append(parts, trimmed)
+				}
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
 // CreateTask POST /v1/media/tasks
 func (h *MediaGatewayHandler) CreateTask(c *gin.Context) {
 	userID, apiKeyID, ledger, ok := resolveGatewayIdentity(c)
@@ -136,7 +153,7 @@ func (h *MediaGatewayHandler) CreateTask(c *gin.Context) {
 		writeGatewayErr(c, infraerrors.BadRequest("INVALID_REQUEST", err.Error()))
 		return
 	}
-	if decision := h.checkSecurityAudit(c, req.Model, req.Input.Prompt); decision != nil && !decision.AllowNextStage {
+	if decision := h.checkSecurityAudit(c, req.Model, collectMediaAuditText(req)); decision != nil && !decision.AllowNextStage {
 		writeGatewayErr(c, infraerrors.Forbidden("PROMPT_BLOCKED", "request blocked by content moderation policy"))
 		return
 	}
@@ -238,7 +255,7 @@ func (h *MediaGatewayHandler) CreateVideoTask(c *gin.Context) {
 		return
 	}
 	req := rawReq.ToCreateMediaTaskRequest()
-	if decision := h.checkSecurityAudit(c, req.Model, req.Input.Prompt); decision != nil && !decision.AllowNextStage {
+	if decision := h.checkSecurityAudit(c, req.Model, collectMediaAuditText(req)); decision != nil && !decision.AllowNextStage {
 		writeGatewayErr(c, infraerrors.Forbidden("PROMPT_BLOCKED", "request blocked by content moderation policy"))
 		return
 	}
@@ -390,7 +407,7 @@ func (h *MediaGatewayHandler) CreateImageTask(c *gin.Context) {
 		return
 	}
 	req := rawReq.ToCreateMediaTaskRequest()
-	if decision := h.checkSecurityAudit(c, req.Model, req.Input.Prompt); decision != nil && !decision.AllowNextStage {
+	if decision := h.checkSecurityAudit(c, req.Model, collectMediaAuditText(req)); decision != nil && !decision.AllowNextStage {
 		writeGatewayErr(c, infraerrors.Forbidden("PROMPT_BLOCKED", "request blocked by content moderation policy"))
 		return
 	}
@@ -529,7 +546,7 @@ func (h *MediaGatewayHandler) CreateAudioTask(c *gin.Context) {
 		return
 	}
 	req := rawReq.ToCreateMediaTaskRequest()
-	if decision := h.checkSecurityAudit(c, req.Model, req.Input.Prompt); decision != nil && !decision.AllowNextStage {
+	if decision := h.checkSecurityAudit(c, req.Model, collectMediaAuditText(req)); decision != nil && !decision.AllowNextStage {
 		writeGatewayErr(c, infraerrors.Forbidden("PROMPT_BLOCKED", "request blocked by content moderation policy"))
 		return
 	}

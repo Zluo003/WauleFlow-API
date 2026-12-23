@@ -822,7 +822,9 @@ const SHORT_MODEL_LABELS: Record<string, string> = {
   'seedream-5.5': 'Seedream 5.5',
   'muse-image-2.0': 'Muse Image 2.0',
   'midjourney-v9': 'Midjourney V9',
-  'seed-audio-1.5': 'Seed Audio 1.5'
+  'seed-audio-1.5': 'Seed Audio 1.5',
+  'suno-v6': 'Suno V6',
+  'suno-v6.1': 'Suno V6.1'
 }
 
 const currentModels = computed(() => {
@@ -1295,6 +1297,9 @@ function adapterLabel(type: MediaAdapterType): string {
   if (activeModality.value === 'audio' && type === 'maitoken') {
     return t('admin.videoAccounts.audioAdapters.maitoken.shortName')
   }
+  if (activeModality.value === 'audio' && type === 'apimart') {
+    return t('admin.videoAccounts.audioAdapters.apimart.shortName')
+  }
   const key = `admin.videoAccounts.adapters.${type}.name`
   if (te(key)) return t(key)
   return currentAdapters.value.find((a) => a.type === type)?.name || type
@@ -1319,6 +1324,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   if (type === 'midjourney_discord') {
     return 'bg-purple-50 text-purple-700 ring-1 ring-inset ring-purple-200 dark:bg-purple-900/30 dark:text-purple-300 dark:ring-purple-800/60'
   }
+  if (type === 'apimart') {
+    return 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200 dark:bg-rose-900/30 dark:text-rose-300 dark:ring-rose-800/60'
+  }
   return 'bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:ring-amber-800/60'
 }
 
@@ -1329,6 +1337,7 @@ function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'maitoken') return 'bg-emerald-500'
   if (type === 'oairegbox') return 'bg-teal-500'
   if (type === 'midjourney_discord') return 'bg-purple-500'
+  if (type === 'apimart') return 'bg-rose-500'
   return 'bg-amber-500'
 }
 

@@ -27,8 +27,9 @@ export interface YingzoVideoModelPricing {
 }
 
 export interface YingzoAudioModelPricing {
-  no_video: number
-  with_video: number
+  no_video?: number
+  with_video?: number
+  price_per_request?: number
 }
 
 export interface YingzoTierPricingConfig {
@@ -83,9 +84,11 @@ export interface YingzoAdminVideoModelItem {
 export interface YingzoAdminAudioModelItem {
   id: string
   label: string
+  billing_mode?: 'per_second' | 'per_request' | string
   scenarios?: string[]
   voice_count?: number
   supports_voice_design?: boolean
+  supports_music_generation?: boolean
 }
 
 export interface YingzoTierGroupMeta {

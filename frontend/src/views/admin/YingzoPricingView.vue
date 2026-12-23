@@ -656,18 +656,18 @@
           </div>
         </div>
 
-        <!-- ==================== Section 4: 音频模型定价（元/秒） ==================== -->
+        <!-- ==================== Section 4: 音频模型定价（元/秒 · 元/次） ==================== -->
         <div v-show="activeSection === 'audio'" class="space-y-4">
           <div class="card p-5">
             <div class="flex flex-wrap items-end justify-between gap-4">
               <div class="space-y-1">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-white">
-                  音频模型定价（{{ activeTierLabel }} · 元/秒）
+                  音频模型定价（{{ activeTierLabel }} · 元/秒 · 元/次）
                 </h3>
                 <p class="text-xs text-gray-500 dark:text-gray-400">
-                  按实际输出音频时长向上取整整秒计费，提交时预冻结、完成后精准多退少补，失败/取消 100% 全额退款：
-                  <strong class="text-gray-700 dark:text-gray-200">无参考视频</strong>（文本朗读或未传视频的多模态配音/音色设计）；
-                  <strong class="text-gray-700 dark:text-gray-200">含参考视频</strong>（传入参考视频的多模态配音）。
+                  同时支持配音按秒计费与 AI 音乐按次计费，提交时预冻结、失败/取消 100% 全额退款：
+                  <strong class="text-gray-700 dark:text-gray-200">按秒模型</strong>（如 Seed Audio 1.5 按实际输出整秒结算，区分无参考视频 / 含参考视频）；
+                  <strong class="text-gray-700 dark:text-gray-200">按次模型</strong>（如 Suno V6 / V6.1 按单次请求固定单价结算，包含该次返回的全部音轨版本）。
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
@@ -697,11 +697,23 @@
           >
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-3.5 dark:border-dark-700">
               <div class="flex flex-wrap items-center gap-2.5">
+                <ModelIcon
+                  v-if="aud.id.toLowerCase().includes('suno')"
+                  :model="aud.id"
+                  size="18px"
+                  class="shrink-0"
+                />
                 <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
                   {{ aud.label || aud.id }}
                 </h4>
                 <span class="rounded bg-gray-100 px-2 py-0.5 font-mono text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">
                   {{ aud.id }}
+                </span>
+                <span
+                  v-if="isPerRequestAudioModel(aud)"
+                  class="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-900/30 dark:text-rose-300"
+                >
+                  AI 音乐 · 按次计费
                 </span>
                 <span
                   v-if="aud.voice_count"
@@ -735,7 +747,40 @@
             </div>
 
             <div class="overflow-x-auto">
-              <table class="w-full text-left text-sm">
+              <table v-if="isPerRequestAudioModel(aud)" class="w-full text-left text-sm">
+                <thead class="bg-gray-50 text-xs text-gray-500 dark:bg-dark-700/40 dark:text-gray-400">
+                  <tr>
+                    <th class="px-5 py-2.5">计费方式</th>
+                    <th class="px-4 py-2.5">单次价格（元 / 次）</th>
+                    <th class="px-4 py-2.5">适用场景与计费说明</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
+                  <tr>
+                    <td class="px-5 py-3 font-medium text-gray-900 dark:text-white">
+                      按次生成（price_per_request）
+                    </td>
+                    <td class="px-4 py-3">
+                      <div class="relative max-w-[180px]">
+                        <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-gray-400">¥</span>
+                        <input
+                          :value="getAudioPerRequestPrice(aud.id)"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          class="input pl-7 text-right font-mono text-sm"
+                          @input="setAudioPerRequestPrice(aud.id, ($event.target as HTMLInputElement).value)"
+                        />
+                      </div>
+                    </td>
+                    <td class="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">
+                      灵感纯音乐 / 自定义歌词与风格生成歌曲（含本次返回的全部音轨）· 每次：¥{{ getAudioPerRequestPrice(aud.id).toFixed(2) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <table v-else class="w-full text-left text-sm">
                 <thead class="bg-gray-50 text-xs text-gray-500 dark:bg-dark-700/40 dark:text-gray-400">
                   <tr>
                     <th class="px-5 py-2.5">计费档位</th>
@@ -800,6 +845,7 @@
 import { computed, onMounted, ref } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Toggle from '@/components/common/Toggle.vue'
+import ModelIcon from '@/components/common/ModelIcon.vue'
 import { useAppStore } from '@/stores/app'
 import {
   adminAPI,
@@ -807,6 +853,7 @@ import {
   type YingzoAdminImageModelItem,
   type YingzoAdminLLMModelItem,
   type YingzoAdminVideoModelItem,
+  type YingzoAudioModelPricing,
   type YingzoPricingConfig,
   type YingzoTier,
   type YingzoTierGroupMeta,
@@ -895,7 +942,7 @@ const sectionTabs = computed(() => {
     { value: 'llm' as const, label: 'LLM 模型倍率', count: `${llmEnabledCount}/${llmModels.value.length}` },
     { value: 'image' as const, label: '图片模型（元/张）', count: `${imgEnabledCount}/${imageModels.value.length}` },
     { value: 'video' as const, label: '视频模型（元/秒）', count: `${vidEnabledCount}/${videoModels.value.length}` },
-    { value: 'audio' as const, label: '音频模型（元/秒）', count: `${audEnabledCount}/${audioModels.value.length}` }
+    { value: 'audio' as const, label: '音频模型（元/秒 · 元/次）', count: `${audEnabledCount}/${audioModels.value.length}` }
   ]
 })
 
@@ -1202,18 +1249,62 @@ function setVideoPrice(
   dirty.value = true
 }
 
+function isPerRequestAudioModel(target: YingzoAdminAudioModelItem | string): boolean {
+  if (typeof target !== 'string') {
+    if (target.billing_mode === 'per_request' || target.supports_music_generation) {
+      return true
+    }
+    return normalizeModelKey(target.id).startsWith('suno-')
+  }
+  const key = normalizeModelKey(target)
+  const meta = audioModels.value.find((m) => normalizeModelKey(m.id) === key)
+  if (meta) {
+    return meta.billing_mode === 'per_request' || Boolean(meta.supports_music_generation)
+  }
+  return key.startsWith('suno-')
+}
+
+function defaultAudioPerRequestPrice(modelId: string): number {
+  const key = normalizeModelKey(modelId)
+  if (key === 'suno-v6.1') return 1.0
+  return 0.8
+}
+
 function ensureAudioEntry(modelId: string) {
   const key = normalizeModelKey(modelId)
   if (!currentTierConfig.value.audios) {
     currentTierConfig.value.audios = {}
   }
   if (!currentTierConfig.value.audios[key]) {
-    currentTierConfig.value.audios[key] = {
-      no_video: getAudioPrice(modelId, 'no_video'),
-      with_video: getAudioPrice(modelId, 'with_video')
+    if (isPerRequestAudioModel(modelId)) {
+      currentTierConfig.value.audios[key] = {
+        price_per_request: getAudioPerRequestPrice(modelId)
+      }
+    } else {
+      currentTierConfig.value.audios[key] = {
+        no_video: getAudioPrice(modelId, 'no_video'),
+        with_video: getAudioPrice(modelId, 'with_video')
+      }
     }
   }
   return currentTierConfig.value.audios[key]
+}
+
+function getAudioPerRequestPrice(modelId: string): number {
+  const key = normalizeModelKey(modelId)
+  const cur = currentTierConfig.value.audios?.[key]?.price_per_request
+  if (typeof cur === 'number' && Number.isFinite(cur)) return cur
+  const fallback = config.value.tiers.yingzo?.audios?.[key]?.price_per_request
+  if (typeof fallback === 'number' && Number.isFinite(fallback)) return fallback
+  return defaultAudioPerRequestPrice(modelId)
+}
+
+function setAudioPerRequestPrice(modelId: string, raw: string) {
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 0) return
+  const entry = ensureAudioEntry(modelId)
+  entry.price_per_request = parsed
+  dirty.value = true
 }
 
 function getAudioPrice(modelId: string, field: 'no_video' | 'with_video'): number {
@@ -1300,10 +1391,13 @@ function handleAddVideoModel() {
 function handleAddAudioModel() {
   const id = newAudioModelId.value.trim().toLowerCase()
   if (!id) return
+  const isSuno = id.startsWith('suno-')
   if (!audioModels.value.some((m) => m.id.toLowerCase() === id)) {
     audioModels.value.push({
       id,
-      label: id
+      label: id === 'suno-v6' ? 'Suno V6' : id === 'suno-v6.1' ? 'Suno V6.1' : id,
+      billing_mode: isSuno ? 'per_request' : 'per_second',
+      ...(isSuno ? { supports_music_generation: true } : {})
     })
   }
   ensureAudioEntry(id)
@@ -1359,10 +1453,17 @@ function applyDiscountFromDefault() {
     target.videos[modelKey] = { resolution_prices: resPrices }
   }
   for (const [modelKey, aud] of Object.entries(base.audios || {})) {
-    target.audios[modelKey] = {
-      no_video: roundPrice(aud.no_video * ratio, 4),
-      with_video: roundPrice(aud.with_video * ratio, 4)
+    const nextAud: YingzoAudioModelPricing = {}
+    if (typeof aud.price_per_request === 'number' && Number.isFinite(aud.price_per_request)) {
+      nextAud.price_per_request = roundPrice(aud.price_per_request * ratio, 2)
     }
+    if (typeof aud.no_video === 'number' && Number.isFinite(aud.no_video)) {
+      nextAud.no_video = roundPrice(aud.no_video * ratio, 4)
+    }
+    if (typeof aud.with_video === 'number' && Number.isFinite(aud.with_video)) {
+      nextAud.with_video = roundPrice(aud.with_video * ratio, 4)
+    }
+    target.audios[modelKey] = nextAud
   }
   config.value.tiers[activeTier.value] = target
   dirty.value = true

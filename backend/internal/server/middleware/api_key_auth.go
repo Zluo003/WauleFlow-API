@@ -393,7 +393,10 @@ func isSkipBillingGatewayRequest(method, path string) bool {
 			return true
 		}
 		if trimmed == "/v1/images/models" || trimmed == "/images/models" ||
-			trimmed == "/v1/images/tasks" || trimmed == "/images/tasks" {
+			trimmed == "/v1/images/tasks" || trimmed == "/images/tasks" ||
+			trimmed == "/v1/audio/models" || trimmed == "/audio/models" ||
+			trimmed == "/v1/audio/tasks" || trimmed == "/audio/tasks" ||
+			strings.HasPrefix(trimmed, "/v1/audio/tasks/") || strings.HasPrefix(trimmed, "/audio/tasks/") {
 			return true
 		}
 		if strings.HasSuffix(trimmed, "/content") {
@@ -405,19 +408,20 @@ func isSkipBillingGatewayRequest(method, path string) bool {
 			}
 		}
 	case http.MethodPost:
-		if trimmed == "/v1/media/quote" || trimmed == "/v1/images/quote" || trimmed == "/images/quote" {
+		if trimmed == "/v1/media/quote" || trimmed == "/v1/images/quote" || trimmed == "/images/quote" ||
+			trimmed == "/v1/audio/quote" || trimmed == "/audio/quote" {
 			return true
 		}
 		if strings.HasSuffix(trimmed, "/cancel") {
 			base := strings.TrimSuffix(trimmed, "/cancel")
-			for _, prefix := range []string{"/v1/media/tasks/", "/v1/images/tasks/", "/images/tasks/"} {
+			for _, prefix := range []string{"/v1/media/tasks/", "/v1/images/tasks/", "/images/tasks/", "/v1/audio/tasks/", "/audio/tasks/"} {
 				if strings.HasPrefix(base, prefix) && isSinglePathSegment(strings.TrimPrefix(base, prefix)) {
 					return true
 				}
 			}
 		}
 	case http.MethodDelete:
-		for _, prefix := range []string{"/v1/images/tasks/", "/images/tasks/"} {
+		for _, prefix := range []string{"/v1/images/tasks/", "/images/tasks/", "/v1/audio/tasks/", "/audio/tasks/"} {
 			if strings.HasPrefix(trimmed, prefix) {
 				rest := strings.TrimPrefix(trimmed, prefix)
 				if isSinglePathSegment(rest) {

@@ -61,29 +61,43 @@ type CatalogAudioScenarioLimit struct {
 	ImageExclusiveWithAudioVideo bool `json:"image_exclusive_with_audio_video"`
 }
 
+// CatalogAudioMusicLimit 描述音乐生成模型（如 Suno V6 / V6.1）的输入字数与目标时长约束。
+type CatalogAudioMusicLimit struct {
+	PromptMaxChars       int `json:"prompt_max_chars"`
+	LyricsMaxChars       int `json:"lyrics_max_chars"`
+	StyleMaxChars        int `json:"style_max_chars"`
+	TitleMaxChars        int `json:"title_max_chars"`
+	NegativeTagsMaxChars int `json:"negative_tags_max_chars"`
+	MinDurationSeconds   int `json:"min_duration_seconds"`
+	MaxDurationSeconds   int `json:"max_duration_seconds"`
+}
+
 // CatalogMediaModel 描述脱敏后的可用多模态模型及能力标志（含 supports_reference_order / supports_retake）。
 type CatalogMediaModel struct {
-	ID                     string                               `json:"id"`
-	Label                  string                               `json:"label"`
-	Modality               string                               `json:"modality"` // "image" | "video" | "audio"
-	SupportsPrice          bool                                 `json:"supports_price"`
-	SupportsReferenceOrder bool                                 `json:"supports_reference_order"`
-	SupportsRetake         bool                                 `json:"supports_retake"`
-	SupportsDraftMode      bool                                 `json:"supports_draft_mode,omitempty"`
-	SupportsGridUpscale    bool                                 `json:"supports_grid_upscale,omitempty"`
-	FrameModeOmitsRatio    bool                                 `json:"frame_mode_omits_ratio,omitempty"`
-	ImageSizes             []string                             `json:"image_sizes,omitempty"`
-	ImageRatios            []string                             `json:"image_ratios,omitempty"`
-	DurationResolutionMap  []VideoDurationResolutionRule        `json:"duration_resolution_map,omitempty"`
-	Mode                   any                                  `json:"mode,omitempty"`
-	Audio                  any                                  `json:"audio,omitempty"`
-	Voices                 []any                                `json:"voices,omitempty"`
-	Scenarios              []string                             `json:"scenarios,omitempty"`
-	SupportsVoiceDesign    bool                                 `json:"supports_voice_design,omitempty"`
-	ScenarioLimits         map[string]CatalogAudioScenarioLimit `json:"scenario_limits,omitempty"`
-	Rules                  []map[string]any                     `json:"rules,omitempty"`
-	Description            string                               `json:"description,omitempty"`
-	PricingSummary         string                               `json:"pricing_summary,omitempty"`
+	ID                      string                               `json:"id"`
+	Label                   string                               `json:"label"`
+	Modality                string                               `json:"modality"` // "image" | "video" | "audio"
+	Family                  string                               `json:"family,omitempty"`
+	SupportsPrice           bool                                 `json:"supports_price"`
+	SupportsReferenceOrder  bool                                 `json:"supports_reference_order"`
+	SupportsRetake          bool                                 `json:"supports_retake"`
+	SupportsDraftMode       bool                                 `json:"supports_draft_mode,omitempty"`
+	SupportsGridUpscale     bool                                 `json:"supports_grid_upscale,omitempty"`
+	SupportsMusicGeneration bool                                 `json:"supports_music_generation,omitempty"`
+	FrameModeOmitsRatio     bool                                 `json:"frame_mode_omits_ratio,omitempty"`
+	ImageSizes              []string                             `json:"image_sizes,omitempty"`
+	ImageRatios             []string                             `json:"image_ratios,omitempty"`
+	DurationResolutionMap   []VideoDurationResolutionRule        `json:"duration_resolution_map,omitempty"`
+	Mode                    any                                  `json:"mode,omitempty"`
+	Audio                   any                                  `json:"audio,omitempty"`
+	Voices                  []any                                `json:"voices,omitempty"`
+	Scenarios               []string                             `json:"scenarios,omitempty"`
+	SupportsVoiceDesign     bool                                 `json:"supports_voice_design,omitempty"`
+	ScenarioLimits          map[string]CatalogAudioScenarioLimit `json:"scenario_limits,omitempty"`
+	MusicLimits             *CatalogAudioMusicLimit              `json:"music_limits,omitempty"`
+	Rules                   []map[string]any                     `json:"rules,omitempty"`
+	Description             string                               `json:"description,omitempty"`
+	PricingSummary          string                               `json:"pricing_summary,omitempty"`
 }
 
 // AppCatalogResponse 是 GET /v1/app/catalog 脱敏响应结构。
@@ -152,6 +166,9 @@ type MediaTaskOutput struct {
 	Width       int                  `json:"width,omitempty"`
 	Height      int                  `json:"height,omitempty"`
 	DurationMS  int64                `json:"duration_ms,omitempty"`
+	Title       string               `json:"title,omitempty"`
+	Tags        string               `json:"tags,omitempty"`
+	Lyrics      string               `json:"lyrics,omitempty"`
 	Layer       *MediaImageLayerMeta `json:"layer,omitempty"`
 }
 
@@ -210,7 +227,24 @@ type MediaProviderOutputBlob struct {
 	Width            int
 	Height           int
 	DurationMS       int64
+	Title            string
+	Tags             string
+	Lyrics           string
 	Layer            *MediaImageLayerMeta
+}
+
+// MediaTaskMusicTrack 描述音乐生成单首曲目的对外脱敏元数据（按 index 与 outputs[] 一一对应，严禁暴露上游 URL / audio_id / 供应商标识）。
+type MediaTaskMusicTrack struct {
+	Index      int    `json:"index"`
+	Title      string `json:"title,omitempty"`
+	Tags       string `json:"tags,omitempty"`
+	Lyrics     string `json:"lyrics,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+}
+
+// MediaTaskMusicMeta 描述音乐生成任务的对外脱敏曲目集合。
+type MediaTaskMusicMeta struct {
+	Tracks []MediaTaskMusicTrack `json:"tracks"`
 }
 
 // MediaTaskDraftMeta 描述支持样片模式（Draft Mode）的视频任务的样片状态与升级元信息。

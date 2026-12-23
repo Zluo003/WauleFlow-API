@@ -70,10 +70,11 @@ type YingzoVideoModelPricing struct {
 	ResolutionPrices map[string]YingzoVideoTierPrice `json:"resolution_prices"` // "480p" / "720p" / "1080p" / "4k"
 }
 
-// YingzoAudioModelPricing 描述单个音频模型在某个等级下的人民币按秒两档单价（无参考视频 / 含参考视频）。
+// YingzoAudioModelPricing 描述单个音频模型在某个等级下的人民币定价（按秒两档 no_video/with_video 或按次 price_per_request）。
 type YingzoAudioModelPricing struct {
-	NoVideo   float64 `json:"no_video"`
-	WithVideo float64 `json:"with_video"`
+	NoVideo         float64  `json:"no_video"`
+	WithVideo       float64  `json:"with_video"`
+	PricePerRequest *float64 `json:"price_per_request,omitempty"`
 }
 
 // YingzoTierPricingConfig 描述一个会员等级（yingzo / vip / svip）的完整价格配置。
@@ -133,11 +134,13 @@ type YingzoAdminVideoModelItem struct {
 
 // YingzoAdminAudioModelItem 为管理端音频定价表提供模型元数据摘要。
 type YingzoAdminAudioModelItem struct {
-	ID                  string   `json:"id"`
-	Label               string   `json:"label"`
-	Scenarios           []string `json:"scenarios,omitempty"`
-	VoiceCount          int      `json:"voice_count,omitempty"`
-	SupportsVoiceDesign bool     `json:"supports_voice_design,omitempty"`
+	ID                      string   `json:"id"`
+	Label                   string   `json:"label"`
+	BillingMode             string   `json:"billing_mode"` // "per_second" | "per_request"
+	Scenarios               []string `json:"scenarios,omitempty"`
+	VoiceCount              int      `json:"voice_count,omitempty"`
+	SupportsVoiceDesign     bool     `json:"supports_voice_design,omitempty"`
+	SupportsMusicGeneration bool     `json:"supports_music_generation,omitempty"`
 }
 
 // YingzoTierGroupMeta 返回 yingzo / vip / svip 分组的 ID 元数据。
@@ -512,6 +515,12 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 				NoVideo:   SeedAudio15DefaultNoVideoPrice,
 				WithVideo: SeedAudio15DefaultWithVideoPrice,
 			},
+			AudioModelSunoV6: {
+				PricePerRequest: yingzoFloat64Ptr(SunoV6DefaultPricePerRequest),
+			},
+			AudioModelSunoV61: {
+				PricePerRequest: yingzoFloat64Ptr(SunoV61DefaultPricePerRequest),
+			},
 		},
 	}
 }
@@ -703,11 +712,30 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 			if math.IsNaN(wv) || math.IsInf(wv, 0) || wv < 0 {
 				wv = 0
 			}
-			audios[nk] = YingzoAudioModelPricing{NoVideo: nv, WithVideo: wv}
+			entry := YingzoAudioModelPricing{NoVideo: nv, WithVideo: wv}
+			if aud.PricePerRequest != nil && !math.IsNaN(*aud.PricePerRequest) && !math.IsInf(*aud.PricePerRequest, 0) && *aud.PricePerRequest >= 0 {
+				v := *aud.PricePerRequest
+				entry.PricePerRequest = &v
+			}
+			audios[nk] = entry
 		}
-		if len(audios) == 0 && len(defaults.Audios) > 0 {
+		if tier == YingzoTierDefault {
+			// 为存量 yingzo_model_pricing_v1 自动补齐新增内置音频模型（如 suno-v6 / suno-v6.1），绝不覆盖既有 seed-audio-1.5 或已自定义价格
+			for defModel, defAud := range defaults.Audios {
+				existing, exists := audios[defModel]
+				if !exists {
+					audios[defModel] = cloneYingzoAudioModelPricing(defAud)
+					continue
+				}
+				if defAud.PricePerRequest != nil && existing.PricePerRequest == nil {
+					v := *defAud.PricePerRequest
+					existing.PricePerRequest = &v
+					audios[defModel] = existing
+				}
+			}
+		} else if len(audios) == 0 && len(defaults.Audios) > 0 {
 			for k, aud := range defaults.Audios {
-				audios[k] = aud
+				audios[k] = cloneYingzoAudioModelPricing(aud)
 			}
 		}
 		out.Tiers[tier] = YingzoTierPricingConfig{
@@ -849,6 +877,9 @@ func (s *YingzoPricingService) UpdateConfig(ctx context.Context, input YingzoPri
 			if math.IsNaN(aud.NoVideo) || math.IsInf(aud.NoVideo, 0) || aud.NoVideo < 0 ||
 				math.IsNaN(aud.WithVideo) || math.IsInf(aud.WithVideo, 0) || aud.WithVideo < 0 {
 				return nil, infraerrors.BadRequest("INVALID_AUDIO_PRICE", fmt.Sprintf("tier %s audio %s price must be >= 0", tier, model))
+			}
+			if aud.PricePerRequest != nil && (math.IsNaN(*aud.PricePerRequest) || math.IsInf(*aud.PricePerRequest, 0) || *aud.PricePerRequest < 0) {
+				return nil, infraerrors.BadRequest("INVALID_AUDIO_PRICE", fmt.Sprintf("tier %s audio %s price_per_request must be >= 0", tier, model))
 			}
 		}
 	}
@@ -1641,21 +1672,59 @@ func (s *YingzoPricingService) SettleVideoActualCost(
 	return quote.EstimatedCost, usage
 }
 
+func yingzoFloat64Ptr(v float64) *float64 {
+	return &v
+}
+
+func cloneYingzoAudioModelPricing(src YingzoAudioModelPricing) YingzoAudioModelPricing {
+	cp := YingzoAudioModelPricing{
+		NoVideo:   src.NoVideo,
+		WithVideo: src.WithVideo,
+	}
+	if src.PricePerRequest != nil {
+		v := *src.PricePerRequest
+		cp.PricePerRequest = &v
+	}
+	return cp
+}
+
+func resolveYingzoAudioBillingMode(model string, pricing YingzoAudioModelPricing) string {
+	if spec, ok := GetBuiltinAudioModelSpec(model); ok && spec.BillingMode != "" {
+		return spec.BillingMode
+	}
+	if pricing.PricePerRequest != nil {
+		return AudioBillingModePerRequest
+	}
+	return AudioBillingModePerSecond
+}
+
 func (s *YingzoPricingService) resolveAudioModelPrice(cfg YingzoPricingConfig, tier, model string) YingzoAudioModelPricing {
 	t := NormalizeYingzoTier(tier)
 	key := canonicalYingzoAudioModelKey(model)
 	defaults := defaultYingzoTierPricingConfig()
+	isPerRequest := IsAudioPerRequestModel(key)
 
 	if aud, ok := cfg.Tiers[t].Audios[key]; ok {
-		return aud
+		if !isPerRequest || aud.PricePerRequest != nil {
+			return cloneYingzoAudioModelPricing(aud)
+		}
 	}
 	if t != YingzoTierDefault {
 		if aud, ok := cfg.Tiers[YingzoTierDefault].Audios[key]; ok {
-			return aud
+			if !isPerRequest || aud.PricePerRequest != nil {
+				return cloneYingzoAudioModelPricing(aud)
+			}
 		}
 	}
 	if aud, ok := defaults.Audios[key]; ok {
-		return aud
+		return cloneYingzoAudioModelPricing(aud)
+	}
+	if isPerRequest {
+		if spec, ok := GetBuiltinAudioModelSpec(key); ok {
+			return YingzoAudioModelPricing{
+				PricePerRequest: yingzoFloat64Ptr(spec.PricePerRequest),
+			}
+		}
 	}
 	return YingzoAudioModelPricing{
 		NoVideo:   SeedAudio15DefaultNoVideoPrice,
@@ -1663,7 +1732,7 @@ func (s *YingzoPricingService) resolveAudioModelPrice(cfg YingzoPricingConfig, t
 	}
 }
 
-// QuoteAudio 按生效等级与音频两档单价（no_video / with_video，单位元/秒）预估费用与预冻结额度。
+// QuoteAudio 按生效等级与音频模型计费模式（per_request 按次 / per_second 按秒两档）预估费用与预冻结额度。
 func (s *YingzoPricingService) QuoteAudio(
 	ctx context.Context,
 	tier, model, scenario string,
@@ -1673,6 +1742,25 @@ func (s *YingzoPricingService) QuoteAudio(
 ) (*MediaQuoteResponse, MediaTaskUsage) {
 	cfg := s.GetConfig(ctx)
 	priceTier := s.resolveAudioModelPrice(cfg, tier, model)
+	if resolveYingzoAudioBillingMode(model, priceTier) == AudioBillingModePerRequest {
+		unitPrice := 0.0
+		if priceTier.PricePerRequest != nil {
+			unitPrice = *priceTier.PricePerRequest
+		}
+		estimated := QuantizeUsageBillingAmount(unitPrice)
+		usage := MediaTaskUsage{
+			BillingMode: AudioBillingModePerRequest,
+			AudioCount:  1,
+			Currency:    "CNY",
+		}
+		return &MediaQuoteResponse{
+			Currency:      "CNY",
+			EstimatedCost: estimated,
+			HoldAmount:    estimated,
+			PricingRule:   fmt.Sprintf("按次计费：¥%.2f/次", estimated),
+		}, usage
+	}
+
 	unitPrice := priceTier.NoVideo
 	tierLabel := "无参考视频"
 	if hasRefVideo {
@@ -1698,7 +1786,8 @@ func (s *YingzoPricingService) QuoteAudio(
 	}, usage
 }
 
-// SettleAudioActualCost 音频任务完成后严格按实际输出音频向上取整整秒与对应档位单价精准结算实付费用（多退少补）。
+// SettleAudioActualCost 音频任务完成后按模型计费模式结算实付费用：
+// per_request 模型按单次固定价结算；per_second 模型严格按实际输出向上取整整秒多退少补。
 func (s *YingzoPricingService) SettleAudioActualCost(
 	ctx context.Context,
 	tier, model string,
@@ -1709,11 +1798,6 @@ func (s *YingzoPricingService) SettleAudioActualCost(
 ) (float64, MediaTaskUsage) {
 	cfg := s.GetConfig(ctx)
 	priceTier := s.resolveAudioModelPrice(cfg, tier, model)
-	unitPrice := priceTier.NoVideo
-	if hasRefVideo {
-		unitPrice = priceTier.WithVideo
-	}
-	billingSec := ResolveAudioBillingSeconds(outputDuration, upstreamUsage, fallbackSeconds)
 	rawOutputDur := outputDuration
 	audioCount := 1
 	if upstreamUsage != nil {
@@ -1724,6 +1808,25 @@ func (s *YingzoPricingService) SettleAudioActualCost(
 			audioCount = upstreamUsage.AudioCount
 		}
 	}
+	if resolveYingzoAudioBillingMode(model, priceTier) == AudioBillingModePerRequest {
+		unitPrice := 0.0
+		if priceTier.PricePerRequest != nil {
+			unitPrice = *priceTier.PricePerRequest
+		}
+		actual := QuantizeUsageBillingAmount(unitPrice)
+		return actual, MediaTaskUsage{
+			BillingMode:         AudioBillingModePerRequest,
+			OutputAudioDuration: math.Round(rawOutputDur*100) / 100,
+			AudioCount:          audioCount,
+			Currency:            "CNY",
+		}
+	}
+
+	unitPrice := priceTier.NoVideo
+	if hasRefVideo {
+		unitPrice = priceTier.WithVideo
+	}
+	billingSec := ResolveAudioBillingSeconds(outputDuration, upstreamUsage, fallbackSeconds)
 	actual := QuantizeUsageBillingAmount(float64(billingSec) * unitPrice)
 	return actual, MediaTaskUsage{
 		BillingMode:         AudioBillingModePerSecond,
@@ -1735,10 +1838,17 @@ func (s *YingzoPricingService) SettleAudioActualCost(
 	}
 }
 
-// BuildAudioPricingSummary 生成供客户端模型列表展示的人民币音频按秒两档计费摘要。
+// BuildAudioPricingSummary 生成供客户端模型列表展示的人民币音频计费摘要（按次或按秒两档）。
 func (s *YingzoPricingService) BuildAudioPricingSummary(ctx context.Context, tier, modelID string) string {
 	cfg := s.GetConfig(ctx)
 	p := s.resolveAudioModelPrice(cfg, tier, modelID)
+	if resolveYingzoAudioBillingMode(modelID, p) == AudioBillingModePerRequest {
+		unitPrice := 0.0
+		if p.PricePerRequest != nil {
+			unitPrice = *p.PricePerRequest
+		}
+		return fmt.Sprintf("¥%.2f/次", unitPrice)
+	}
 	if math.Abs(p.NoVideo-p.WithVideo) < 0.0001 {
 		return fmt.Sprintf("¥%.2f/秒", p.NoVideo)
 	}
@@ -2117,12 +2227,24 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 
 	// 3) 聚合音频模型列表
 	audioSeen := make(map[string]YingzoAdminAudioModelItem)
-	addAudio := func(id, label string, scenarios []string, voiceCount int, supportsVoiceDesign bool) {
+	addAudio := func(id, label, billingMode string, scenarios []string, voiceCount int, supportsVoiceDesign, supportsMusicGeneration bool) {
 		key := canonicalYingzoAudioModelKey(id)
 		if key == "" {
 			return
 		}
+		if billingMode == "" {
+			if spec, ok := GetBuiltinAudioModelSpec(key); ok && spec.BillingMode != "" {
+				billingMode = spec.BillingMode
+			} else if p, ok := cfg.Tiers[YingzoTierDefault].Audios[key]; ok && p.PricePerRequest != nil {
+				billingMode = AudioBillingModePerRequest
+			} else {
+				billingMode = AudioBillingModePerSecond
+			}
+		}
 		if existing, dup := audioSeen[key]; dup {
+			if existing.BillingMode == "" && billingMode != "" {
+				existing.BillingMode = billingMode
+			}
 			if len(existing.Scenarios) == 0 && len(scenarios) > 0 {
 				existing.Scenarios = copyVideoStrings(scenarios)
 			}
@@ -2132,6 +2254,9 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 			if supportsVoiceDesign {
 				existing.SupportsVoiceDesign = true
 			}
+			if supportsMusicGeneration {
+				existing.SupportsMusicGeneration = true
+			}
 			audioSeen[key] = existing
 			return
 		}
@@ -2139,30 +2264,40 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 			label = lookupFriendlyModelLabel(key)
 		}
 		audioSeen[key] = YingzoAdminAudioModelItem{
-			ID:                  key,
-			Label:               label,
-			Scenarios:           copyVideoStrings(scenarios),
-			VoiceCount:          voiceCount,
-			SupportsVoiceDesign: supportsVoiceDesign,
+			ID:                      key,
+			Label:                   label,
+			BillingMode:             billingMode,
+			Scenarios:               copyVideoStrings(scenarios),
+			VoiceCount:              voiceCount,
+			SupportsVoiceDesign:     supportsVoiceDesign,
+			SupportsMusicGeneration: supportsMusicGeneration,
 		}
 	}
 	for _, spec := range ListBuiltinAudioModelSpecs() {
-		addAudio(spec.ID, spec.Label, spec.Scenarios, len(spec.Voices), spec.SupportsVoiceDesign)
+		addAudio(spec.ID, spec.Label, spec.BillingMode, spec.Scenarios, len(spec.Voices), spec.SupportsVoiceDesign, spec.SupportsMusicGeneration)
 	}
 	if s.mediaAccountSvc != nil {
 		if activeAuds, err := s.mediaAccountSvc.ListActiveCatalogAudioModels(ctx); err == nil {
 			for _, am := range activeAuds {
-				addAudio(am.ID, am.Label, am.Scenarios, len(am.Voices), am.SupportsVoiceDesign)
+				bm := ""
+				if am.SupportsMusicGeneration {
+					bm = AudioBillingModePerRequest
+				}
+				addAudio(am.ID, am.Label, bm, am.Scenarios, len(am.Voices), am.SupportsVoiceDesign, am.SupportsMusicGeneration)
 			}
 		}
 	}
 	for _, tier := range orderedYingzoTiers {
-		for m := range cfg.Tiers[tier].Audios {
-			addAudio(m, lookupFriendlyModelLabel(m), nil, 0, false)
+		for m, aud := range cfg.Tiers[tier].Audios {
+			bm := ""
+			if aud.PricePerRequest != nil {
+				bm = AudioBillingModePerRequest
+			}
+			addAudio(m, lookupFriendlyModelLabel(m), bm, nil, 0, false, IsMusicAudioModel(m))
 		}
 	}
 	for _, m := range cfg.DisabledModels.Audios {
-		addAudio(m, lookupFriendlyModelLabel(m), nil, 0, false)
+		addAudio(m, lookupFriendlyModelLabel(m), "", nil, 0, false, IsMusicAudioModel(m))
 	}
 
 	llmList := make([]YingzoAdminLLMModelItem, 0, len(llmSeen))

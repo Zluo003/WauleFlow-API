@@ -402,6 +402,10 @@ func lookupFriendlyModelLabel(modelID string) string {
 		return "Midjourney V9"
 	case lower == "seed-audio-1.5" || lower == "seed-audio-1-5" || lower == "doubao-seed-audio-1.5":
 		return "Seed Audio 1.5"
+	case lower == "suno-v6" || lower == "suno_v6":
+		return "Suno V6"
+	case lower == "suno-v6.1" || lower == "suno-v6-1" || lower == "suno_v6_1":
+		return "Suno V6.1"
 	case lower == "happywan" || lower == "happy-wan":
 		return "HappyWan"
 	case lower == "happywan-prime" || lower == "happy-wan-prime" || lower == "happywan_prime":

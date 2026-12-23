@@ -55,6 +55,7 @@ func TestEveryGatewayPOSTRouteIsClassifiedForPromptAuditCoverage(t *testing.T) {
 		"/media/tasks":              {"media_gateway_handler.go"},
 		"/audio/speech":             {"media_gateway_handler.go"},
 		"/audio/generations":        {"media_gateway_handler.go"},
+		"/audio/tasks":              {"media_gateway_handler.go"},
 	}
 	excluded := map[string]string{
 		"/messages/count_tokens":        "tokenization only; it does not execute a model request",

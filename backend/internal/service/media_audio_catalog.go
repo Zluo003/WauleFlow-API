@@ -8,8 +8,13 @@ import (
 )
 
 const (
-	AudioModelSeedAudio15     = "seed-audio-1.5"
-	AudioBillingModePerSecond = "per_second"
+	AudioModelSeedAudio15      = "seed-audio-1.5"
+	AudioModelSunoV6           = "suno-v6"
+	AudioModelSunoV61          = "suno-v6.1"
+	AudioFamilySeedAudio       = "seed-audio"
+	AudioFamilySuno            = "suno"
+	AudioBillingModePerSecond  = "per_second"
+	AudioBillingModePerRequest = "per_request"
 
 	AudioScenarioTextReading = "text-reading"
 	AudioScenarioOmniDubbing = "omni-dubbing"
@@ -22,6 +27,17 @@ const (
 
 	SeedAudio15DefaultNoVideoPrice   = 0.05
 	SeedAudio15DefaultWithVideoPrice = 0.10
+
+	SunoMusicPromptMaxChars       = 3000
+	SunoMusicLyricsMaxChars       = 5000
+	SunoMusicStyleMaxChars        = 1000
+	SunoMusicTitleMaxChars        = 80
+	SunoMusicNegativeTagsMaxChars = 1000
+	SunoMusicMinDurationSeconds   = 10
+	SunoMusicMaxDurationSeconds   = 360
+
+	SunoV6DefaultPricePerRequest  = 0.80
+	SunoV61DefaultPricePerRequest = 1.00
 )
 
 // AudioAdapterCatalogItem 描述 Admin 端可选音频上游适配器元数据。
@@ -37,45 +53,50 @@ type AudioAdapterCatalogItem struct {
 
 // AudioAdminModelCatalogItem 描述 Admin 端展示的内置音频逻辑模型规格摘要。
 type AudioAdminModelCatalogItem struct {
-	ID                  string   `json:"id"`
-	Label               string   `json:"label"`
-	Modality            string   `json:"modality"`
-	Family              string   `json:"family"`
-	BillingMode         string   `json:"billing_mode"`
-	Currency            string   `json:"currency"`
-	Resolutions         []string `json:"resolutions"`
-	Ratios              []string `json:"ratios"`
-	Scenarios           []string `json:"scenarios"`
-	SupportsVoiceDesign bool     `json:"supports_voice_design"`
-	VoiceCount          int      `json:"voice_count"`
-	MaxRefImages        int      `json:"max_ref_images"`
-	MaxRefAudios        int      `json:"max_ref_audios"`
-	MaxRefVideos        int      `json:"max_ref_videos"`
-	PricingSummary      string   `json:"pricing_summary"`
-	SupportedAdapters   []string `json:"supported_adapters"`
+	ID                      string                  `json:"id"`
+	Label                   string                  `json:"label"`
+	Modality                string                  `json:"modality"`
+	Family                  string                  `json:"family"`
+	BillingMode             string                  `json:"billing_mode"`
+	Currency                string                  `json:"currency"`
+	Resolutions             []string                `json:"resolutions"`
+	Ratios                  []string                `json:"ratios"`
+	Scenarios               []string                `json:"scenarios,omitempty"`
+	SupportsVoiceDesign     bool                    `json:"supports_voice_design,omitempty"`
+	SupportsMusicGeneration bool                    `json:"supports_music_generation,omitempty"`
+	MusicLimits             *CatalogAudioMusicLimit `json:"music_limits,omitempty"`
+	VoiceCount              int                     `json:"voice_count,omitempty"`
+	MaxRefImages            int                     `json:"max_ref_images,omitempty"`
+	MaxRefAudios            int                     `json:"max_ref_audios,omitempty"`
+	MaxRefVideos            int                     `json:"max_ref_videos,omitempty"`
+	PricingSummary          string                  `json:"pricing_summary"`
+	SupportedAdapters       []string                `json:"supported_adapters"`
 }
 
-// BuiltinAudioModelSpec 描述内置标准音频逻辑模型的完整规格、约束、音色表与按秒分档定价。
+// BuiltinAudioModelSpec 描述内置标准音频逻辑模型的完整规格、约束、音色表与定价（支持按秒与按次两种口径）。
 type BuiltinAudioModelSpec struct {
-	ID                  string
-	Label               string
-	Family              string
-	Description         string
-	BillingMode         string
-	Currency            string
-	Scenarios           []string
-	DefaultScenario     string
-	SupportsVoiceDesign bool
-	TextReadingMaxChars int
-	OmniDubbingMaxChars int
-	MaxRefImages        int
-	MaxRefAudios        int
-	MaxRefVideos        int
-	NoVideoPrice        float64
-	WithVideoPrice      float64
-	PricingSummary      string
-	SupportedAdapters   []string
-	Voices              []CatalogAudioVoice
+	ID                      string
+	Label                   string
+	Family                  string
+	Description             string
+	BillingMode             string
+	Currency                string
+	Scenarios               []string
+	DefaultScenario         string
+	SupportsVoiceDesign     bool
+	SupportsMusicGeneration bool
+	MusicLimits             *CatalogAudioMusicLimit
+	TextReadingMaxChars     int
+	OmniDubbingMaxChars     int
+	MaxRefImages            int
+	MaxRefAudios            int
+	MaxRefVideos            int
+	NoVideoPrice            float64
+	WithVideoPrice          float64
+	PricePerRequest         float64
+	PricingSummary          string
+	SupportedAdapters       []string
+	Voices                  []CatalogAudioVoice
 }
 
 var (
@@ -234,6 +255,16 @@ var (
 		return m
 	}()
 
+	defaultSunoMusicLimits = CatalogAudioMusicLimit{
+		PromptMaxChars:       SunoMusicPromptMaxChars,
+		LyricsMaxChars:       SunoMusicLyricsMaxChars,
+		StyleMaxChars:        SunoMusicStyleMaxChars,
+		TitleMaxChars:        SunoMusicTitleMaxChars,
+		NegativeTagsMaxChars: SunoMusicNegativeTagsMaxChars,
+		MinDurationSeconds:   SunoMusicMinDurationSeconds,
+		MaxDurationSeconds:   SunoMusicMaxDurationSeconds,
+	}
+
 	builtinAudioAdapters = []AudioAdapterCatalogItem{
 		{
 			Type:              VideoAdapterMaiToken,
@@ -244,13 +275,22 @@ var (
 			DefaultModels:     []string{AudioModelSeedAudio15},
 			RecommendedModels: []string{AudioModelSeedAudio15},
 		},
+		{
+			Type:              AudioAdapterAPIMart,
+			Modality:          MediaModalityAudio,
+			Name:              "APIMart",
+			Description:       "APIMart 官方 Suno V6 / V6.1 音乐生成协议（/v1/music/generations），支持灵感模式纯音乐/歌曲及自定义歌词与风格词生成歌曲，按次结算",
+			DefaultBaseURL:    "https://api.apimart.ai",
+			DefaultModels:     []string{AudioModelSunoV6, AudioModelSunoV61},
+			RecommendedModels: []string{AudioModelSunoV6, AudioModelSunoV61},
+		},
 	}
 
 	builtinAudioModelSpecs = []BuiltinAudioModelSpec{
 		{
 			ID:                  AudioModelSeedAudio15,
 			Label:               "Seed Audio 1.5",
-			Family:              "seed-audio",
+			Family:              AudioFamilySeedAudio,
 			Description:         "高自然度语音生成与多模态配音模型，支持文本朗读（text-reading）、音色设计与多模态配音（omni-dubbing），内置 143 个官方音色，按实际输出整秒精准结算",
 			BillingMode:         AudioBillingModePerSecond,
 			Currency:            "CNY",
@@ -267,6 +307,32 @@ var (
 			PricingSummary:      fmt.Sprintf("无参考视频: ¥%.2f/秒 · 含参考视频: ¥%.2f/秒", SeedAudio15DefaultNoVideoPrice, SeedAudio15DefaultWithVideoPrice),
 			SupportedAdapters:   []string{VideoAdapterMaiToken},
 			Voices:              seedAudio15Voices,
+		},
+		{
+			ID:                      AudioModelSunoV6,
+			Label:                   "Suno V6",
+			Family:                  AudioFamilySuno,
+			Description:             "AI 音乐与歌曲创作模型，支持灵感模式纯音乐/歌曲生成以及自定义歌词与风格词作曲，按次计费",
+			BillingMode:             AudioBillingModePerRequest,
+			Currency:                "CNY",
+			SupportsMusicGeneration: true,
+			MusicLimits:             cloneAudioMusicLimit(&defaultSunoMusicLimits),
+			PricePerRequest:         SunoV6DefaultPricePerRequest,
+			PricingSummary:          fmt.Sprintf("¥%.2f/次", SunoV6DefaultPricePerRequest),
+			SupportedAdapters:       []string{AudioAdapterAPIMart},
+		},
+		{
+			ID:                      AudioModelSunoV61,
+			Label:                   "Suno V6.1",
+			Family:                  AudioFamilySuno,
+			Description:             "新一代高表现力 AI 音乐与歌曲创作模型，支持灵感模式纯音乐/歌曲生成以及自定义歌词与风格词作曲，按次计费",
+			BillingMode:             AudioBillingModePerRequest,
+			Currency:                "CNY",
+			SupportsMusicGeneration: true,
+			MusicLimits:             cloneAudioMusicLimit(&defaultSunoMusicLimits),
+			PricePerRequest:         SunoV61DefaultPricePerRequest,
+			PricingSummary:          fmt.Sprintf("¥%.2f/次", SunoV61DefaultPricePerRequest),
+			SupportedAdapters:       []string{AudioAdapterAPIMart},
 		},
 	}
 
@@ -313,6 +379,10 @@ func GetBuiltinAudioModelSpec(modelID string) (BuiltinAudioModelSpec, bool) {
 	switch normalized {
 	case "seed-audio-1-5", "seed_audio_1_5", "doubao-seed-audio-1.5", "doubao-seed-audio-1-5":
 		normalized = AudioModelSeedAudio15
+	case "suno_v6":
+		normalized = AudioModelSunoV6
+	case "suno-v6-1", "suno_v6_1":
+		normalized = AudioModelSunoV61
 	}
 	spec, ok := builtinAudioModelMap[normalized]
 	return spec, ok
@@ -322,6 +392,54 @@ func GetBuiltinAudioModelSpec(modelID string) (BuiltinAudioModelSpec, bool) {
 func IsBuiltinAudioModel(modelID string) bool {
 	_, ok := GetBuiltinAudioModelSpec(modelID)
 	return ok
+}
+
+// IsMusicAudioModel 判断逻辑模型是否属于音乐生成模型家族（如 Suno V6 / V6.1）。
+func IsMusicAudioModel(modelID string) bool {
+	spec, ok := GetBuiltinAudioModelSpec(modelID)
+	return ok && (spec.SupportsMusicGeneration || spec.Family == AudioFamilySuno)
+}
+
+// IsAudioPerRequestModel 判断内置音频模型是否按次计费。
+func IsAudioPerRequestModel(modelID string) bool {
+	spec, ok := GetBuiltinAudioModelSpec(modelID)
+	return ok && spec.BillingMode == AudioBillingModePerRequest
+}
+
+// ResolveSunoUpstreamVersion 严格白名单解析 Suno 上游 version 字段，仅允许 "v6" 或 "v6.1"，严禁 wild / mini 等未接入版本。
+func ResolveSunoUpstreamVersion(logicalModel, upstreamModel string) (string, error) {
+	candidates := []string{
+		strings.ToLower(strings.TrimSpace(upstreamModel)),
+		strings.ToLower(strings.TrimSpace(logicalModel)),
+	}
+	for idx, raw := range candidates {
+		if raw == "" {
+			continue
+		}
+		// 若管理员在 upstream_model 显式配置了公共模型名 "ai-music" 或旧别名 "suno"，回退按 logicalModel 确定版本
+		if idx == 0 && (raw == "ai-music" || raw == "suno") {
+			continue
+		}
+		switch raw {
+		case "v6", AudioModelSunoV6, "suno_v6":
+			return "v6", nil
+		case "v6.1", AudioModelSunoV61, "suno-v6-1", "suno_v6_1":
+			return "v6.1", nil
+		default:
+			if idx == 0 {
+				return "", fmt.Errorf("unsupported suno upstream version %q; only v6 and v6.1 are allowed", raw)
+			}
+		}
+	}
+	return "", fmt.Errorf("unsupported suno model %q; only suno-v6 and suno-v6.1 are allowed", logicalModel)
+}
+
+func cloneAudioMusicLimit(src *CatalogAudioMusicLimit) *CatalogAudioMusicLimit {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	return &cp
 }
 
 // GetAudioAdapterCatalogItem 按适配器类型返回音频适配器元数据。
@@ -338,29 +456,50 @@ func GetAudioAdminCatalogItems() ([]AudioAdapterCatalogItem, []AudioAdminModelCa
 	models := make([]AudioAdminModelCatalogItem, 0, len(builtinAudioModelSpecs))
 	for _, spec := range builtinAudioModelSpecs {
 		models = append(models, AudioAdminModelCatalogItem{
-			ID:                  spec.ID,
-			Label:               spec.Label,
-			Modality:            MediaModalityAudio,
-			Family:              spec.Family,
-			BillingMode:         spec.BillingMode,
-			Currency:            spec.Currency,
-			Resolutions:         []string{},
-			Ratios:              []string{},
-			Scenarios:           copyVideoStrings(spec.Scenarios),
-			SupportsVoiceDesign: spec.SupportsVoiceDesign,
-			VoiceCount:          len(spec.Voices),
-			MaxRefImages:        spec.MaxRefImages,
-			MaxRefAudios:        spec.MaxRefAudios,
-			MaxRefVideos:        spec.MaxRefVideos,
-			PricingSummary:      spec.PricingSummary,
-			SupportedAdapters:   copyVideoStrings(spec.SupportedAdapters),
+			ID:                      spec.ID,
+			Label:                   spec.Label,
+			Modality:                MediaModalityAudio,
+			Family:                  spec.Family,
+			BillingMode:             spec.BillingMode,
+			Currency:                spec.Currency,
+			Resolutions:             []string{},
+			Ratios:                  []string{},
+			Scenarios:               copyVideoStrings(spec.Scenarios),
+			SupportsVoiceDesign:     spec.SupportsVoiceDesign,
+			SupportsMusicGeneration: spec.SupportsMusicGeneration,
+			MusicLimits:             cloneAudioMusicLimit(spec.MusicLimits),
+			VoiceCount:              len(spec.Voices),
+			MaxRefImages:            spec.MaxRefImages,
+			MaxRefAudios:            spec.MaxRefAudios,
+			MaxRefVideos:            spec.MaxRefVideos,
+			PricingSummary:          spec.PricingSummary,
+			SupportedAdapters:       copyVideoStrings(spec.SupportedAdapters),
 		})
 	}
 	return adapters, models
 }
 
-// BuildCatalogMediaModel 将内置音频模型规格转换为脱敏下游 CatalogMediaModel（含场景约束与全部 143 官方音色）。
+// BuildCatalogMediaModel 将内置音频模型规格转换为脱敏下游 CatalogMediaModel。
+// 语音/配音模型下发场景约束与官方音色；音乐生成模型（Suno）仅下发 supports_music_generation / music_limits，绝不下发配音专属字段。
 func (spec BuiltinAudioModelSpec) BuildCatalogMediaModel() CatalogMediaModel {
+	if spec.SupportsMusicGeneration || spec.Family == AudioFamilySuno {
+		limits := spec.MusicLimits
+		if limits == nil {
+			limits = &defaultSunoMusicLimits
+		}
+		return CatalogMediaModel{
+			ID:                      spec.ID,
+			Label:                   spec.Label,
+			Modality:                MediaModalityAudio,
+			Family:                  spec.Family,
+			SupportsPrice:           true,
+			SupportsMusicGeneration: true,
+			MusicLimits:             cloneAudioMusicLimit(limits),
+			Description:             spec.Description,
+			PricingSummary:          spec.PricingSummary,
+		}
+	}
+
 	voices := make([]any, 0, len(spec.Voices))
 	for _, v := range spec.Voices {
 		voices = append(voices, v)
@@ -392,6 +531,7 @@ func (spec BuiltinAudioModelSpec) BuildCatalogMediaModel() CatalogMediaModel {
 		ID:                  spec.ID,
 		Label:               spec.Label,
 		Modality:            MediaModalityAudio,
+		Family:              spec.Family,
 		SupportsPrice:       true,
 		Mode:                mode,
 		Voices:              voices,
@@ -507,7 +647,33 @@ func resolveAudioTierPrices(spec BuiltinAudioModelSpec, pricingOverride map[stri
 	return noVideo, withVideo
 }
 
-// CalculateBuiltinAudioQuote 计算内置音频模型的预估费用与预冻结额度。
+// resolveAudioPerRequestPrice 解析按次计费音频模型的基准单价（支持 pricing_override 覆盖）。
+func resolveAudioPerRequestPrice(spec BuiltinAudioModelSpec, pricingOverride map[string]any) float64 {
+	price := spec.PricePerRequest
+	if len(pricingOverride) == 0 {
+		return price
+	}
+	candidates := []map[string]any{pricingOverride}
+	if sub, ok := pricingOverride[spec.ID].(map[string]any); ok {
+		candidates = append([]map[string]any{sub}, candidates...)
+	}
+	for _, m := range candidates {
+		if v, ok := toFloat64(m["price_per_request"]); ok && v >= 0 {
+			price = v
+			break
+		}
+		if v, ok := toFloat64(m["per_request"]); ok && v >= 0 {
+			price = v
+			break
+		}
+		if len(candidates) > 1 {
+			break
+		}
+	}
+	return price
+}
+
+// CalculateBuiltinAudioQuote 计算内置音频模型的预估费用与预冻结额度（按模型计费模式自动区分按秒与按次）。
 func CalculateBuiltinAudioQuote(
 	spec BuiltinAudioModelSpec,
 	scenario string,
@@ -520,6 +686,22 @@ func CalculateBuiltinAudioQuote(
 	if rateMultiplier <= 0 {
 		rateMultiplier = 1.0
 	}
+	if spec.BillingMode == AudioBillingModePerRequest {
+		unitPrice := resolveAudioPerRequestPrice(spec, pricingOverride) * rateMultiplier
+		estimated := QuantizeUsageBillingAmount(unitPrice)
+		usage := MediaTaskUsage{
+			BillingMode: AudioBillingModePerRequest,
+			AudioCount:  1,
+			Currency:    spec.Currency,
+		}
+		return &MediaQuoteResponse{
+			Currency:      spec.Currency,
+			EstimatedCost: estimated,
+			HoldAmount:    estimated,
+			PricingRule:   fmt.Sprintf("按次计费：¥%.2f/次", estimated),
+		}, usage
+	}
+
 	noVideoPrice, withVideoPrice := resolveAudioTierPrices(spec, pricingOverride)
 	unitPrice := noVideoPrice * rateMultiplier
 	tierLabel := "无参考视频"
@@ -546,7 +728,7 @@ func CalculateBuiltinAudioQuote(
 	}, usage
 }
 
-// CalculateBuiltinAudioActualCost 任务完成后按实际输出音频向上取整整秒精准核算实付费用（多退少补）。
+// CalculateBuiltinAudioActualCost 任务完成后按模型计费模式结算实付费用（按次模型固定单次价；按秒模型按实际输出向上取整整秒多退少补）。
 func CalculateBuiltinAudioActualCost(
 	spec BuiltinAudioModelSpec,
 	hasRefVideo bool,
@@ -559,12 +741,6 @@ func CalculateBuiltinAudioActualCost(
 	if rateMultiplier <= 0 {
 		rateMultiplier = 1.0
 	}
-	noVideoPrice, withVideoPrice := resolveAudioTierPrices(spec, pricingOverride)
-	unitPrice := noVideoPrice * rateMultiplier
-	if hasRefVideo {
-		unitPrice = withVideoPrice * rateMultiplier
-	}
-	billingSec := ResolveAudioBillingSeconds(outputDuration, upstreamUsage, fallbackSeconds)
 	rawOutputDur := outputDuration
 	audioCount := 1
 	if upstreamUsage != nil {
@@ -575,6 +751,23 @@ func CalculateBuiltinAudioActualCost(
 			audioCount = upstreamUsage.AudioCount
 		}
 	}
+	if spec.BillingMode == AudioBillingModePerRequest {
+		unitPrice := resolveAudioPerRequestPrice(spec, pricingOverride) * rateMultiplier
+		actual := QuantizeUsageBillingAmount(unitPrice)
+		return actual, MediaTaskUsage{
+			BillingMode:         AudioBillingModePerRequest,
+			OutputAudioDuration: math.Round(rawOutputDur*100) / 100,
+			AudioCount:          audioCount,
+			Currency:            spec.Currency,
+		}
+	}
+
+	noVideoPrice, withVideoPrice := resolveAudioTierPrices(spec, pricingOverride)
+	unitPrice := noVideoPrice * rateMultiplier
+	if hasRefVideo {
+		unitPrice = withVideoPrice * rateMultiplier
+	}
+	billingSec := ResolveAudioBillingSeconds(outputDuration, upstreamUsage, fallbackSeconds)
 	actual := QuantizeUsageBillingAmount(float64(billingSec) * unitPrice)
 	return actual, MediaTaskUsage{
 		BillingMode:         spec.BillingMode,
