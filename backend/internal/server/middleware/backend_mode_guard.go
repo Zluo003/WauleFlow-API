@@ -32,8 +32,12 @@ func backendModeAllowsAuthPath(path string) bool {
 	for _, suffix := range []string{
 		"/auth/login",
 		"/auth/login/2fa",
+		"/auth/admin/login",
+		"/auth/admin/login/2fa",
 		"/auth/passkey/login/begin",
 		"/auth/passkey/login/finish",
+		"/auth/admin/passkey/login/begin",
+		"/auth/admin/passkey/login/finish",
 		"/auth/logout",
 		"/auth/refresh",
 	} {

@@ -85,8 +85,9 @@ type AuthService struct {
 	promoService          *PromoService
 	affiliateService      *AffiliateService
 	defaultSubAssigner    DefaultSubscriptionAssigner
-	userPlatformQuotaRepo UserPlatformQuotaRepository
-	mcpGrantRevoker       MCPGrantRevoker
+	userPlatformQuotaRepo  UserPlatformQuotaRepository
+	mcpGrantRevoker        MCPGrantRevoker
+	clientAttestationCache ClientAttestationCache
 }
 
 type CaptchaProof struct {
@@ -160,6 +161,13 @@ func (s *AuthService) SetAliyunCaptchaService(aliyunCaptchaService *AliyunCaptch
 	s.aliyunCaptchaService = aliyunCaptchaService
 }
 
+func (s *AuthService) SetClientAttestationCache(cache ClientAttestationCache) {
+	if s == nil {
+		return
+	}
+	s.clientAttestationCache = cache
+}
+
 func (s *AuthService) SetMCPGrantRevoker(revoker MCPGrantRevoker) {
 	s.mcpGrantRevoker = revoker
 }
@@ -229,6 +237,10 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
 		return "", nil, err
 	}
+	clientIdentity, _ := VerifiedClientIdentityFromContext(ctx)
+	if clientIdentity != nil && s.settingService != nil && s.settingService.IsRegistrationDeviceBlacklisted(ctx, clientIdentity.DeviceID) {
+		return "", nil, ErrDeviceBlocked
+	}
 
 	// 密码哈希
 	hashedPassword, err := s.HashPassword(password)
@@ -255,13 +267,17 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 		Status:       StatusActive,
 	}
 
-	if err := s.createUserAndClaimInvitation(ctx, user, invitationRedeemCode); err != nil {
+	if err := s.createUserAndClaimInvitationWithDeviceGuard(ctx, user, &grantPlan, invitationRedeemCode, clientIdentity); err != nil {
 		// 优先检查邮箱冲突错误（竞态条件下可能发生）
 		switch {
 		case errors.Is(err, ErrEmailExists):
 			return "", nil, ErrEmailExists
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
 			return "", nil, ErrEmailDomainRegistrationLimit
+		case errors.Is(err, ErrDeviceBlocked):
+			return "", nil, ErrDeviceBlocked
+		case errors.Is(err, ErrDeviceRegistrationDailyLimit):
+			return "", nil, ErrDeviceRegistrationDailyLimit
 		case errors.Is(err, ErrInvitationCodeInvalid):
 			return "", nil, ErrInvitationCodeInvalid
 		default:
@@ -336,6 +352,9 @@ func (s *AuthService) SendVerifyCode(ctx context.Context, email string, locale .
 	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
 		return err
 	}
+	if err := s.validateRegistrationDeviceForVerifyCode(ctx); err != nil {
+		return err
+	}
 
 	// 发送验证码
 	if s.emailService == nil {
@@ -375,6 +394,9 @@ func (s *AuthService) SendVerifyCodeAsync(ctx context.Context, email string, loc
 		return nil, ErrEmailExists
 	}
 	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
+		return nil, err
+	}
+	if err := s.validateRegistrationDeviceForVerifyCode(ctx); err != nil {
 		return nil, err
 	}
 
@@ -1356,16 +1378,109 @@ func (s *AuthService) createUserWithRegistrationEmailGuard(ctx context.Context, 
 // 无邀请码时保持原单次创建路径（不开事务）；entClient 缺失的异常配置下退化为顺序执行，
 // 并发正确性仍由 Use 的条件更新兜底（可能产生孤儿用户，但不会放行第二个注册）。
 func (s *AuthService) createUserAndClaimInvitation(ctx context.Context, user *User, invitation *RedeemCode) error {
+	return s.createUserAndClaimInvitationWithDeviceGuard(ctx, user, nil, invitation, nil)
+}
+
+func (s *AuthService) validateRegistrationDeviceForVerifyCode(ctx context.Context) error {
+	identity, ok := VerifiedClientIdentityFromContext(ctx)
+	if !ok || identity == nil || identity.DeviceID == "" || s.settingService == nil {
+		return nil
+	}
+	if s.settingService.IsRegistrationDeviceBlacklisted(ctx, identity.DeviceID) {
+		return ErrDeviceBlocked
+	}
+	dailyLimit := s.settingService.GetRegistrationDeviceDailyLimit(ctx)
+	if dailyLimit > 0 {
+		if deviceRepo, ok := s.userRepo.(RegistrationDeviceRepository); ok {
+			recentCount, err := deviceRepo.CountRecentRegistrationsByDevice(ctx, identity.DeviceID, time.Now().Add(-24*time.Hour))
+			if err != nil {
+				logger.LegacyPrintf("service.auth", "[Auth] Failed to check 24h device registrations before verify code: %v", err)
+				return ErrServiceUnavailable
+			}
+			if recentCount >= dailyLimit {
+				return ErrDeviceRegistrationDailyLimit
+			}
+		}
+	}
+	codeDailyLimit := s.settingService.GetRegistrationDeviceVerifyCodeDailyLimit(ctx)
+	if codeDailyLimit > 0 {
+		if err := CheckAndRecordDeviceVerifyCodeQuota(ctx, s.clientAttestationCache, identity.DeviceID, codeDailyLimit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *AuthService) createUserAndClaimInvitationWithDeviceGuard(
+	ctx context.Context,
+	user *User,
+	grantPlan *signupGrantPlan,
+	invitation *RedeemCode,
+	clientIdentity *VerifiedClientIdentity,
+) error {
+	hasDevice := clientIdentity != nil && clientIdentity.DeviceID != ""
+	deviceRepo, hasDeviceRepo := s.userRepo.(RegistrationDeviceRepository)
+
 	commitUser := func(execCtx context.Context) error {
+		grantedBonus := false
+		if hasDevice && hasDeviceRepo {
+			releaseDeviceLock, err := deviceRepo.LockRegistrationDeviceInTx(execCtx, clientIdentity.DeviceID)
+			if err != nil {
+				return err
+			}
+			defer releaseDeviceLock()
+
+			if s.settingService != nil && s.settingService.IsRegistrationDeviceBlacklisted(execCtx, clientIdentity.DeviceID) {
+				return ErrDeviceBlocked
+			}
+
+			dailyLimit := DefaultRegistrationDeviceDailyLimit
+			firstGrantOnly := true
+			if s.settingService != nil {
+				dailyLimit = s.settingService.GetRegistrationDeviceDailyLimit(execCtx)
+				firstGrantOnly = s.settingService.IsRegistrationDeviceFirstGrantOnly(execCtx)
+			}
+
+			if dailyLimit > 0 {
+				recentCount, err := deviceRepo.CountRecentRegistrationsByDevice(execCtx, clientIdentity.DeviceID, time.Now().Add(-24*time.Hour))
+				if err != nil {
+					return err
+				}
+				if recentCount >= dailyLimit {
+					return ErrDeviceRegistrationDailyLimit
+				}
+			}
+
+			if firstGrantOnly {
+				totalCount, err := deviceRepo.CountTotalRegistrationsByDevice(execCtx, clientIdentity.DeviceID)
+				if err != nil {
+					return err
+				}
+				if totalCount > 0 {
+					// 同设备第 2 个及以后账号：允许正常注册，但不发放首号免费赠金与赠送订阅。
+					user.Balance = 0
+					if grantPlan != nil {
+						grantPlan.Balance = 0
+						grantPlan.Subscriptions = nil
+					}
+				}
+			}
+			grantedBonus = user.Balance > 0 || (grantPlan != nil && len(grantPlan.Subscriptions) > 0)
+		}
+
 		if err := s.createUserWithRegistrationEmailGuard(execCtx, user); err != nil {
 			return err
+		}
+		if hasDevice && hasDeviceRepo {
+			if err := deviceRepo.RecordRegistrationDevice(execCtx, clientIdentity.DeviceID, user.ID, user.Email, clientIdentity.ClientVersion, grantedBonus); err != nil {
+				return err
+			}
 		}
 		if invitation == nil {
 			return nil
 		}
 		// createUserWithRegistrationEmailGuard 会回填 user.ID（applyUserEntityToService），
-		// 直接以其原子占用邀请码；占用失败即整体回滚（含用户创建，见 user_repo.create
-		// 对外部事务的复用）。
+		// 直接以其原子占用邀请码；占用失败即整体回滚（含用户创建与设备登记）。
 		if err := s.redeemRepo.Use(execCtx, invitation.ID, user.ID); err != nil {
 			// 并发下唯一的合法失败路径：另一个注册已占用该码
 			logger.LegacyPrintf("service.auth",
@@ -1376,10 +1491,8 @@ func (s *AuthService) createUserAndClaimInvitation(ctx context.Context, user *Us
 		return nil
 	}
 
-	if invitation == nil {
-		return commitUser(ctx)
-	}
-	if s.entClient == nil {
+	needTx := invitation != nil || (hasDevice && hasDeviceRepo)
+	if !needTx || s.entClient == nil {
 		return commitUser(ctx)
 	}
 

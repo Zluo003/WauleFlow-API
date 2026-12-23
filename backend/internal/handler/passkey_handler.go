@@ -101,6 +101,15 @@ func (h *PasskeyHandler) BeginLogin(c *gin.Context) {
 // already supplies phishing-resistant multi-factor authentication and does not
 // enter the separate TOTP challenge flow.
 func (h *PasskeyHandler) FinishLogin(c *gin.Context) {
+	h.finishLogin(c, false)
+}
+
+// AdminFinishLogin 仅供管理后台 Passkey 登录使用，强制校验管理员角色。
+func (h *PasskeyHandler) AdminFinishLogin(c *gin.Context) {
+	h.finishLogin(c, true)
+}
+
+func (h *PasskeyHandler) finishLogin(c *gin.Context, adminOnly bool) {
 	if !h.requirePasskeysEnabled(c) {
 		return
 	}
@@ -112,6 +121,10 @@ func (h *PasskeyHandler) FinishLogin(c *gin.Context) {
 	user, err := h.passkeys.FinishLogin(c.Request.Context(), req.SessionToken, credentialRequest)
 	if err != nil {
 		response.ErrorFrom(c, err)
+		return
+	}
+	if adminOnly && !user.IsAdmin() {
+		response.ErrorFrom(c, infraerrors.Forbidden("ADMIN_LOGIN_REQUIRED", "仅限管理员账号登录管理后台"))
 		return
 	}
 	if err = h.ensureBackendModeAllowsUser(c.Request.Context(), user); err != nil {

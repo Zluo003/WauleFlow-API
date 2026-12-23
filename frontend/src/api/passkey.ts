@@ -107,15 +107,15 @@ function serializeAssertionCredential(credential: PublicKeyCredential): Record<s
 async function login(proof?: ActionCaptchaRequestProof): Promise<AuthResponse> {
   requirePasskeySupport()
   const { data: begin } = proof
-    ? await apiClient.post<CeremonyOptionsResponse>('/auth/passkey/login/begin', proof)
-    : await apiClient.post<CeremonyOptionsResponse>('/auth/passkey/login/begin')
+    ? await apiClient.post<CeremonyOptionsResponse>('/auth/admin/passkey/login/begin', proof)
+    : await apiClient.post<CeremonyOptionsResponse>('/auth/admin/passkey/login/begin')
   const credential = await navigator.credentials.get({
     publicKey: requestOptionsFromJSON(begin.options.publicKey)
   })
   if (!(credential instanceof PublicKeyCredential)) {
     throw new Error('Passkey sign-in was cancelled')
   }
-  const { data } = await apiClient.post<AuthResponse>('/auth/passkey/login/finish', {
+  const { data } = await apiClient.post<AuthResponse>('/auth/admin/passkey/login/finish', {
     session_token: begin.session_token,
     credential: serializeAssertionCredential(credential)
   })

@@ -14,8 +14,15 @@ func firstNonEmpty(values ...string) string {
 type SystemSettings struct {
 	RegistrationEnabled                 bool
 	EmailVerifyEnabled                  bool
-	RegistrationEmailSuffixWhitelist    []string
-	RegistrationEmailDomainQuotaEnabled bool // 白名单非空时放行非白名单域名限量注册（默认关闭）
+	RegistrationEmailSuffixWhitelist          []string
+	RegistrationEmailDomainQuotaEnabled       bool // 白名单非空时放行非白名单域名限量注册（默认关闭）
+	ClientAuthRequireForRegister              bool
+	ClientAuthRequireForLoginReset            bool
+	ClientAuthMinVersion                      string
+	RegistrationDeviceDailyLimit              int
+	RegistrationDeviceVerifyCodeDailyLimit    int
+	RegistrationDeviceFirstGrantOnly          bool
+	RegistrationDeviceBlacklist               []string
 	PromoCodeEnabled                    bool
 	PasswordResetEnabled                bool
 	FrontendURL                         string

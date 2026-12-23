@@ -97,12 +97,12 @@ describe('passkey api', () => {
 
     await passkeyAPI.login()
 
-    expect(post).toHaveBeenNthCalledWith(1, '/auth/passkey/login/begin')
+    expect(post).toHaveBeenNthCalledWith(1, '/auth/admin/passkey/login/begin')
     const request = credentialGet.mock.calls[0][0] as CredentialRequestOptions
     expect(Array.from(new Uint8Array(request.publicKey!.challenge))).toEqual([1, 2, 3])
     expect(request.publicKey!.userVerification).toBe('required')
 
-    expect(post).toHaveBeenNthCalledWith(2, '/auth/passkey/login/finish', {
+    expect(post).toHaveBeenNthCalledWith(2, '/auth/admin/passkey/login/finish', {
       session_token: 'one-time-session',
       credential: {
         id: 'credential-id',
@@ -142,7 +142,7 @@ describe('passkey api', () => {
       tencent_captcha_randstr: '@rand-value'
     })
 
-    expect(post).toHaveBeenNthCalledWith(1, '/auth/passkey/login/begin', {
+    expect(post).toHaveBeenNthCalledWith(1, '/auth/admin/passkey/login/begin', {
       tencent_captcha_ticket: 'ticket-value',
       tencent_captcha_randstr: '@rand-value'
     })

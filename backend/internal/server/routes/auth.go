@@ -24,6 +24,13 @@ func RegisterAuthRoutes(
 ) {
 	// 创建速率限制器
 	rateLimiter := middleware.NewRateLimiter(redisClient)
+	attestationCache := service.NewRedisClientAttestationCache(redisClient)
+	if h != nil && h.Auth != nil {
+		h.Auth.SetClientAttestationCache(attestationCache)
+	}
+	clientRegisterGuard := servermiddleware.ClientAuthGuard(settingService, attestationCache, servermiddleware.ClientAuthScopeRegister)
+	clientLoginResetGuard := servermiddleware.ClientAuthGuard(settingService, attestationCache, servermiddleware.ClientAuthScopeLoginReset)
+	clientVerifyCodeGuard := servermiddleware.ClientAuthGuard(settingService, attestationCache, servermiddleware.ClientAuthScopeDynamicVerifyCode)
 
 	// 公开接口
 	auth := v1.Group("/auth")
@@ -31,25 +38,44 @@ func RegisterAuthRoutes(
 	// 认证事件（登录/注册/2FA/token 刷新失败）入审计
 	auth.Use(gin.HandlerFunc(auditLog))
 	{
-		// 注册/登录/2FA/验证码发送均属于高风险入口，增加服务端兜底限流（Redis 故障时 fail-close）
-		auth.POST("/register", rateLimiter.LimitWithOptions("auth-register", 5, time.Minute, middleware.RateLimitOptions{
+		// 官方 WauleFlow 客户端动态挑战签发接口
+		auth.POST("/client-challenge", rateLimiter.LimitWithOptions("auth-client-challenge", 60, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
-		}), h.Auth.Register)
-		auth.POST("/login", rateLimiter.LimitWithOptions("auth-login", 20, time.Minute, middleware.RateLimitOptions{
+		}), h.Auth.ClientChallenge)
+
+		// 管理后台专用管理员登录接口（仅允许管理员账号通过，不要求桌面客户端签名）
+		auth.POST("/admin/login", rateLimiter.LimitWithOptions("auth-admin-login", 20, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
-		}), h.Auth.Login)
-		auth.POST("/login/2fa", rateLimiter.LimitWithOptions("auth-login-2fa", 20, time.Minute, middleware.RateLimitOptions{
+		}), h.Auth.AdminLogin)
+		auth.POST("/admin/login/2fa", rateLimiter.LimitWithOptions("auth-admin-login-2fa", 20, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
-		}), h.Auth.Login2FA)
-		auth.POST("/passkey/login/begin", rateLimiter.LimitWithOptions("passkey-login-begin", 20, time.Minute, middleware.RateLimitOptions{
+		}), h.Auth.AdminLogin2FA)
+		auth.POST("/admin/passkey/login/begin", rateLimiter.LimitWithOptions("passkey-admin-login-begin", 20, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
 		}), h.Passkey.BeginLogin)
+		auth.POST("/admin/passkey/login/finish", rateLimiter.LimitWithOptions("passkey-admin-login-finish", 20, time.Minute, middleware.RateLimitOptions{
+			FailureMode: middleware.RateLimitFailClose,
+		}), h.Passkey.AdminFinishLogin)
+
+		// 注册/登录/2FA/验证码发送均属于高风险入口，增加服务端兜底限流（Redis 故障时 fail-close）与官方客户端动态签名校验
+		auth.POST("/register", rateLimiter.LimitWithOptions("auth-register", 5, time.Minute, middleware.RateLimitOptions{
+			FailureMode: middleware.RateLimitFailClose,
+		}), clientRegisterGuard, h.Auth.Register)
+		auth.POST("/login", rateLimiter.LimitWithOptions("auth-login", 20, time.Minute, middleware.RateLimitOptions{
+			FailureMode: middleware.RateLimitFailClose,
+		}), clientLoginResetGuard, h.Auth.Login)
+		auth.POST("/login/2fa", rateLimiter.LimitWithOptions("auth-login-2fa", 20, time.Minute, middleware.RateLimitOptions{
+			FailureMode: middleware.RateLimitFailClose,
+		}), clientLoginResetGuard, h.Auth.Login2FA)
+		auth.POST("/passkey/login/begin", rateLimiter.LimitWithOptions("passkey-login-begin", 20, time.Minute, middleware.RateLimitOptions{
+			FailureMode: middleware.RateLimitFailClose,
+		}), clientLoginResetGuard, h.Passkey.BeginLogin)
 		auth.POST("/passkey/login/finish", rateLimiter.LimitWithOptions("passkey-login-finish", 20, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
-		}), h.Passkey.FinishLogin)
+		}), clientLoginResetGuard, h.Passkey.FinishLogin)
 		auth.POST("/send-verify-code", rateLimiter.LimitWithOptions("auth-send-verify-code", 5, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
-		}), h.Auth.SendVerifyCode)
+		}), clientVerifyCodeGuard, h.Auth.SendVerifyCode)
 		// Token刷新接口添加速率限制：每分钟最多 30 次（Redis 故障时 fail-close）
 		auth.POST("/refresh", rateLimiter.LimitWithOptions("refresh-token", 30, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
@@ -59,22 +85,22 @@ func RegisterAuthRoutes(
 		// 优惠码验证接口添加速率限制：每分钟最多 10 次（Redis 故障时 fail-close）
 		auth.POST("/validate-promo-code", rateLimiter.LimitWithOptions("validate-promo", 10, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
-		}), h.Auth.ValidatePromoCode)
+		}), clientRegisterGuard, h.Auth.ValidatePromoCode)
 		// 邀请码验证接口添加速率限制：每分钟最多 10 次（Redis 故障时 fail-close）
 		auth.POST("/validate-invitation-code", rateLimiter.LimitWithOptions("validate-invitation", 10, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
-		}), h.Auth.ValidateInvitationCode)
+		}), clientRegisterGuard, h.Auth.ValidateInvitationCode)
 		// 忘记密码接口添加速率限制：每分钟最多 5 次（Redis 故障时 fail-close）
 		auth.POST("/forgot-password", rateLimiter.LimitWithOptions("forgot-password", 5, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
-		}), h.Auth.ForgotPassword)
+		}), clientLoginResetGuard, h.Auth.ForgotPassword)
 		// 重置密码接口添加速率限制：每分钟最多 10 次（Redis 故障时 fail-close）
 		auth.POST("/reset-password", rateLimiter.LimitWithOptions("reset-password", 10, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
-		}), h.Auth.ResetPassword)
+		}), clientLoginResetGuard, h.Auth.ResetPassword)
 		auth.POST("/reset-password-by-code", rateLimiter.LimitWithOptions("reset-password-by-code", 10, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,
-		}), h.Auth.ResetPasswordByCode)
+		}), clientLoginResetGuard, h.Auth.ResetPasswordByCode)
 		auth.GET("/oauth/linuxdo/start", h.Auth.LinuxDoOAuthStart)
 		auth.POST("/oauth/linuxdo/start", rateLimiter.LimitWithOptions("oauth-linuxdo-start", 20, time.Minute, middleware.RateLimitOptions{
 			FailureMode: middleware.RateLimitFailClose,

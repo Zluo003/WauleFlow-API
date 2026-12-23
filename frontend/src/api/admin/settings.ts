@@ -431,6 +431,13 @@ export interface SystemSettings {
   email_verify_enabled: boolean;
   registration_email_suffix_whitelist: string[];
   registration_email_domain_quota_enabled: boolean;
+  client_auth_require_for_register: boolean;
+  client_auth_require_for_login_reset: boolean;
+  client_auth_min_version: string;
+  registration_device_daily_limit: number;
+  registration_device_verify_code_daily_limit: number;
+  registration_device_first_grant_only: boolean;
+  registration_device_blacklist: string[];
   promo_code_enabled: boolean;
   password_reset_enabled: boolean;
   frontend_url: string;
@@ -793,6 +800,13 @@ export interface UpdateSettingsRequest {
   email_verify_enabled?: boolean;
   registration_email_suffix_whitelist?: string[];
   registration_email_domain_quota_enabled?: boolean;
+  client_auth_require_for_register?: boolean;
+  client_auth_require_for_login_reset?: boolean;
+  client_auth_min_version?: string;
+  registration_device_daily_limit?: number;
+  registration_device_verify_code_daily_limit?: number;
+  registration_device_first_grant_only?: boolean;
+  registration_device_blacklist?: string[];
   promo_code_enabled?: boolean;
   password_reset_enabled?: boolean;
   frontend_url?: string;

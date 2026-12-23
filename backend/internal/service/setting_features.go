@@ -54,6 +54,111 @@ func (s *SettingService) GetRegistrationEmailSuffixWhitelist(ctx context.Context
 	return ParseRegistrationEmailSuffixWhitelist(value)
 }
 
+func parseNonNegativeIntWithDefault(raw string, def int) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return def
+	}
+	return n
+}
+
+// IsClientAuthRequireForRegister 检查注册相关接口是否强制要求官方客户端动态签名（默认 true）。
+func (s *SettingService) IsClientAuthRequireForRegister(ctx context.Context) bool {
+	if s == nil || s.settingRepo == nil {
+		return true
+	}
+	value, err := s.settingRepo.GetValue(ctx, SettingKeyClientAuthRequireForRegister)
+	if err != nil || strings.TrimSpace(value) == "" {
+		return true
+	}
+	return value != "false"
+}
+
+// IsClientAuthRequireForLoginReset 检查普通登录与忘记密码是否强制要求官方客户端动态签名（默认 false 过渡兼容存量客户端）。
+func (s *SettingService) IsClientAuthRequireForLoginReset(ctx context.Context) bool {
+	if s == nil || s.settingRepo == nil {
+		return false
+	}
+	value, err := s.settingRepo.GetValue(ctx, SettingKeyClientAuthRequireForLoginReset)
+	if err != nil {
+		return false
+	}
+	return value == "true"
+}
+
+// GetClientAuthMinVersion 获取客户端签名允许的最低版本号（空串表示不限版本）。
+func (s *SettingService) GetClientAuthMinVersion(ctx context.Context) string {
+	if s == nil || s.settingRepo == nil {
+		return ""
+	}
+	value, err := s.settingRepo.GetValue(ctx, SettingKeyClientAuthMinVersion)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(value)
+}
+
+// GetRegistrationDeviceDailyLimit 获取单设备 24 小时最大注册账号数（默认 4，0=不限）。
+func (s *SettingService) GetRegistrationDeviceDailyLimit(ctx context.Context) int {
+	if s == nil || s.settingRepo == nil {
+		return DefaultRegistrationDeviceDailyLimit
+	}
+	value, err := s.settingRepo.GetValue(ctx, SettingKeyRegistrationDeviceDailyLimit)
+	if err != nil {
+		return DefaultRegistrationDeviceDailyLimit
+	}
+	return parseNonNegativeIntWithDefault(value, DefaultRegistrationDeviceDailyLimit)
+}
+
+// GetRegistrationDeviceVerifyCodeDailyLimit 获取单设备 24 小时最大注册验证码发送次数（默认 10，0=不限）。
+func (s *SettingService) GetRegistrationDeviceVerifyCodeDailyLimit(ctx context.Context) int {
+	if s == nil || s.settingRepo == nil {
+		return DefaultRegistrationDeviceVerifyCodeDailyLimit
+	}
+	value, err := s.settingRepo.GetValue(ctx, SettingKeyRegistrationDeviceVerifyCodeDailyLimit)
+	if err != nil {
+		return DefaultRegistrationDeviceVerifyCodeDailyLimit
+	}
+	return parseNonNegativeIntWithDefault(value, DefaultRegistrationDeviceVerifyCodeDailyLimit)
+}
+
+// IsRegistrationDeviceFirstGrantOnly 检查同设备是否仅首个注册账号发放注册赠金（默认 true）。
+func (s *SettingService) IsRegistrationDeviceFirstGrantOnly(ctx context.Context) bool {
+	if s == nil || s.settingRepo == nil {
+		return true
+	}
+	value, err := s.settingRepo.GetValue(ctx, SettingKeyRegistrationDeviceFirstGrantOnly)
+	if err != nil || strings.TrimSpace(value) == "" {
+		return true
+	}
+	return value != "false"
+}
+
+// IsRegistrationDeviceBlacklisted 检查硬件设备指纹是否在注册黑名单中。
+func (s *SettingService) IsRegistrationDeviceBlacklisted(ctx context.Context, deviceID string) bool {
+	if s == nil || s.settingRepo == nil {
+		return false
+	}
+	norm, ok := NormalizeRegistrationDeviceID(deviceID)
+	if !ok {
+		return false
+	}
+	value, err := s.settingRepo.GetValue(ctx, SettingKeyRegistrationDeviceBlacklist)
+	if err != nil || strings.TrimSpace(value) == "" {
+		return false
+	}
+	for _, blocked := range ParseRegistrationDeviceBlacklist(value) {
+		if blocked == norm {
+			return true
+		}
+	}
+	return false
+}
+
 // IsPromoCodeEnabled 检查是否启用优惠码功能
 func (s *SettingService) IsPromoCodeEnabled(ctx context.Context) bool {
 	value, err := s.settingRepo.GetValue(ctx, SettingKeyPromoCodeEnabled)

@@ -1515,6 +1515,115 @@
               <!-- Exact Email Blacklist -->
               <RegistrationEmailBlacklistEditor />
 
+              <!-- Client Attestation & Device Registration Guard -->
+              <div
+                class="space-y-4 border-t border-gray-100 pt-4 dark:border-dark-700"
+              >
+                <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
+                  {{ t("admin.settings.registration.clientDeviceGuardTitle") }}
+                </h4>
+
+                <div class="flex items-center justify-between">
+                  <div class="pr-4">
+                    <label class="font-medium text-gray-900 dark:text-white">{{
+                      t("admin.settings.registration.clientAuthRequireForRegister")
+                    }}</label>
+                    <p class="text-sm text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.registration.clientAuthRequireForRegisterHint") }}
+                    </p>
+                  </div>
+                  <Toggle v-model="form.client_auth_require_for_register" />
+                </div>
+
+                <div class="flex items-center justify-between">
+                  <div class="pr-4">
+                    <label class="font-medium text-gray-900 dark:text-white">{{
+                      t("admin.settings.registration.clientAuthRequireForLoginReset")
+                    }}</label>
+                    <p class="text-sm text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.registration.clientAuthRequireForLoginResetHint") }}
+                    </p>
+                  </div>
+                  <Toggle v-model="form.client_auth_require_for_login_reset" />
+                </div>
+
+                <div class="flex items-center justify-between">
+                  <div class="pr-4">
+                    <label class="font-medium text-gray-900 dark:text-white">{{
+                      t("admin.settings.registration.deviceFirstGrantOnly")
+                    }}</label>
+                    <p class="text-sm text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.registration.deviceFirstGrantOnlyHint") }}
+                    </p>
+                  </div>
+                  <Toggle v-model="form.registration_device_first_grant_only" />
+                </div>
+
+                <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div>
+                    <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{{
+                      t("admin.settings.registration.deviceDailyLimit")
+                    }}</label>
+                    <input
+                      v-model.number="form.registration_device_daily_limit"
+                      type="number"
+                      min="0"
+                      max="1000"
+                      class="input w-full"
+                    />
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.registration.deviceDailyLimitHint") }}
+                    </p>
+                  </div>
+
+                  <div>
+                    <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{{
+                      t("admin.settings.registration.deviceVerifyCodeDailyLimit")
+                    }}</label>
+                    <input
+                      v-model.number="form.registration_device_verify_code_daily_limit"
+                      type="number"
+                      min="0"
+                      max="1000"
+                      class="input w-full"
+                    />
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.registration.deviceVerifyCodeDailyLimitHint") }}
+                    </p>
+                  </div>
+
+                  <div>
+                    <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{{
+                      t("admin.settings.registration.clientAuthMinVersion")
+                    }}</label>
+                    <input
+                      v-model.trim="form.client_auth_min_version"
+                      type="text"
+                      :placeholder="t('admin.settings.registration.clientAuthMinVersionPlaceholder')"
+                      class="input w-full font-mono"
+                    />
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.registration.clientAuthMinVersionHint") }}
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{{
+                    t("admin.settings.registration.deviceBlacklist")
+                  }}</label>
+                  <textarea
+                    v-model="registrationDeviceBlacklistDraft"
+                    rows="3"
+                    :placeholder="t('admin.settings.registration.deviceBlacklistPlaceholder')"
+                    class="input w-full font-mono text-xs"
+                  ></textarea>
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    {{ t("admin.settings.registration.deviceBlacklistHint") }}
+                  </p>
+                </div>
+              </div>
+
               <!-- Promo Code -->
               <div
                 class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700"
@@ -9831,6 +9940,13 @@ const form = reactive<SettingsForm>({
   email_verify_enabled: false,
   registration_email_suffix_whitelist: [],
   registration_email_domain_quota_enabled: false,
+  client_auth_require_for_register: true,
+  client_auth_require_for_login_reset: false,
+  client_auth_min_version: "",
+  registration_device_daily_limit: 4,
+  registration_device_verify_code_daily_limit: 10,
+  registration_device_first_grant_only: true,
+  registration_device_blacklist: [],
   promo_code_enabled: true,
   invitation_code_enabled: false,
   password_reset_enabled: false,
@@ -11108,6 +11224,8 @@ const claudeSyncedVersionLabel = computed(() => {
   });
 });
 
+const registrationDeviceBlacklistDraft = ref("");
+
 async function loadSettings() {
   loading.value = true;
   loadFailed.value = false;
@@ -11126,6 +11244,9 @@ async function loadSettings() {
       form.openai_oauth_scheduling_rate_multiplier = null;
     }
     syncCaptchaProviderSelection();
+    registrationDeviceBlacklistDraft.value = (
+      form.registration_device_blacklist || []
+    ).join("\n");
     if (!form.claude_oauth_system_prompt_blocks?.trim()) {
       form.claude_oauth_system_prompt_blocks =
         defaultClaudeOAuthSystemPromptBlocks;
@@ -11559,6 +11680,24 @@ async function saveSettings() {
         ),
       registration_email_domain_quota_enabled:
         form.registration_email_domain_quota_enabled,
+      client_auth_require_for_register: form.client_auth_require_for_register,
+      client_auth_require_for_login_reset: form.client_auth_require_for_login_reset,
+      client_auth_min_version: (form.client_auth_min_version || "").trim(),
+      registration_device_daily_limit: Number.isFinite(
+        Number(form.registration_device_daily_limit),
+      )
+        ? Math.max(0, Math.min(1000, Math.floor(Number(form.registration_device_daily_limit))))
+        : 4,
+      registration_device_verify_code_daily_limit: Number.isFinite(
+        Number(form.registration_device_verify_code_daily_limit),
+      )
+        ? Math.max(0, Math.min(1000, Math.floor(Number(form.registration_device_verify_code_daily_limit))))
+        : 10,
+      registration_device_first_grant_only: form.registration_device_first_grant_only,
+      registration_device_blacklist: registrationDeviceBlacklistDraft.value
+        .split(/[\s,;]+/)
+        .map((item) => item.trim().toLowerCase())
+        .filter((item) => /^[0-9a-f]{64}$/.test(item)),
       promo_code_enabled: form.promo_code_enabled,
       invitation_code_enabled: form.invitation_code_enabled,
       password_reset_enabled: form.password_reset_enabled,

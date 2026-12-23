@@ -27,11 +27,19 @@ type AuthHandler struct {
 	redeemService        *service.RedeemService
 	totpService          *service.TotpService
 	userAttributeService *service.UserAttributeService
-	teamService          *service.TeamService
-	apiKeyService        *service.APIKeyService
+	teamService            *service.TeamService
+	apiKeyService          *service.APIKeyService
+	clientAttestationCache service.ClientAttestationCache
 
 	dingTalkClientInstance *DingTalkClient
 	dingTalkClientMu       sync.Mutex
+}
+
+func (h *AuthHandler) SetClientAttestationCache(cache service.ClientAttestationCache) {
+	if h == nil {
+		return
+	}
+	h.clientAttestationCache = cache
 }
 
 func (h *AuthHandler) SetTeamService(teamService *service.TeamService) {
@@ -276,9 +284,57 @@ func (h *AuthHandler) SendVerifyCode(c *gin.Context) {
 	})
 }
 
+// ClientChallengeRequest 客户端动态签名挑战请求
+type ClientChallengeRequest struct {
+	ClientID      string `json:"client_id" binding:"required"`
+	ClientVersion string `json:"client_version"`
+	DeviceID      string `json:"device_id" binding:"required"`
+}
+
+// ClientChallengeResponse 客户端动态签名挑战响应
+type ClientChallengeResponse struct {
+	Nonce      string `json:"nonce"`
+	ExpiresIn  int    `json:"expires_in"`
+	ServerTime int64  `json:"server_time"`
+}
+
+// ClientChallenge 签发一次性短效挑战 nonce（仅供官方 WauleFlow 客户端使用）。
+// POST /api/v1/auth/client-challenge
+func (h *AuthHandler) ClientChallenge(c *gin.Context) {
+	var req ClientChallengeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	if h.settingSvc != nil && h.settingSvc.IsRegistrationDeviceBlacklisted(c.Request.Context(), req.DeviceID) {
+		response.ErrorFrom(c, service.ErrDeviceBlocked)
+		return
+	}
+	nonce, expiresIn, serverTime, err := service.IssueClientAuthChallenge(c.Request.Context(), h.clientAttestationCache, req.ClientID, req.DeviceID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, ClientChallengeResponse{
+		Nonce:      nonce,
+		ExpiresIn:  expiresIn,
+		ServerTime: serverTime,
+	})
+}
+
 // Login handles user login
 // POST /api/v1/auth/login
 func (h *AuthHandler) Login(c *gin.Context) {
+	h.loginWithAdminFlag(c, false)
+}
+
+// AdminLogin 仅供管理后台使用的管理员登录入口，普通用户一律拒绝。
+// POST /api/v1/auth/admin/login
+func (h *AuthHandler) AdminLogin(c *gin.Context) {
+	h.loginWithAdminFlag(c, true)
+}
+
+func (h *AuthHandler) loginWithAdminFlag(c *gin.Context, adminOnly bool) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
@@ -297,6 +353,11 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 	_ = token // token 由 authService.Login 返回但此处由 respondWithTokenPair 重新生成
+
+	if adminOnly && !user.IsAdmin() {
+		response.ErrorFrom(c, infraerrors.Forbidden("ADMIN_LOGIN_REQUIRED", "仅限管理员账号登录管理后台"))
+		return
+	}
 
 	if err := h.ensureBackendModeAllowsUser(c.Request.Context(), user); err != nil {
 		response.ErrorFrom(c, err)
@@ -341,6 +402,16 @@ type Login2FARequest struct {
 // Login2FA completes the login with 2FA verification
 // POST /api/v1/auth/login/2fa
 func (h *AuthHandler) Login2FA(c *gin.Context) {
+	h.login2FAWithAdminFlag(c, false)
+}
+
+// AdminLogin2FA 仅供管理后台使用的管理员 2FA 登录入口，普通用户一律拒绝。
+// POST /api/v1/auth/admin/login/2fa
+func (h *AuthHandler) AdminLogin2FA(c *gin.Context) {
+	h.login2FAWithAdminFlag(c, true)
+}
+
+func (h *AuthHandler) login2FAWithAdminFlag(c *gin.Context, adminOnly bool) {
 	var req Login2FARequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
@@ -386,6 +457,10 @@ func (h *AuthHandler) Login2FA(c *gin.Context) {
 	}
 	if err := ensureLoginUserActive(user); err != nil {
 		response.ErrorFrom(c, err)
+		return
+	}
+	if adminOnly && !user.IsAdmin() {
+		response.ErrorFrom(c, infraerrors.Forbidden("ADMIN_LOGIN_REQUIRED", "仅限管理员账号登录管理后台"))
 		return
 	}
 

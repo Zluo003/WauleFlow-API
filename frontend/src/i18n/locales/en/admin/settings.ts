@@ -163,6 +163,27 @@ export default {
         emailDomainQuota: 'Non-allowlist Domain Quota',
         emailDomainQuotaHint:
           'When enabled and the allowlist is not empty, every other registrable domain can register one account. When disabled, non-allowlist domains are rejected. Has no effect while the allowlist is empty',
+        clientDeviceGuardTitle: 'Client Attestation & Device Registration Guard',
+        clientAuthRequireForRegister: 'Require Official Client for Registration',
+        clientAuthRequireForRegisterHint:
+          'Enforce dynamic challenge signatures from official WauleFlow desktop clients on registration and signup verify-code endpoints, blocking external scripts and outdated clients',
+        clientAuthRequireForLoginReset: 'Require Official Client for Login & Password Reset',
+        clientAuthRequireForLoginResetHint:
+          'Browser requests to user login/reset endpoints are always blocked; enable this after existing users upgrade to reject legacy unsigned clients as well (admin login is unaffected)',
+        clientAuthMinVersion: 'Minimum Allowed Client Version',
+        clientAuthMinVersionPlaceholder: 'Leave empty for any signed version, e.g. 0.1.18',
+        clientAuthMinVersionHint:
+          'Signed requests from client versions older than this value will be rejected',
+        deviceDailyLimit: 'Max Registrations per Device (24h)',
+        deviceDailyLimitHint: 'Maximum accounts registered from one hardware device within 24 hours; 0 disables limit (default 4)',
+        deviceVerifyCodeDailyLimit: 'Max Signup Verify Codes per Device (24h)',
+        deviceVerifyCodeDailyLimitHint: 'Maximum signup verification emails sent by one hardware device within 24 hours; 0 disables limit (default 10)',
+        deviceFirstGrantOnly: 'Signup Bonus Only for First Account per Device',
+        deviceFirstGrantOnlyHint:
+          'Only the first account registered on a hardware device receives default balance and signup subscriptions; subsequent accounts start with 0 balance',
+        deviceBlacklist: 'Blocked Registration Devices',
+        deviceBlacklistPlaceholder: 'One 64-char lowercase hex device fingerprint per line',
+        deviceBlacklistHint: 'Listed hardware devices cannot obtain challenges, request signup codes, or register new accounts',
         emailBlacklist: {
           title: 'Email Blacklist (Exact Match)',
           hint: 'Listed addresses cannot register or be bound as an account email. Matching is per inbox: dots in Gmail addresses, the googlemail.com domain and +suffixes are treated as the same address. Existing accounts are not affected; use Check Registered Users to find and disable them. The list is saved from its own dialog, independent of the Save button at the bottom of this page.',

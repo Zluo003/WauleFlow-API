@@ -30,8 +30,15 @@ type CustomEndpoint struct {
 type SystemSettings struct {
 	RegistrationEnabled                 bool                     `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                     `json:"email_verify_enabled"`
-	RegistrationEmailSuffixWhitelist    []string                 `json:"registration_email_suffix_whitelist"`
-	RegistrationEmailDomainQuotaEnabled bool                     `json:"registration_email_domain_quota_enabled"`
+	RegistrationEmailSuffixWhitelist       []string                 `json:"registration_email_suffix_whitelist"`
+	RegistrationEmailDomainQuotaEnabled    bool                     `json:"registration_email_domain_quota_enabled"`
+	ClientAuthRequireForRegister           bool                     `json:"client_auth_require_for_register"`
+	ClientAuthRequireForLoginReset         bool                     `json:"client_auth_require_for_login_reset"`
+	ClientAuthMinVersion                   string                   `json:"client_auth_min_version"`
+	RegistrationDeviceDailyLimit           int                      `json:"registration_device_daily_limit"`
+	RegistrationDeviceVerifyCodeDailyLimit int                      `json:"registration_device_verify_code_daily_limit"`
+	RegistrationDeviceFirstGrantOnly       bool                     `json:"registration_device_first_grant_only"`
+	RegistrationDeviceBlacklist            []string                 `json:"registration_device_blacklist"`
 	PromoCodeEnabled                    bool                     `json:"promo_code_enabled"`
 	PasswordResetEnabled                bool                     `json:"password_reset_enabled"`
 	FrontendURL                         string                   `json:"frontend_url"`

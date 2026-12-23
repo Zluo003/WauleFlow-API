@@ -129,7 +129,7 @@ export function clearAuthToken(): void {
  * @returns Authentication response with token and user data, or 2FA required response
  */
 export async function login(credentials: LoginRequest): Promise<LoginResponse> {
-  const { data } = await apiClient.post<LoginResponse>('/auth/login', credentials)
+  const { data } = await apiClient.post<LoginResponse>('/auth/admin/login', credentials)
 
   // Only store token if 2FA is not required
   if (!isTotp2FARequired(data)) {
@@ -152,7 +152,7 @@ export async function login(credentials: LoginRequest): Promise<LoginResponse> {
  * @returns Authentication response with token and user data
  */
 export async function login2FA(request: TotpLogin2FARequest): Promise<AuthResponse> {
-  const { data } = await apiClient.post<AuthResponse>('/auth/login/2fa', request)
+  const { data } = await apiClient.post<AuthResponse>('/auth/admin/login/2fa', request)
 
   // Store token and user data
   setAuthToken(data.access_token)

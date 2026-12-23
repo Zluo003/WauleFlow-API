@@ -25,8 +25,15 @@ type UpdateSettingsRequest struct {
 	// 注册设置
 	RegistrationEnabled                 bool                         `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                         `json:"email_verify_enabled"`
-	RegistrationEmailSuffixWhitelist    []string                     `json:"registration_email_suffix_whitelist"`
-	RegistrationEmailDomainQuotaEnabled *bool                        `json:"registration_email_domain_quota_enabled"` // 非白名单域名限量注册开关（省略=保持现值）
+	RegistrationEmailSuffixWhitelist       []string                     `json:"registration_email_suffix_whitelist"`
+	RegistrationEmailDomainQuotaEnabled    *bool                        `json:"registration_email_domain_quota_enabled"` // 非白名单域名限量注册开关（省略=保持现值）
+	ClientAuthRequireForRegister           *bool                        `json:"client_auth_require_for_register"`
+	ClientAuthRequireForLoginReset         *bool                        `json:"client_auth_require_for_login_reset"`
+	ClientAuthMinVersion                   *string                      `json:"client_auth_min_version"`
+	RegistrationDeviceDailyLimit           *int                         `json:"registration_device_daily_limit"`
+	RegistrationDeviceVerifyCodeDailyLimit *int                         `json:"registration_device_verify_code_daily_limit"`
+	RegistrationDeviceFirstGrantOnly       *bool                        `json:"registration_device_first_grant_only"`
+	RegistrationDeviceBlacklist            *[]string                    `json:"registration_device_blacklist"`
 	PromoCodeEnabled                    bool                         `json:"promo_code_enabled"`
 	PasswordResetEnabled                bool                         `json:"password_reset_enabled"`
 	FrontendURL                         string                       `json:"frontend_url"`
@@ -536,6 +543,42 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	registrationEmailDomainQuotaEnabled := previousSettings.RegistrationEmailDomainQuotaEnabled
 	if req.RegistrationEmailDomainQuotaEnabled != nil {
 		registrationEmailDomainQuotaEnabled = *req.RegistrationEmailDomainQuotaEnabled
+	}
+	clientAuthRequireForRegister := previousSettings.ClientAuthRequireForRegister
+	if req.ClientAuthRequireForRegister != nil {
+		clientAuthRequireForRegister = *req.ClientAuthRequireForRegister
+	}
+	clientAuthRequireForLoginReset := previousSettings.ClientAuthRequireForLoginReset
+	if req.ClientAuthRequireForLoginReset != nil {
+		clientAuthRequireForLoginReset = *req.ClientAuthRequireForLoginReset
+	}
+	clientAuthMinVersion := previousSettings.ClientAuthMinVersion
+	if req.ClientAuthMinVersion != nil {
+		clientAuthMinVersion = strings.TrimSpace(*req.ClientAuthMinVersion)
+	}
+	registrationDeviceDailyLimit := previousSettings.RegistrationDeviceDailyLimit
+	if req.RegistrationDeviceDailyLimit != nil {
+		if *req.RegistrationDeviceDailyLimit < 0 || *req.RegistrationDeviceDailyLimit > 1000 {
+			response.BadRequest(c, "单设备 24 小时注册上限必须在 0 到 1000 之间")
+			return
+		}
+		registrationDeviceDailyLimit = *req.RegistrationDeviceDailyLimit
+	}
+	registrationDeviceVerifyCodeDailyLimit := previousSettings.RegistrationDeviceVerifyCodeDailyLimit
+	if req.RegistrationDeviceVerifyCodeDailyLimit != nil {
+		if *req.RegistrationDeviceVerifyCodeDailyLimit < 0 || *req.RegistrationDeviceVerifyCodeDailyLimit > 1000 {
+			response.BadRequest(c, "单设备 24 小时注册验证码上限必须在 0 到 1000 之间")
+			return
+		}
+		registrationDeviceVerifyCodeDailyLimit = *req.RegistrationDeviceVerifyCodeDailyLimit
+	}
+	registrationDeviceFirstGrantOnly := previousSettings.RegistrationDeviceFirstGrantOnly
+	if req.RegistrationDeviceFirstGrantOnly != nil {
+		registrationDeviceFirstGrantOnly = *req.RegistrationDeviceFirstGrantOnly
+	}
+	registrationDeviceBlacklist := append([]string(nil), previousSettings.RegistrationDeviceBlacklist...)
+	if req.RegistrationDeviceBlacklist != nil {
+		registrationDeviceBlacklist = service.NormalizeRegistrationDeviceBlacklist(*req.RegistrationDeviceBlacklist)
 	}
 	if passkeyEnabled {
 		configured, _, _ := h.settingService.PasskeyConfiguration()
@@ -1532,8 +1575,15 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 
 		RegistrationEnabled:                 req.RegistrationEnabled,
 		EmailVerifyEnabled:                  req.EmailVerifyEnabled,
-		RegistrationEmailSuffixWhitelist:    req.RegistrationEmailSuffixWhitelist,
-		RegistrationEmailDomainQuotaEnabled: registrationEmailDomainQuotaEnabled,
+		RegistrationEmailSuffixWhitelist:       req.RegistrationEmailSuffixWhitelist,
+		RegistrationEmailDomainQuotaEnabled:    registrationEmailDomainQuotaEnabled,
+		ClientAuthRequireForRegister:           clientAuthRequireForRegister,
+		ClientAuthRequireForLoginReset:         clientAuthRequireForLoginReset,
+		ClientAuthMinVersion:                   clientAuthMinVersion,
+		RegistrationDeviceDailyLimit:           registrationDeviceDailyLimit,
+		RegistrationDeviceVerifyCodeDailyLimit: registrationDeviceVerifyCodeDailyLimit,
+		RegistrationDeviceFirstGrantOnly:       registrationDeviceFirstGrantOnly,
+		RegistrationDeviceBlacklist:            registrationDeviceBlacklist,
 		PromoCodeEnabled:                    req.PromoCodeEnabled,
 		PasswordResetEnabled:                req.PasswordResetEnabled,
 		FrontendURL:                         req.FrontendURL,
@@ -2223,6 +2273,13 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		EmailVerifyEnabled:                                     updatedSettings.EmailVerifyEnabled,
 		RegistrationEmailSuffixWhitelist:                       updatedSettings.RegistrationEmailSuffixWhitelist,
 		RegistrationEmailDomainQuotaEnabled:                    updatedSettings.RegistrationEmailDomainQuotaEnabled,
+		ClientAuthRequireForRegister:                           updatedSettings.ClientAuthRequireForRegister,
+		ClientAuthRequireForLoginReset:                         updatedSettings.ClientAuthRequireForLoginReset,
+		ClientAuthMinVersion:                                   updatedSettings.ClientAuthMinVersion,
+		RegistrationDeviceDailyLimit:                           updatedSettings.RegistrationDeviceDailyLimit,
+		RegistrationDeviceVerifyCodeDailyLimit:                 updatedSettings.RegistrationDeviceVerifyCodeDailyLimit,
+		RegistrationDeviceFirstGrantOnly:                       updatedSettings.RegistrationDeviceFirstGrantOnly,
+		RegistrationDeviceBlacklist:                            updatedSettings.RegistrationDeviceBlacklist,
 		PromoCodeEnabled:                                       updatedSettings.PromoCodeEnabled,
 		PasswordResetEnabled:                                   updatedSettings.PasswordResetEnabled,
 		FrontendURL:                                            updatedSettings.FrontendURL,

@@ -241,7 +241,15 @@ const (
 	// 白名单非空时，是否放行非白名单域名按主域名限量注册（每域名 1 个账户）。
 	// 默认 false：非白名单域名直接拒绝（白名单严格模式）。
 	SettingKeyRegistrationEmailDomainQuotaEnabled = "registration_email_domain_quota_enabled"
-	SettingKeyRegistrationEmailBlacklist          = "registration_email_blacklist"     // 注册邮箱精确黑名单（JSON 数组，按收件箱身份匹配；不进 SystemSettings，由专用接口读写）
+	SettingKeyRegistrationEmailBlacklist          = "registration_email_blacklist" // 注册邮箱精确黑名单（JSON 数组，按收件箱身份匹配；不进 SystemSettings，由专用接口读写）
+	// 客户端准入与设备级注册风控设置
+	SettingKeyClientAuthRequireForRegister            = "client_auth_require_for_register"             // 注册接口强制官方客户端动态签名（默认 true）
+	SettingKeyClientAuthRequireForLoginReset          = "client_auth_require_for_login_reset"          // 普通登录与忘记密码强制官方客户端签名（默认 false 过渡兼容存量旧客户端）
+	SettingKeyClientAuthMinVersion                    = "client_auth_min_version"                      // 最低允许客户端版本（空表示不限版本仅验签）
+	SettingKeyRegistrationDeviceDailyLimit            = "registration_device_daily_limit"              // 单设备 24 小时最大注册账号数（默认 4，0=不限）
+	SettingKeyRegistrationDeviceVerifyCodeDailyLimit  = "registration_device_verify_code_daily_limit"  // 单设备 24 小时最大注册验证码次数（默认 10，0=不限）
+	SettingKeyRegistrationDeviceFirstGrantOnly        = "registration_device_first_grant_only"         // 同设备仅首个注册账号发放注册赠金（默认 true）
+	SettingKeyRegistrationDeviceBlacklist             = "registration_device_blacklist"                // 注册设备黑名单（JSON 数组，64 位小写 hex 设备指纹）
 	SettingKeyPromoCodeEnabled                    = "promo_code_enabled"               // 是否启用优惠码功能
 	SettingKeyPasswordResetEnabled                = "password_reset_enabled"           // 是否启用忘记密码功能（需要先开启邮件验证）
 	SettingKeyFrontendURL                         = "frontend_url"                     // 前端基础URL，用于生成邮件中的重置密码链接

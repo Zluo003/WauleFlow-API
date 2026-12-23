@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -17,6 +21,72 @@ import (
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
+
+const (
+	redisClientChallengePrefix         = "wauleflow:client_challenge:"
+	redisDeviceVerifyCodeHistoryPrefix = "wauleflow:reg_device_code_24h:"
+)
+
+type redisClientAttestationCache struct {
+	rdb *redis.Client
+}
+
+// NewRedisClientAttestationCache 在 depguard 豁免的 wire.go 中构造基于 Redis 的客户端挑战与设备发码计数存储。
+func NewRedisClientAttestationCache(rdb *redis.Client) ClientAttestationCache {
+	if rdb == nil {
+		return nil
+	}
+	return &redisClientAttestationCache{rdb: rdb}
+}
+
+func (c *redisClientAttestationCache) SaveChallenge(ctx context.Context, nonce, payload string, ttl time.Duration) error {
+	return c.rdb.Set(ctx, redisClientChallengePrefix+nonce, payload, ttl).Err()
+}
+
+func (c *redisClientAttestationCache) ConsumeChallenge(ctx context.Context, nonce string) (string, bool, error) {
+	stored, err := c.rdb.GetDel(ctx, redisClientChallengePrefix+nonce).Result()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return stored, true, nil
+}
+
+func (c *redisClientAttestationCache) AllowDeviceVerifyCode(ctx context.Context, deviceID string, limit int) (bool, error) {
+	now := time.Now()
+	cutoff := now.Add(-24 * time.Hour).UnixNano()
+	nowNano := now.UnixNano()
+	key := redisDeviceVerifyCodeHistoryPrefix + deviceID
+
+	var randBytes [8]byte
+	_, _ = rand.Read(randBytes[:])
+	member := fmt.Sprintf("%d:%s", nowNano, hex.EncodeToString(randBytes[:]))
+
+	script := redis.NewScript(`
+local key = KEYS[1]
+local cutoff = tonumber(ARGV[1])
+local nowScore = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+local ttlSec = tonumber(ARGV[5])
+
+redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
+local count = redis.call('ZCARD', key)
+if count >= limit then
+  return 0
+end
+redis.call('ZADD', key, nowScore, member)
+redis.call('EXPIRE', key, ttlSec)
+return 1
+`)
+	allowed, err := script.Run(ctx, c.rdb, []string{key}, cutoff, nowNano, limit, member, 25*3600).Int()
+	if err != nil {
+		return false, err
+	}
+	return allowed != 0, nil
+}
 
 func ProvideGrokOAuthService(proxyRepo ProxyRepository, oauthClient GrokOAuthClient, cfg *config.Config, redisClient *redis.Client) *GrokOAuthService {
 	svc := NewGrokOAuthService(proxyRepo, oauthClient, cfg)
@@ -72,6 +142,7 @@ func ProvideAuthService(
 	affiliateService *AffiliateService,
 	userPlatformQuotaRepo UserPlatformQuotaRepository,
 	mcpOAuthService *MCPOAuthService,
+	redisClient *redis.Client,
 ) *AuthService {
 	svc := NewAuthService(
 		entClient,
@@ -90,6 +161,7 @@ func ProvideAuthService(
 	)
 	svc.SetTencentCaptchaService(tencentCaptchaService)
 	svc.SetAliyunCaptchaService(aliyunCaptchaService)
+	svc.SetClientAttestationCache(NewRedisClientAttestationCache(redisClient))
 	if mcpOAuthService != nil {
 		svc.SetMCPGrantRevoker(mcpOAuthService)
 	}

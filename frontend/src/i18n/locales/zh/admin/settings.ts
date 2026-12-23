@@ -163,6 +163,27 @@ export default {
         emailDomainQuota: '非白名单域名限量注册',
         emailDomainQuotaHint:
           '开启后，白名单非空时，其他可注册主域名各限注册一个账户；关闭时非白名单域名直接拒绝注册。白名单为空时本开关无效果',
+        clientDeviceGuardTitle: '客户端准入与设备级注册风控',
+        clientAuthRequireForRegister: '仅允许官方客户端注册',
+        clientAuthRequireForRegisterHint:
+          '强制注册、注册验证码、邀请码/优惠码校验接口必须携带官方 WauleFlow 客户端动态签名，未升级旧客户端和外部脚本将直接拦截',
+        clientAuthRequireForLoginReset: '仅允许官方客户端登录与忘记密码',
+        clientAuthRequireForLoginResetHint:
+          '网页端直调普通登录/找回密码已始终拦截；开启后将进一步拒绝未升级旧版客户端及无签名直调（管理员后台登录不受影响）',
+        clientAuthMinVersion: '最低允许客户端版本',
+        clientAuthMinVersionPlaceholder: '留空不限版本，例如 0.1.18',
+        clientAuthMinVersionHint:
+          '低于该版本号的客户端动态签名将被拒绝并提示升级客户端',
+        deviceDailyLimit: '单设备 24 小时最大注册账号数',
+        deviceDailyLimitHint: '按客户端系统硬件指纹统计最近 24 小时注册数，填 0 表示不限制（默认 4）',
+        deviceVerifyCodeDailyLimit: '单设备 24 小时注册验证码上限',
+        deviceVerifyCodeDailyLimitHint: '限制同一硬件设备 24 小时内发送注册验证码次数，填 0 表示不限制（默认 10）',
+        deviceFirstGrantOnly: '同设备仅首个账号发放注册赠金',
+        deviceFirstGrantOnlyHint:
+          '开启后，同一硬件设备仅首个注册账号获得默认余额与赠送订阅，后续账号可正常注册但初始余额为 0',
+        deviceBlacklist: '注册设备黑名单',
+        deviceBlacklistPlaceholder: '每行一个 64 位小写十六进制设备指纹',
+        deviceBlacklistHint: '命中的硬件设备将被禁止获取客户端挑战、发注册验证码及注册新账号',
         emailBlacklist: {
           title: '邮箱黑名单（精确匹配）',
           hint: '禁止名单中的邮箱注册，或绑定为账号邮箱。按收件箱匹配：Gmail 地址里的点号、googlemail.com 域名，以及各邮箱的 + 后缀都视为同一邮箱。已注册的账号不受影响，可用「检查已注册用户」找出后禁用。名单在弹窗里单独保存，不受页面底部保存按钮影响。',

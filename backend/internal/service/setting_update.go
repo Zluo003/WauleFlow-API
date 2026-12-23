@@ -170,6 +170,23 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	}
 	updates[SettingKeyRegistrationEmailSuffixWhitelist] = string(registrationEmailSuffixWhitelistJSON)
 	updates[SettingKeyRegistrationEmailDomainQuotaEnabled] = strconv.FormatBool(settings.RegistrationEmailDomainQuotaEnabled)
+	updates[SettingKeyClientAuthRequireForRegister] = strconv.FormatBool(settings.ClientAuthRequireForRegister)
+	updates[SettingKeyClientAuthRequireForLoginReset] = strconv.FormatBool(settings.ClientAuthRequireForLoginReset)
+	updates[SettingKeyClientAuthMinVersion] = strings.TrimSpace(settings.ClientAuthMinVersion)
+	if settings.RegistrationDeviceDailyLimit < 0 {
+		settings.RegistrationDeviceDailyLimit = 0
+	}
+	if settings.RegistrationDeviceVerifyCodeDailyLimit < 0 {
+		settings.RegistrationDeviceVerifyCodeDailyLimit = 0
+	}
+	updates[SettingKeyRegistrationDeviceDailyLimit] = strconv.Itoa(settings.RegistrationDeviceDailyLimit)
+	updates[SettingKeyRegistrationDeviceVerifyCodeDailyLimit] = strconv.Itoa(settings.RegistrationDeviceVerifyCodeDailyLimit)
+	updates[SettingKeyRegistrationDeviceFirstGrantOnly] = strconv.FormatBool(settings.RegistrationDeviceFirstGrantOnly)
+	registrationDeviceBlacklistJSON, err := json.Marshal(NormalizeRegistrationDeviceBlacklist(settings.RegistrationDeviceBlacklist))
+	if err != nil {
+		return nil, fmt.Errorf("marshal registration device blacklist: %w", err)
+	}
+	updates[SettingKeyRegistrationDeviceBlacklist] = string(registrationDeviceBlacklistJSON)
 	updates[SettingKeyPromoCodeEnabled] = strconv.FormatBool(settings.PromoCodeEnabled)
 	updates[SettingKeyPasswordResetEnabled] = strconv.FormatBool(settings.PasswordResetEnabled)
 	updates[SettingKeyFrontendURL] = settings.FrontendURL
