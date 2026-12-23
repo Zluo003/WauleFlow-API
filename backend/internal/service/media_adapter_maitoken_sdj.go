@@ -54,7 +54,7 @@ var (
 		VideoModelSeedance25:      {"480p", "720p", "1080p", "4k"},
 		VideoModelSeedance25Flash: {"480p", "720p"},
 		VideoModelSeedance26:      {"720p", "1080p", "4k"},
-		VideoModelSeedance26Flash: {"720p", "1080p"},
+		VideoModelSeedance26Flash: {"480p", "720p", "1080p"},
 	}
 
 	sdjCapabilitiesByUpstream = map[string]sdjModelCapabilities{
@@ -138,7 +138,7 @@ var (
 		},
 		SDJUpstreamModel26Flash: {
 			UpstreamModel:             SDJUpstreamModel26Flash,
-			AllowedResolutions:        []string{"720p", "1080p"},
+			AllowedResolutions:        []string{"480p", "720p", "1080p"},
 			MinDuration:               4,
 			MinDurationWithVideo:      4,
 			MaxDuration:               30,

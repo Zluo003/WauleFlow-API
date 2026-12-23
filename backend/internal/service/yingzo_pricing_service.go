@@ -470,6 +470,7 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 			},
 			VideoModelSeedance26Flash: {
 				ResolutionPrices: map[string]YingzoVideoTierPrice{
+					"480p":  {WithoutVideoRef: 0.052, WithVideoRef: 0.104},
 					"720p":  {WithoutVideoRef: 0.078, WithVideoRef: 0.156},
 					"1080p": {WithoutVideoRef: 0.351, WithVideoRef: 0.689},
 				},
@@ -666,13 +667,26 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 		}
 		if tier == YingzoTierDefault {
 			for defModel, defVid := range defaults.Videos {
-				if _, exists := videos[defModel]; !exists {
+				existing, exists := videos[defModel]
+				if !exists {
 					cpRes := make(map[string]YingzoVideoTierPrice, len(defVid.ResolutionPrices))
 					for rk, rv := range defVid.ResolutionPrices {
 						cpRes[rk] = rv
 					}
 					videos[defModel] = YingzoVideoModelPricing{ResolutionPrices: cpRes}
+					continue
 				}
+				// 存量配置中该模型已存在但缺少新增分辨率（如 seedance-2.6-flash 新增 480p）时，
+				// 自动补齐缺失分辨率默认单价，不覆盖管理员已自定义的既有分辨率价格。
+				if existing.ResolutionPrices == nil {
+					existing.ResolutionPrices = make(map[string]YingzoVideoTierPrice, len(defVid.ResolutionPrices))
+				}
+				for rk, rv := range defVid.ResolutionPrices {
+					if _, hasRes := existing.ResolutionPrices[rk]; !hasRes {
+						existing.ResolutionPrices[rk] = rv
+					}
+				}
+				videos[defModel] = existing
 			}
 		}
 		audios := make(map[string]YingzoAudioModelPricing, len(rawTier.Audios))

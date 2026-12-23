@@ -46,7 +46,7 @@ func TestMaiTokenSDJAdapter_DefaultBindingsAndDynamicCatalog(t *testing.T) {
 	require.Equal(t, SDJUpstreamModel26, bindingByLogical[VideoModelSeedance26].UpstreamModel)
 	require.Equal(t, []string{"720p", "1080p", "4k"}, bindingByLogical[VideoModelSeedance26].AllowedResolutions)
 	require.Equal(t, SDJUpstreamModel26Flash, bindingByLogical[VideoModelSeedance26Flash].UpstreamModel)
-	require.Equal(t, []string{"720p", "1080p"}, bindingByLogical[VideoModelSeedance26Flash].AllowedResolutions)
+	require.Equal(t, []string{"480p", "720p", "1080p"}, bindingByLogical[VideoModelSeedance26Flash].AllowedResolutions)
 
 	// 别名映射校验（sdj-2.6 / seedance-2-6 / sdj-2.6-flash 等）
 	for _, alias := range []string{"seedance-2.6", "seedance-2-6", "doubao-seedance-2.6", "sdj-2.6"} {
@@ -63,7 +63,7 @@ func TestMaiTokenSDJAdapter_DefaultBindingsAndDynamicCatalog(t *testing.T) {
 		require.Equal(t, SDJUpstreamModel26Flash, up)
 		res, ok := DefaultSDJResolutionsForLogical(alias)
 		require.True(t, ok)
-		require.Equal(t, []string{"720p", "1080p"}, res)
+		require.Equal(t, []string{"480p", "720p", "1080p"}, res)
 	}
 
 	// 下游脱敏目录仍保持标准 Seedance 逻辑模型名，2.5 Flash 动态收敛为 480p/720p，2.6 系列不含 adaptive 且带正确素材上限
@@ -98,7 +98,7 @@ func TestMaiTokenSDJAdapter_DefaultBindingsAndDynamicCatalog(t *testing.T) {
 	require.Equal(t, []string{"imageReference:30", "videoReference:10", "audioReference:10"}, m26Modes[3])
 
 	m26Flash := modelByID[VideoModelSeedance26Flash]
-	require.Equal(t, []string{"720p", "1080p"}, m26Flash.DurationResolutionMap[0].Resolution)
+	require.Equal(t, []string{"480p", "720p", "1080p"}, m26Flash.DurationResolutionMap[0].Resolution)
 	require.Equal(t, []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}, m26Flash.DurationResolutionMap[0].Ratio)
 	require.NotContains(t, m26Flash.DurationResolutionMap[0].Ratio, "adaptive")
 	require.Equal(t, 4, m26Flash.DurationResolutionMap[0].Duration[0])
@@ -549,7 +549,7 @@ func TestMaiTokenSDJAdapter_Seedance26_ValidationRules(t *testing.T) {
 		}, false)
 		require.NoError(t, err, "2.6 must accept resolution %s", okRes)
 	}
-	for _, badRes := range []string{"480p", "2k", "4k", "4K"} {
+	for _, badRes := range []string{"2k", "4k", "4K"} {
 		err := ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
 			Modality: MediaModalityVideo,
 			Model:    VideoModelSeedance26Flash,
@@ -559,7 +559,7 @@ func TestMaiTokenSDJAdapter_Seedance26_ValidationRules(t *testing.T) {
 		require.Error(t, err, "2.6-flash must reject resolution %s", badRes)
 		require.Contains(t, err.Error(), "INVALID_RESOLUTION")
 	}
-	for _, okRes := range []string{"720p", "1080p"} {
+	for _, okRes := range []string{"480p", "480P", "720p", "1080p"} {
 		err := ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
 			Modality: MediaModalityVideo,
 			Model:    VideoModelSeedance26Flash,
@@ -949,6 +949,26 @@ func TestMaiTokenSDJAdapter_Seedance26_SubmitPayloadsAndGuards(t *testing.T) {
 	require.Equal(t, "edit", capturedBodies[7]["omni_reference_task_type"])
 	require.Equal(t, "4:3", capturedBodies[7]["ratio"])
 
+	// 5b. sdj-2.6-flash 支持 480p（自动归一化小写 480p，绝不混发 draft / generate_audio / seed）
+	_, err = adapter.Submit(context.Background(), creds, &UnifiedVideoJobSpec{
+		LogicalModel:     VideoModelSeedance26Flash,
+		UpstreamModel:    "",
+		TranslatedPrompt: "快节奏都市霓虹延时",
+		Resolution:       "480P",
+		Ratio:            "16:9",
+		Duration:         5,
+		DurationExplicit: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, capturedBodies, 9)
+	require.Equal(t, SDJUpstreamModel26Flash, capturedBodies[8]["model"])
+	require.Equal(t, "480p", capturedBodies[8]["resolution"])
+	require.Equal(t, "16:9", capturedBodies[8]["ratio"])
+	require.Equal(t, float64(5), capturedBodies[8]["duration"])
+	require.Nil(t, capturedBodies[8]["draft"])
+	require.Nil(t, capturedBodies[8]["generate_audio"])
+	require.Nil(t, capturedBodies[8]["seed"])
+
 	// 6. 适配器层防护：2.6 / 2.6-flash 传入 adaptive / auto / 非法比例 -> 返回 400 INVALID_RATIO 且 ShouldFailover=false（不发上游请求）
 	beforeCount := len(capturedBodies)
 	for _, modelID := range []string{VideoModelSeedance26, VideoModelSeedance26Flash} {
@@ -1005,6 +1025,7 @@ func TestMaiTokenSDJAdapter_Seedance26_OutputDurationOnlyBillingAndYingzoPricing
 		{VideoModelSeedance26, "720p", 0.338, 0.494},
 		{VideoModelSeedance26, "1080p", 1.235, 2.47},
 		{VideoModelSeedance26, "4k", 1.95, 3.90},
+		{VideoModelSeedance26Flash, "480p", 0.052, 0.104},
 		{VideoModelSeedance26Flash, "720p", 0.078, 0.156},
 		{VideoModelSeedance26Flash, "1080p", 0.351, 0.689},
 	}
@@ -1096,12 +1117,72 @@ func TestMaiTokenSDJAdapter_Seedance26_OutputDurationOnlyBillingAndYingzoPricing
 
 	p26F, exists26F := loadedCfg.Tiers[YingzoTierDefault].Videos[VideoModelSeedance26Flash]
 	require.True(t, exists26F, "legacy config must auto-backfill seedance-2.6-flash")
+	require.InDelta(t, 0.052, p26F.ResolutionPrices["480p"].WithoutVideoRef, 1e-6)
+	require.InDelta(t, 0.104, p26F.ResolutionPrices["480p"].WithVideoRef, 1e-6)
 	require.InDelta(t, 0.078, p26F.ResolutionPrices["720p"].WithoutVideoRef, 1e-6)
 	require.InDelta(t, 0.156, p26F.ResolutionPrices["720p"].WithVideoRef, 1e-6)
 	require.InDelta(t, 0.351, p26F.ResolutionPrices["1080p"].WithoutVideoRef, 1e-6)
 	require.InDelta(t, 0.689, p26F.ResolutionPrices["1080p"].WithVideoRef, 1e-6)
 
-	// 验证管理端价格配置目录暴露 OutputDurationOnlyBilling=true
+	// 2b. 存量已配置 seedance-2.6-flash（仅含自定义 720p/1080p、缺失 480p）时：
+	// 自动补齐 480p 默认单价，且绝不覆盖管理员已自定义的 720p/1080p 价格；VIP 未单独配 480p 时自动继承 yingzo 档 480p
+	partialFlashRepo := newTestOSSSettingRepo()
+	partialFlashJSON := `{
+		"version": 1,
+		"currency": "CNY",
+		"tiers": {
+			"yingzo": {
+				"llm": {"default_multiplier": 1.0, "model_multipliers": {}},
+				"images": {},
+				"videos": {
+					"seedance-2.6-flash": {
+						"resolution_prices": {
+							"720p": {"without_video_ref": 0.09, "with_video_ref": 0.18},
+							"1080p": {"without_video_ref": 0.40, "with_video_ref": 0.80}
+						}
+					}
+				},
+				"audios": {}
+			},
+			"vip": {
+				"llm": {"default_multiplier": 0.9, "model_multipliers": {}},
+				"images": {},
+				"videos": {
+					"seedance-2.6-flash": {
+						"resolution_prices": {
+							"720p": {"without_video_ref": 0.07, "with_video_ref": 0.14}
+						}
+					}
+				},
+				"audios": {}
+			},
+			"svip": {
+				"llm": {"default_multiplier": 0.8, "model_multipliers": {}},
+				"images": {},
+				"videos": {},
+				"audios": {}
+			}
+		}
+	}`
+	require.NoError(t, partialFlashRepo.Set(context.Background(), yingzoPricingSettingKey, partialFlashJSON))
+	partialPricingSvc := NewYingzoPricingService(partialFlashRepo, nil, nil, nil, nil, nil, nil, nil)
+	partialCfg := partialPricingSvc.GetConfig(context.Background())
+	partialFlash := partialCfg.Tiers[YingzoTierDefault].Videos[VideoModelSeedance26Flash]
+	require.InDelta(t, 0.052, partialFlash.ResolutionPrices["480p"].WithoutVideoRef, 1e-6)
+	require.InDelta(t, 0.104, partialFlash.ResolutionPrices["480p"].WithVideoRef, 1e-6)
+	require.InDelta(t, 0.09, partialFlash.ResolutionPrices["720p"].WithoutVideoRef, 1e-6)
+	require.InDelta(t, 0.18, partialFlash.ResolutionPrices["720p"].WithVideoRef, 1e-6)
+	require.InDelta(t, 0.40, partialFlash.ResolutionPrices["1080p"].WithoutVideoRef, 1e-6)
+	require.InDelta(t, 0.80, partialFlash.ResolutionPrices["1080p"].WithVideoRef, 1e-6)
+	vipFlash480Q, _ := partialPricingSvc.QuoteVideo(context.Background(), YingzoTierVIP, VideoModelSeedance26Flash, "480p", 5, false, nil)
+	require.InDelta(t, 0.26, vipFlash480Q.EstimatedCost, 1e-6) // 5 * 0.052 = 0.26
+	vipFlash480RefQ, _ := partialPricingSvc.QuoteVideo(context.Background(), YingzoTierVIP, VideoModelSeedance26Flash, "480p", 4, true, []float64{8.0})
+	require.InDelta(t, 0.416, vipFlash480RefQ.EstimatedCost, 1e-6) // 4 * 0.104 = 0.416
+	summary26F := partialPricingSvc.BuildVideoPricingSummary(context.Background(), YingzoTierDefault, VideoModelSeedance26Flash, []string{"480p", "720p", "1080p"})
+	require.Contains(t, summary26F, "480p: 无参考¥0.052/秒 / 有参考¥0.104/秒")
+	require.Contains(t, summary26F, "720p: 无参考¥0.09/秒 / 有参考¥0.18/秒")
+
+	// 验证管理端价格配置目录暴露 OutputDurationOnlyBilling=true 与 480p/720p/1080p
 	adminResp, err := pricingSvc.GetAdminCatalogAndConfig(context.Background())
 	require.NoError(t, err)
 	vidMetaByID := make(map[string]YingzoAdminVideoModelItem, len(adminResp.VideoModels))
@@ -1110,6 +1191,7 @@ func TestMaiTokenSDJAdapter_Seedance26_OutputDurationOnlyBillingAndYingzoPricing
 	}
 	require.True(t, vidMetaByID[VideoModelSeedance26].OutputDurationOnlyBilling)
 	require.True(t, vidMetaByID[VideoModelSeedance26Flash].OutputDurationOnlyBilling)
+	require.Equal(t, []string{"480p", "720p", "1080p"}, vidMetaByID[VideoModelSeedance26Flash].Resolutions)
 	require.False(t, vidMetaByID[VideoModelSeedance25].OutputDurationOnlyBilling)
 
 	// 验证 VIP 自定义多等级价格独立生效，且带参考视频仅按输出秒数结算

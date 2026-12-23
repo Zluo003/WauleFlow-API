@@ -292,7 +292,7 @@ export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
       'doubao-seedance-2-5-260628': ['480p', '720p', '1080p', '4k'],
       'doubao-seedance-2-5-flash-261115': ['480p', '720p'],
       'seedance-2.6': ['720p', '1080p', '4k'],
-      'seedance-2.6-flash': ['720p', '1080p']
+      'seedance-2.6-flash': ['480p', '720p', '1080p']
     }
   },
   {
@@ -507,11 +507,11 @@ export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
     currency: 'CNY',
     min_duration: 4,
     max_duration: 30,
-    resolutions: ['720p', '1080p'],
+    resolutions: ['480p', '720p', '1080p'],
     ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
     supports_retake: true,
     supports_audio: true,
-    pricing_summary: '720p: ¥0.078/0.156/秒 · 1080p: ¥0.351/0.689/秒',
+    pricing_summary: '480p: ¥0.052/0.104/秒 · 720p: ¥0.078/0.156/秒 · 1080p: ¥0.351/0.689/秒',
     supported_adapters: ['maitoken_sdj']
   },
   {
