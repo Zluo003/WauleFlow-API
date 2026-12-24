@@ -121,6 +121,119 @@
 
       <!-- Modality Sub-tabs -->
       <div v-else class="space-y-4">
+        <!-- ==================== 客户端外部 LLM API 密钥开放控制 ==================== -->
+        <div class="card p-5">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-base font-semibold text-gray-900 dark:text-white">
+                  客户端外部 LLM API 密钥（Codex / WorkBuddy / Claude Code / Gemini CLI）
+                </h3>
+                <span class="inline-flex items-center rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+                  复用上方 WauleFlow 价格与 VIP/SVIP 折扣
+                </span>
+              </div>
+              <p class="text-xs text-gray-500 dark:text-gray-400">
+                仅当对应默认分组已开启且在下方完成了 LLM 价格配置时，客户端「设置 → 账号 → API 密钥」才会自动签发并显示脱敏密钥；关闭开关将同步停用对应默认分组并立即隐藏客户端密钥。
+              </p>
+            </div>
+
+            <div class="flex items-center gap-3 rounded-xl border border-gray-200 bg-gray-50/80 px-3.5 py-2.5 dark:border-dark-600 dark:bg-dark-700/40">
+              <div class="space-y-0.5">
+                <div class="text-xs font-medium text-gray-800 dark:text-gray-200">
+                  仅充值过一次的用户可用
+                </div>
+                <div class="text-[11px] text-gray-500 dark:text-gray-400">
+                  开启后未充值用户不解锁外部密钥（团队成员按主账号判定）
+                </div>
+              </div>
+              <Toggle
+                :model-value="clientApiKeysConfig.require_recharged"
+                @update:model-value="setClientApiKeysRequireRecharged"
+              />
+            </div>
+          </div>
+
+          <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div
+              v-for="card in clientApiKeyCards"
+              :key="card.slot"
+              class="flex flex-col justify-between rounded-xl border p-4 transition-colors"
+              :class="
+                card.enabled && card.effectivePriceConfigured
+                  ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-800/60 dark:bg-emerald-900/10'
+                  : 'border-gray-200 bg-gray-50/60 dark:border-dark-600 dark:bg-dark-700/30'
+              "
+            >
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-semibold text-gray-900 dark:text-white">
+                      {{ card.label }}
+                    </span>
+                    <code class="rounded bg-gray-200/70 px-1.5 py-0.5 text-[11px] text-gray-700 dark:bg-dark-600 dark:text-gray-300">
+                      {{ card.groupName }}
+                    </code>
+                    <span
+                      v-if="card.groupId > 0"
+                      class="text-[11px] text-gray-400 dark:text-gray-500"
+                    >
+                      #{{ card.groupId }}
+                    </span>
+                  </div>
+                  <Toggle
+                    :model-value="card.enabled"
+                    :disabled="!card.groupExists || (!card.enabled && !card.effectivePriceConfigured)"
+                    @update:model-value="(val) => setClientApiKeySlotEnabled(card.slot, val)"
+                  />
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span
+                    class="inline-flex items-center rounded-full px-2 py-0.5 font-medium"
+                    :class="
+                      card.effectivePriceConfigured
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                    "
+                  >
+                    {{ card.effectivePriceConfigured ? `已配置价格 · ${card.effectivePricedCount} 模型` : '未配置价格 · 不可开启' }}
+                  </span>
+                  <span
+                    class="inline-flex items-center rounded-full px-2 py-0.5 font-medium"
+                    :class="
+                      card.groupActive
+                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                        : 'bg-gray-200 text-gray-600 dark:bg-dark-600 dark:text-gray-300'
+                    "
+                  >
+                    {{ card.groupActive ? '分组运行中' : '分组未启用' }}
+                  </span>
+                  <span
+                    v-if="card.groupExists"
+                    class="inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                  >
+                    活跃账号 {{ card.activeAccounts }}
+                  </span>
+                </div>
+
+                <p v-if="!card.groupExists" class="text-[11px] leading-relaxed text-red-600 dark:text-red-400">
+                  {{ card.reason }}
+                </p>
+                <p v-else-if="!card.effectivePriceConfigured" class="text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                  请先在「渠道官方定价」设置人民币单价，或在下方「LLM 模型倍率」为 {{ card.label }} 模型设置倍率后再开启。
+                </p>
+                <p v-else-if="card.enabled && card.activeAccounts === 0" class="text-[11px] leading-relaxed text-amber-600 dark:text-amber-400">
+                  提示：价格已就绪，请确认在「账号管理」中已为 {{ card.groupName }} 分组绑定对应平台账号。
+                </p>
+                <p v-else class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
+                  {{ card.enabled ? '保存后客户端将向用户展示脱敏密钥并支持一键复制。' : '当前未开放，客户端不显示此平台密钥。' }}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="inline-flex rounded-xl border border-gray-200 bg-white p-1 shadow-sm dark:border-dark-700 dark:bg-dark-800">
             <button
@@ -854,6 +967,8 @@ import {
   type YingzoAdminLLMModelItem,
   type YingzoAdminVideoModelItem,
   type YingzoAudioModelPricing,
+  type YingzoClientAPIKeyGroupStatus,
+  type YingzoClientAPIKeysConfig,
   type YingzoPricingConfig,
   type YingzoTier,
   type YingzoTierGroupMeta,
@@ -889,6 +1004,13 @@ const emptyTierConfig = (): YingzoTierPricingConfig => ({
   audios: {}
 })
 
+const emptyClientApiKeysConfig = (): YingzoClientAPIKeysConfig => ({
+  openai: { enabled: false },
+  gemini: { enabled: false },
+  claude: { enabled: false },
+  require_recharged: false
+})
+
 const config = ref<YingzoPricingConfig>({
   version: 1,
   currency: 'CNY',
@@ -902,7 +1024,8 @@ const config = ref<YingzoPricingConfig>({
     images: [],
     videos: [],
     audios: []
-  }
+  },
+  client_api_keys: emptyClientApiKeysConfig()
 })
 
 const llmModels = ref<YingzoAdminLLMModelItem[]>([])
@@ -910,6 +1033,131 @@ const imageModels = ref<YingzoAdminImageModelItem[]>([])
 const videoModels = ref<YingzoAdminVideoModelItem[]>([])
 const audioModels = ref<YingzoAdminAudioModelItem[]>([])
 const tierGroups = ref<YingzoTierGroupMeta[]>([])
+const clientApiKeyStatuses = ref<YingzoClientAPIKeyGroupStatus[]>([])
+
+type ClientApiKeySlot = 'openai' | 'gemini' | 'claude'
+
+const clientApiKeysConfig = computed<YingzoClientAPIKeysConfig>(() => {
+  if (!config.value.client_api_keys) {
+    config.value.client_api_keys = emptyClientApiKeysConfig()
+  }
+  return config.value.client_api_keys
+})
+
+function inferClientSlotForModel(modelId: string, platform?: string): ClientApiKeySlot | '' {
+  const normPlatform = (platform || '').trim().toLowerCase()
+  if (normPlatform === 'openai') return 'openai'
+  if (normPlatform === 'gemini') return 'gemini'
+  if (normPlatform === 'anthropic' || normPlatform === 'claude') return 'claude'
+
+  let lower = (modelId || '').trim().toLowerCase()
+  const slash = lower.lastIndexOf('/')
+  if (slash >= 0 && slash < lower.length - 1) {
+    const prefix = lower.slice(0, slash)
+    if (prefix === 'openai') return 'openai'
+    if (prefix === 'gemini' || prefix === 'google') return 'gemini'
+    if (prefix === 'anthropic' || prefix === 'claude') return 'claude'
+    lower = lower.slice(slash + 1)
+  }
+  if (lower.startsWith('claude')) return 'claude'
+  if (lower.startsWith('gemini') || lower.startsWith('gemma')) return 'gemini'
+  if (
+    lower.startsWith('gpt-') ||
+    lower.startsWith('gpt5') ||
+    lower.startsWith('chatgpt') ||
+    lower.startsWith('codex') ||
+    lower.startsWith('o1') ||
+    lower.startsWith('o3') ||
+    lower.startsWith('o4')
+  ) {
+    return 'openai'
+  }
+  return ''
+}
+
+const clientApiKeyCards = computed(() => {
+  const defaultMeta: Array<{ slot: ClientApiKeySlot; label: string; groupName: string }> = [
+    { slot: 'openai', label: 'OpenAI', groupName: 'openai' },
+    { slot: 'gemini', label: 'Gemini', groupName: 'gemini' },
+    { slot: 'claude', label: 'Claude', groupName: 'claude' }
+  ]
+  const statusMap = new Map<string, YingzoClientAPIKeyGroupStatus>()
+  for (const st of clientApiKeyStatuses.value) {
+    statusMap.set(st.slot, st)
+  }
+  const yingzoTier = config.value.tiers.yingzo || emptyTierConfig()
+  const disabledSet = new Set((config.value.disabled_models?.llm || []).map((m) => normalizeModelKey(m)))
+  const defaultMult = Number(yingzoTier.llm.default_multiplier) || 0
+  const explicitMults = yingzoTier.llm.model_multipliers || {}
+
+  return defaultMeta.map((meta) => {
+    const st = statusMap.get(meta.slot)
+    const enabled = Boolean(clientApiKeysConfig.value[meta.slot]?.enabled)
+    let draftPricedCount = 0
+    const seen = new Set<string>()
+    for (const item of llmModels.value) {
+      const slot = inferClientSlotForModel(item.id, item.platform)
+      if (slot !== meta.slot) continue
+      const key = normalizeModelKey(item.id)
+      if (!key || disabledSet.has(key) || seen.has(key)) continue
+      seen.add(key)
+      const explicitMult = explicitMults[key]
+      const hasExplicitMult = typeof explicitMult === 'number' && Number.isFinite(explicitMult) && explicitMult > 0
+      const effectiveMult = hasExplicitMult ? explicitMult : defaultMult
+      const hasPositiveBase =
+        (typeof item.channel_input_price_per_m === 'number' && item.channel_input_price_per_m > 0) ||
+        (typeof item.channel_output_price_per_m === 'number' && item.channel_output_price_per_m > 0)
+      const priced =
+        (item.has_explicit_channel_price && effectiveMult > 0) ||
+        hasExplicitMult ||
+        (hasPositiveBase && defaultMult > 0 && defaultMult !== 1)
+      if (priced) draftPricedCount++
+    }
+    for (const [k, mult] of Object.entries(explicitMults)) {
+      const key = normalizeModelKey(k)
+      if (!key || seen.has(key) || disabledSet.has(key)) continue
+      if (inferClientSlotForModel(key) !== meta.slot) continue
+      if (typeof mult === 'number' && Number.isFinite(mult) && mult > 0) {
+        seen.add(key)
+        draftPricedCount++
+      }
+    }
+    const effectivePricedCount = Math.max(draftPricedCount, !dirty.value ? (st?.priced_model_count ?? 0) : 0)
+    const effectivePriceConfigured = dirty.value
+      ? draftPricedCount > 0
+      : Boolean(st?.price_configured || draftPricedCount > 0)
+
+    return {
+      slot: meta.slot,
+      label: st?.label || meta.label,
+      groupName: st?.group_name || meta.groupName,
+      groupId: st?.group_id ?? 0,
+      groupExists: st ? st.group_exists : false,
+      groupActive: st ? st.group_active : false,
+      activeAccounts: st?.active_accounts ?? 0,
+      reason: st?.reason || '',
+      enabled,
+      effectivePricedCount,
+      effectivePriceConfigured
+    }
+  })
+})
+
+function setClientApiKeySlotEnabled(slot: ClientApiKeySlot, val: boolean) {
+  if (!config.value.client_api_keys) {
+    config.value.client_api_keys = emptyClientApiKeysConfig()
+  }
+  config.value.client_api_keys[slot] = { enabled: Boolean(val) }
+  dirty.value = true
+}
+
+function setClientApiKeysRequireRecharged(val: boolean) {
+  if (!config.value.client_api_keys) {
+    config.value.client_api_keys = emptyClientApiKeysConfig()
+  }
+  config.value.client_api_keys.require_recharged = Boolean(val)
+  dirty.value = true
+}
 
 const tierGroupIdMap = computed<Record<YingzoTier, number>>(() => {
   const map: Record<YingzoTier, number> = { yingzo: 0, vip: 0, svip: 0 }
@@ -1498,6 +1746,12 @@ function hydrateConfig(raw: YingzoPricingConfig): YingzoPricingConfig {
       images: (raw?.disabled_models?.images || []).map((id) => normalizeModelKey(id)).filter(Boolean),
       videos: (raw?.disabled_models?.videos || []).map((id) => normalizeModelKey(id)).filter(Boolean),
       audios: (raw?.disabled_models?.audios || []).map((id) => normalizeModelKey(id)).filter(Boolean)
+    },
+    client_api_keys: {
+      openai: { enabled: Boolean(raw?.client_api_keys?.openai?.enabled) },
+      gemini: { enabled: Boolean(raw?.client_api_keys?.gemini?.enabled) },
+      claude: { enabled: Boolean(raw?.client_api_keys?.claude?.enabled) },
+      require_recharged: Boolean(raw?.client_api_keys?.require_recharged)
     }
   }
 }
@@ -1512,6 +1766,7 @@ async function loadData() {
     videoModels.value = res.video_models || []
     audioModels.value = res.audio_models || []
     tierGroups.value = res.tier_groups || []
+    clientApiKeyStatuses.value = res.client_api_key_statuses || []
     dirty.value = false
   } catch (error: unknown) {
     const msg =
@@ -1531,6 +1786,7 @@ async function handleSave() {
     config.value = hydrateConfig(saved)
     dirty.value = false
     appStore.showSuccess('WauleFlow 模型价格配置已保存并立即生效')
+    await loadData()
   } catch (error: unknown) {
     const msg =
       (error as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ||

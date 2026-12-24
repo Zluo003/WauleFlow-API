@@ -308,6 +308,8 @@ type APIKeyService struct {
 	concurrencyService        *ConcurrencyService
 	authService               *AuthService
 	teamAuthReader            TeamActiveMemberReader
+	yingzoPricingSvc          *YingzoPricingService
+	rechargeCache             sync.Map // payerUserID(int64) -> cachedRechargeEntry
 	cfg                       *config.Config
 	authCacheL1               *ristretto.Cache
 	authNegativeCacheL1       *ristretto.Cache

@@ -13,15 +13,20 @@ const (
 	StatusAPIKeyQuotaExhausted = "quota_exhausted"
 	StatusAPIKeyExpired        = "expired"
 
-	APIKeyKindUser       = "user"
-	APIKeyKindAppManaged = "app_managed"
+	APIKeyKindUser          = "user"
+	APIKeyKindAppManaged    = "app_managed"
+	APIKeyKindClientManaged = "client_managed"
 )
 
 func NormalizeAPIKeyKind(kind string) string {
-	if kind == APIKeyKindAppManaged {
+	switch kind {
+	case APIKeyKindAppManaged:
 		return APIKeyKindAppManaged
+	case APIKeyKindClientManaged:
+		return APIKeyKindClientManaged
+	default:
+		return APIKeyKindUser
 	}
-	return APIKeyKindUser
 }
 
 // Rate limit window durations
@@ -81,6 +86,10 @@ func (k *APIKey) IsActive() bool {
 
 func (k *APIKey) IsAppManaged() bool {
 	return k != nil && k.Kind == APIKeyKindAppManaged
+}
+
+func (k *APIKey) IsClientManaged() bool {
+	return k != nil && k.Kind == APIKeyKindClientManaged
 }
 
 // HasRateLimits returns true if any rate limit window is configured

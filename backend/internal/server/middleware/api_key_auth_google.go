@@ -180,6 +180,16 @@ func APIKeyAuthWithSubscriptionGoogle(apiKeyService *service.APIKeyService, subs
 			abortWithGoogleError(c, 403, "API Key 所属专属分组不再允许当前用户使用")
 			return
 		}
+		if apiKey.IsClientManaged() {
+			if accessErr := apiKeyService.CheckClientManagedKeyAccess(c.Request.Context(), apiKey); accessErr != nil {
+				statusCode := 403
+				if !errors.Is(accessErr, service.ErrClientLLMRechargeRequired) && !errors.Is(accessErr, service.ErrClientLLMGroupUnavailable) {
+					statusCode = 503
+				}
+				abortWithGoogleError(c, statusCode, accessErr.Error())
+				return
+			}
+		}
 
 		// 简易模式：跳过余额和订阅检查
 		if cfg.RunMode == config.RunModeSimple {

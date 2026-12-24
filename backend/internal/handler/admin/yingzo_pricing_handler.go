@@ -67,6 +67,11 @@ func (h *YingzoPricingHandler) UpdateConfig(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
+	if h.authCacheInvalidator != nil {
+		for _, gid := range h.pricingSvc.ListClientLLMGroupIDs(c.Request.Context()) {
+			h.authCacheInvalidator.InvalidateAuthCacheByGroupID(c.Request.Context(), gid)
+		}
+	}
 	response.Success(c, updated)
 }
 

@@ -193,6 +193,18 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		if abortIfAPIKeyGroupNotAllowed(c, apiKey) {
 			return
 		}
+		if apiKey.IsClientManaged() {
+			if accessErr := apiKeyService.CheckClientManagedKeyAccess(c.Request.Context(), apiKey); accessErr != nil {
+				if errors.Is(accessErr, service.ErrClientLLMRechargeRequired) {
+					AbortWithError(c, http.StatusForbidden, "CLIENT_LLM_RECHARGE_REQUIRED", accessErr.Error())
+				} else if errors.Is(accessErr, service.ErrClientLLMGroupUnavailable) {
+					AbortWithError(c, http.StatusForbidden, "CLIENT_LLM_GROUP_UNAVAILABLE", accessErr.Error())
+				} else {
+					AbortWithError(c, http.StatusServiceUnavailable, "RECHARGE_CHECK_UNAVAILABLE", accessErr.Error())
+				}
+				return
+			}
+		}
 		ctx := context.WithValue(c.Request.Context(), ctxkey.UserID, apiKey.User.ID)
 		// 请求头覆写变量（{{user_id}} 等）的取值来源：只在此处由已认证的 Key 建立。
 		ctx = service.WithHeaderOverrideRequestScope(ctx, apiKey.User.ID, apiKey.ID, apiKey.GroupID)

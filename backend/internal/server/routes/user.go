@@ -58,6 +58,9 @@ func RegisterUserRoutes(
 			user.POST("/auth-identities/bind/start", h.User.StartIdentityBinding)
 			user.GET("/api-keys/:id/usage/daily", selfServiceGuard, panelRateLimiter.Heavy(), h.Usage.GetMyAPIKeyDailyUsage)
 			user.GET("/platform-quotas", h.User.GetMyPlatformQuotas)
+			// 客户端外部 LLM（OpenAI / Gemini / Claude）受控托管密钥（仅展示网关已开启且已配置价格的默认分组）
+			user.GET("/client-api-keys", h.User.GetClientAPIKeys)
+			user.POST("/client-api-keys/:platform/reset", h.User.ResetClientAPIKey)
 
 			// 通知邮箱管理
 			notifyEmail := user.Group("/notify-email")

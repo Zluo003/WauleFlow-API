@@ -46,12 +46,42 @@ export interface YingzoDisabledModels {
   audios?: string[]
 }
 
+export interface YingzoClientAPIKeyGroupConfig {
+  enabled: boolean
+}
+
+export interface YingzoClientAPIKeysConfig {
+  openai: YingzoClientAPIKeyGroupConfig
+  gemini: YingzoClientAPIKeyGroupConfig
+  claude: YingzoClientAPIKeyGroupConfig
+  require_recharged: boolean
+}
+
+export interface YingzoClientAPIKeyGroupStatus {
+  slot: 'openai' | 'gemini' | 'claude'
+  label: string
+  platform: string
+  group_id: number
+  group_name: string
+  group_exists: boolean
+  group_active: boolean
+  enabled: boolean
+  price_configured: boolean
+  ready: boolean
+  reason?: string
+  active_accounts: number
+  enabled_model_count: number
+  priced_model_count: number
+  available_models: string[]
+}
+
 export interface YingzoPricingConfig {
   version: number
   currency: string
   updated_at?: string
   tiers: Record<YingzoTier, YingzoTierPricingConfig>
   disabled_models?: YingzoDisabledModels
+  client_api_keys?: YingzoClientAPIKeysConfig
 }
 
 export interface YingzoAdminLLMModelItem {
@@ -104,6 +134,7 @@ export interface YingzoAdminPricingResponse {
   video_models: YingzoAdminVideoModelItem[]
   audio_models: YingzoAdminAudioModelItem[]
   tier_groups: YingzoTierGroupMeta[]
+  client_api_key_statuses?: YingzoClientAPIKeyGroupStatus[]
 }
 
 export interface SetUserTierResponse {

@@ -254,6 +254,12 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
+	if h.apiKeyService != nil {
+		if keyErr := h.apiKeyService.EnsureUserClientManagedLLMKeys(c.Request.Context(), user); keyErr != nil {
+			slog.Warn("failed to provision client llm api keys on register", "error", keyErr, "user_id", user.ID)
+		}
+	}
+
 	h.respondWithTokenPair(c, user)
 }
 

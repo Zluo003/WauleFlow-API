@@ -100,6 +100,7 @@ type YingzoPricingConfig struct {
 	UpdatedAt      string                             `json:"updated_at,omitempty"`
 	Tiers          map[string]YingzoTierPricingConfig `json:"tiers"`
 	DisabledModels YingzoDisabledModels               `json:"disabled_models,omitempty"`
+	ClientAPIKeys  YingzoClientAPIKeysConfig          `json:"client_api_keys"`
 }
 
 // YingzoAdminLLMModelItem 为管理端 LLM 倍率表格提供渠道官方原价预览。
@@ -152,12 +153,13 @@ type YingzoTierGroupMeta struct {
 
 // YingzoAdminPricingResponse 是 GET /api/v1/admin/yingzo-pricing 响应体。
 type YingzoAdminPricingResponse struct {
-	Config      YingzoPricingConfig         `json:"config"`
-	LLMModels   []YingzoAdminLLMModelItem   `json:"llm_models"`
-	ImageModels []YingzoAdminImageModelItem `json:"image_models"`
-	VideoModels []YingzoAdminVideoModelItem `json:"video_models"`
-	AudioModels []YingzoAdminAudioModelItem `json:"audio_models"`
-	TierGroups  []YingzoTierGroupMeta       `json:"tier_groups"`
+	Config               YingzoPricingConfig             `json:"config"`
+	LLMModels            []YingzoAdminLLMModelItem       `json:"llm_models"`
+	ImageModels          []YingzoAdminImageModelItem     `json:"image_models"`
+	VideoModels          []YingzoAdminVideoModelItem     `json:"video_models"`
+	AudioModels          []YingzoAdminAudioModelItem     `json:"audio_models"`
+	TierGroups           []YingzoTierGroupMeta           `json:"tier_groups"`
+	ClientAPIKeyStatuses []YingzoClientAPIKeyGroupStatus `json:"client_api_key_statuses"`
 }
 
 type cachedTierGroupIDs struct {
@@ -184,11 +186,13 @@ type YingzoPricingService struct {
 	pricingResolver *ModelPricingResolver
 	channelService  *ChannelService
 
-	mu            sync.RWMutex
-	cachedCfg     *YingzoPricingConfig
-	cfgExpiresAt  time.Time
-	tierGroups    cachedTierGroupIDs
-	userTierCache map[int64]cachedUserTier
+	mu                         sync.RWMutex
+	cachedCfg                  *YingzoPricingConfig
+	cfgExpiresAt               time.Time
+	clientKeyStatuses          []YingzoClientAPIKeyGroupStatus
+	clientKeyStatusesExpiresAt time.Time
+	tierGroups                 cachedTierGroupIDs
+	userTierCache              map[int64]cachedUserTier
 }
 
 func NewYingzoPricingService(
@@ -221,13 +225,16 @@ func (s *YingzoPricingService) SetTeamAuthReader(reader TeamActiveMemberReader) 
 	s.teamAuthReader = reader
 }
 
-// IsYingzoManagedGroup 判断给定分组是否属于 WauleFlow 聚合体系（yingzo / vip / svip）。
+// IsYingzoManagedGroup 判断给定分组是否属于 WauleFlow 定价托管体系（yingzo / vip / svip 以及默认外部 LLM 分组 openai / gemini / claude）。
 func (s *YingzoPricingService) IsYingzoManagedGroup(group *Group) bool {
 	if group == nil {
 		return false
 	}
 	name := strings.ToLower(strings.TrimSpace(group.Name))
-	return name == YingzoTierDefault || name == YingzoTierVIP || name == YingzoTierSVIP
+	if name == YingzoTierDefault || name == YingzoTierVIP || name == YingzoTierSVIP {
+		return true
+	}
+	return IsDefaultClientLLMGroup(group)
 }
 
 func disabledModelMatches(disabled []string, candidates ...string) bool {
@@ -585,6 +592,7 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 			Videos: normalizeYingzoDisabledList(src.DisabledModels.Videos, canonicalYingzoVideoModelKey),
 			Audios: normalizeYingzoDisabledList(src.DisabledModels.Audios, canonicalYingzoAudioModelKey),
 		},
+		ClientAPIKeys: src.ClientAPIKeys,
 	}
 	defaults := defaultYingzoTierPricingConfig()
 	for _, tier := range orderedYingzoTiers {
@@ -891,6 +899,10 @@ func (s *YingzoPricingService) UpdateConfig(ctx context.Context, input YingzoPri
 	normalized.Currency = "CNY"
 	normalized.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
+	if err := s.ValidateClientAPIKeysConfig(ctx, normalized); err != nil {
+		return nil, err
+	}
+
 	data, err := json.Marshal(normalized)
 	if err != nil {
 		return nil, fmt.Errorf("marshal yingzo pricing config: %w", err)
@@ -899,10 +911,16 @@ func (s *YingzoPricingService) UpdateConfig(ctx context.Context, input YingzoPri
 		return nil, fmt.Errorf("persist yingzo pricing config: %w", err)
 	}
 
+	if _, syncErr := s.SyncClientLLMDefaultGroupStatuses(ctx, normalized); syncErr != nil {
+		return nil, syncErr
+	}
+
 	s.mu.Lock()
 	cp := cloneYingzoPricingConfig(normalized)
 	s.cachedCfg = &cp
 	s.cfgExpiresAt = time.Now().Add(yingzoPricingCacheTTL)
+	s.clientKeyStatuses = nil
+	s.clientKeyStatusesExpiresAt = time.Time{}
 	s.mu.Unlock()
 	return &normalized, nil
 }
@@ -2117,6 +2135,7 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 			}
 		}
 	}
+	s.collectClientLLMAdminModels(ctx, addLLM)
 
 	builtinImageFlags := func(modelID string) (supportsRef bool, supportsLayer bool, defaultRes []string) {
 		if spec, ok := GetBuiltinImageModelSpec(modelID); ok {
@@ -2374,12 +2393,13 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 	}
 
 	return &YingzoAdminPricingResponse{
-		Config:      cfg,
-		LLMModels:   llmList,
-		ImageModels: imgList,
-		VideoModels: vidList,
-		AudioModels: audList,
-		TierGroups:  tierGroups,
+		Config:               cfg,
+		LLMModels:            llmList,
+		ImageModels:          imgList,
+		VideoModels:          vidList,
+		AudioModels:          audList,
+		TierGroups:           tierGroups,
+		ClientAPIKeyStatuses: s.EvaluateAllClientAPIKeyGroupStatuses(ctx, cfg, false),
 	}, nil
 }
 

@@ -23,6 +23,7 @@ type UserHandler struct {
 	affiliateService      *service.AffiliateService
 	userPlatformQuotaRepo service.UserPlatformQuotaRepository
 	teamService           *service.TeamService
+	apiKeyService         *service.APIKeyService
 }
 
 func (h *UserHandler) SetTeamService(teamService *service.TeamService) {
@@ -30,6 +31,13 @@ func (h *UserHandler) SetTeamService(teamService *service.TeamService) {
 		return
 	}
 	h.teamService = teamService
+}
+
+func (h *UserHandler) SetAPIKeyService(apiKeyService *service.APIKeyService) {
+	if h == nil {
+		return
+	}
+	h.apiKeyService = apiKeyService
 }
 
 // NewUserHandler creates a new UserHandler
@@ -700,4 +708,85 @@ func buildUserProfileSourceContext(provider string) *userProfileSourceContext {
 		Provider: provider,
 		Source:   provider,
 	}
+}
+
+func resolveRequestPublicBaseURL(c *gin.Context) string {
+	if c == nil || c.Request == nil {
+		return ""
+	}
+	scheme := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto"))
+	if idx := strings.Index(scheme, ","); idx >= 0 {
+		scheme = strings.TrimSpace(scheme[:idx])
+	}
+	if scheme == "" {
+		if c.Request.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+	host := strings.TrimSpace(c.GetHeader("X-Forwarded-Host"))
+	if idx := strings.Index(host, ","); idx >= 0 {
+		host = strings.TrimSpace(host[:idx])
+	}
+	if host == "" {
+		host = strings.TrimSpace(c.Request.Host)
+	}
+	if host == "" {
+		return ""
+	}
+	return scheme + "://" + host
+}
+
+// GetClientAPIKeys GET /api/v1/user/client-api-keys
+// 返回当前用户在网关已开启且已配置价格的 OpenAI / Gemini / Claude 默认分组下的客户端 API 密钥（按需懒补建）。
+func (h *UserHandler) GetClientAPIKeys(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	if h.apiKeyService == nil {
+		response.Success(c, &service.ClientLLMAPIKeysResult{
+			BillingTier: service.YingzoTierDefault,
+			Items:       []service.ClientLLMAPIKeyItem{},
+		})
+		return
+	}
+	result, err := h.apiKeyService.GetUserClientManagedLLMKeys(
+		c.Request.Context(),
+		subject.UserID,
+		resolveRequestPublicBaseURL(c),
+	)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+// ResetClientAPIKey POST /api/v1/user/client-api-keys/:platform/reset
+// 重置用户在指定外部 LLM 默认分组（openai / gemini / claude）下的客户端 API 密钥并立即吊销旧密钥。
+func (h *UserHandler) ResetClientAPIKey(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	if h.apiKeyService == nil {
+		response.InternalError(c, "API key service unavailable")
+		return
+	}
+	platform := strings.TrimSpace(c.Param("platform"))
+	item, err := h.apiKeyService.ResetUserClientManagedLLMKey(
+		c.Request.Context(),
+		subject.UserID,
+		platform,
+		resolveRequestPublicBaseURL(c),
+	)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, item)
 }

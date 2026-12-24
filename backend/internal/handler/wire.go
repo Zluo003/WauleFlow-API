@@ -230,15 +230,18 @@ func ProvideHandlers(
 	clientReleasePublicHandler *ClientReleasePublicHandler,
 	teamService *service.TeamService,
 	apiKeyService *service.APIKeyService,
+	yingzoPricingSvc *service.YingzoPricingService,
 	settingService *service.SettingService,
 	teamRepo service.TeamRepository,
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
 ) *Handlers {
+	apiKeyService.SetYingzoPricingService(yingzoPricingSvc)
 	authHandler.SetTeamService(teamService)
 	authHandler.SetAPIKeyService(apiKeyService)
 	userHandler.SetTeamService(teamService)
+	userHandler.SetAPIKeyService(apiKeyService)
 	paymentHandler.SetCheckoutPolicyDeps(settingService, teamRepo)
 	return &Handlers{
 		Auth:             authHandler,

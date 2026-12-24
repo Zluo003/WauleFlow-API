@@ -50,7 +50,7 @@ func (APIKey) Fields() []ent.Field {
 		field.String("kind").
 			MaxLen(20).
 			Default("user").
-			Comment("API Key kind: user or app_managed"),
+			Comment("API Key kind: user, app_managed or client_managed"),
 		field.Time("last_used_at").
 			Optional().
 			Nillable().
