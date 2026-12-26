@@ -1038,10 +1038,7 @@ const clientApiKeyStatuses = ref<YingzoClientAPIKeyGroupStatus[]>([])
 type ClientApiKeySlot = 'openai' | 'gemini' | 'claude'
 
 const clientApiKeysConfig = computed<YingzoClientAPIKeysConfig>(() => {
-  if (!config.value.client_api_keys) {
-    config.value.client_api_keys = emptyClientApiKeysConfig()
-  }
-  return config.value.client_api_keys
+  return config.value.client_api_keys ?? emptyClientApiKeysConfig()
 })
 
 function inferClientSlotForModel(modelId: string, platform?: string): ClientApiKeySlot | '' {
@@ -1616,21 +1613,27 @@ function handleAddImageModel() {
 function handleAddVideoModel() {
   const id = newVideoModelId.value.trim().toLowerCase()
   if (!id) return
+  const isKlingEco = id === 'kling-4.5-preview-eco'
   if (!videoModels.value.some((m) => m.id.toLowerCase() === id)) {
     videoModels.value.push({
       id,
-      label: id,
-      resolutions: ['480p', '720p', '1080p', '4k']
+      label: isKlingEco ? 'Kling 4.5 Preview 特价' : id,
+      resolutions: isKlingEco ? ['480p', '1080p'] : ['480p', '720p', '1080p', '4k']
     })
   }
   const entry = ensureVideoEntry(id)
   if (Object.keys(entry.resolution_prices).length === 0) {
-    entry.resolution_prices = {
-      '480p': { without_video_ref: 0.7, with_video_ref: 0.5 },
-      '720p': { without_video_ref: 1.0, with_video_ref: 0.7 },
-      '1080p': { without_video_ref: 1.8, with_video_ref: 1.2 },
-      '4k': { without_video_ref: 3.2, with_video_ref: 2.2 }
-    }
+    entry.resolution_prices = isKlingEco
+      ? {
+          '480p': { without_video_ref: 0.25, with_video_ref: 0.25 },
+          '1080p': { without_video_ref: 0.75, with_video_ref: 0.75 }
+        }
+      : {
+          '480p': { without_video_ref: 0.7, with_video_ref: 0.5 },
+          '720p': { without_video_ref: 1.0, with_video_ref: 0.7 },
+          '1080p': { without_video_ref: 1.8, with_video_ref: 1.2 },
+          '4k': { without_video_ref: 3.2, with_video_ref: 2.2 }
+        }
   }
   newVideoModelId.value = ''
   dirty.value = true

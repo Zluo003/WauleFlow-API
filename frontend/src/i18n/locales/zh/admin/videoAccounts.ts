@@ -1,7 +1,7 @@
 export default {
   videoAccounts: {
     title: '视频账号',
-    description: '集中管理 Seedance、MaiToken、XingAPI 等上游视频供应商账号、逻辑模型映射与自动故障切换调度',
+    description: '集中管理 Seedance、MaiToken、NSKeven、XingAPI 等上游视频供应商账号、逻辑模型映射与自动故障切换调度',
     imageTitle: '图片账号',
     imageDescription: '集中管理 Seedream 5.5、Muse Image 2.0、Midjourney V9 等上游图片供应商账号、号池并发与故障切换调度',
     audioTitle: '音频账号',
@@ -65,7 +65,7 @@ export default {
     },
     empty: {
       title: '暂无视频供应商账号',
-      description: '添加 Seedance 官方协议、MaiToken 或 XingAPI 账号后，系统将自动聚合可用视频模型并按优先级调度。',
+      description: '添加 Seedance 官方协议、MaiToken、NSKeven 或 XingAPI 账号后，系统将自动聚合可用视频模型并按优先级调度。',
       imageTitle: '暂无图片供应商账号',
       imageDescription: '添加 MaiToken（Seedream 5.5）、Oairegbox（Muse Image 2.0）或 Midjourney (Discord) 图片账号后，系统将自动聚合可用生图模型与号池调度。',
       audioTitle: '暂无音频供应商账号',
@@ -102,6 +102,10 @@ export default {
       maitoken_kling: {
         name: 'MaiToken Kling',
         description: 'MaiToken kling4.5官方分组协议（/v1/videos），原生支持 Kling 4.5 Preview 1080p 直出、4-45 秒长时长、首尾帧及 480p 样片→1080p 一键转正',
+      },
+      nskeven: {
+        name: 'NSKeven',
+        description: 'NSKeven 视频协议（/v1/video/generations），支持 Kling 4.5 Preview 特价 4-45 秒与首尾帧，按分辨率自动路由 480p（kling-4.5-preview）/ 1080p（kling-4.5-preview-1080p），不支持 480p 转 1080p 转正片',
       },
       maitoken: {
         name: 'MaiToken',
@@ -188,6 +192,7 @@ export default {
     },
     placeholders: {
       name: '例如：MaiToken-HappyWan 主力',
+      nskevenName: '例如：NSKeven-Kling 4.5 特价主力',
       imageName: '例如：MaiToken-Seedream 5.5 主力',
       midjourneyName: '例如：MJ-Discord 主号 01',
       audioName: '例如：MaiToken-Seed Audio 1.5 主力',
@@ -219,6 +224,7 @@ export default {
       collapse: '收起',
       expandOptional: '展开（可选）',
       upstreamModelPlaceholder: '自定义上游模型名（留空同名透传）',
+      nskevenMappingHint: 'NSKeven 映射说明：kling-4.5-preview-eco 留空或保持 kling-4.5-preview 时，480p 自动路由至 kling-4.5-preview、1080p 自动路由至 kling-4.5-preview-1080p（经 /v1/video/generations 创建、/v1/videos/:task_id/content 鉴权下载）；不支持 480p 样片转 1080p 正片。',
       sections: {
         adapter: '选择上游协议适配器',
         adapterHint: '新建时切换适配器将自动填充默认地址与推荐模型',

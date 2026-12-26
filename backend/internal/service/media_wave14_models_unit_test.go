@@ -801,6 +801,14 @@ func TestVideoAdapters_DefaultOmitGenerateAudioAndSeedAndKeepStandardPricing(t *
 			duration:   5,
 			ratio:      "16:9",
 		},
+		{
+			name:       "nskeven_kling_eco",
+			adapter:    NewNSKevenVideoAdapter(srv.Client()),
+			model:      VideoModelKling45PreviewEco,
+			resolution: "1080p",
+			duration:   5,
+			ratio:      "16:9",
+		},
 	}
 
 	for _, tc := range adapters {

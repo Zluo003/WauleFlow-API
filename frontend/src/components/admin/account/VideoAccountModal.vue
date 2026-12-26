@@ -180,11 +180,13 @@
               :placeholder="
                 isMidjourneyDiscord
                   ? t('admin.videoAccounts.placeholders.midjourneyName')
-                  : form.modality === 'image'
-                    ? t('admin.videoAccounts.placeholders.imageName')
-                    : form.modality === 'audio'
-                      ? t('admin.videoAccounts.placeholders.audioName')
-                      : t('admin.videoAccounts.placeholders.name')
+                  : isNSKeven
+                    ? t('admin.videoAccounts.placeholders.nskevenName')
+                    : form.modality === 'image'
+                      ? t('admin.videoAccounts.placeholders.imageName')
+                      : form.modality === 'audio'
+                        ? t('admin.videoAccounts.placeholders.audioName')
+                        : t('admin.videoAccounts.placeholders.name')
               "
               required
             />
@@ -448,6 +450,14 @@
                 </div>
               </div>
             </label>
+          </div>
+
+          <div
+            v-if="isNSKeven"
+            class="mt-2.5 flex items-start gap-2 rounded-xl border border-cyan-200/80 bg-cyan-50/60 px-3 py-2 text-xs leading-relaxed text-cyan-800 dark:border-cyan-800/50 dark:bg-cyan-950/30 dark:text-cyan-200"
+          >
+            <Icon name="infoCircle" size="xs" class="mt-0.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
+            <span>{{ t('admin.videoAccounts.modal.nskevenMappingHint') }}</span>
           </div>
         </div>
 
@@ -916,6 +926,7 @@ const form = reactive({
 })
 
 const isMidjourneyDiscord = computed(() => form.adapter_type === 'midjourney_discord')
+const isNSKeven = computed(() => form.adapter_type === 'nskeven')
 
 const allAvailableGroups = computed<AdminGroup[]>(() =>
   props.groups && props.groups.length > 0 ? props.groups : localGroups.value
@@ -1644,6 +1655,9 @@ function adapterCardClass(type: MediaAdapterType): string {
   if (type === 'maitoken_kling') {
     return 'border-violet-500 bg-violet-50/50 ring-1 ring-violet-500/30 dark:border-violet-400 dark:bg-violet-950/30'
   }
+  if (type === 'nskeven') {
+    return 'border-cyan-500 bg-cyan-50/50 ring-1 ring-cyan-500/30 dark:border-cyan-400 dark:bg-cyan-950/30'
+  }
   if (type === 'maitoken') {
     return 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500/30 dark:border-emerald-400 dark:bg-emerald-950/30'
   }
@@ -1663,6 +1677,7 @@ function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') return 'bg-indigo-500'
   if (type === 'maitoken_sdj') return 'bg-sky-500'
   if (type === 'maitoken_kling') return 'bg-violet-500'
+  if (type === 'nskeven') return 'bg-cyan-500'
   if (type === 'maitoken') return 'bg-emerald-500'
   if (type === 'oairegbox') return 'bg-teal-500'
   if (type === 'midjourney_discord') return 'bg-purple-500'
@@ -1674,6 +1689,7 @@ function adapterCheckClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') return 'bg-indigo-600 text-white'
   if (type === 'maitoken_sdj') return 'bg-sky-600 text-white'
   if (type === 'maitoken_kling') return 'bg-violet-600 text-white'
+  if (type === 'nskeven') return 'bg-cyan-600 text-white'
   if (type === 'maitoken') return 'bg-emerald-600 text-white'
   if (type === 'oairegbox') return 'bg-teal-600 text-white'
   if (type === 'midjourney_discord') return 'bg-purple-600 text-white'
@@ -1690,6 +1706,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   }
   if (type === 'maitoken_kling') {
     return 'bg-violet-100/80 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300'
+  }
+  if (type === 'nskeven') {
+    return 'bg-cyan-100/80 text-cyan-700 dark:bg-cyan-900/40 dark:text-cyan-300'
   }
   if (type === 'maitoken') {
     return 'bg-emerald-100/80 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'

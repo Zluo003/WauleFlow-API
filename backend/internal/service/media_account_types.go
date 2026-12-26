@@ -16,6 +16,7 @@ const (
 	VideoAdapterMaiToken         = "maitoken"
 	VideoAdapterOairegbox        = "oairegbox"
 	VideoAdapterXingAPI          = "xingapi"
+	VideoAdapterNSKeven          = "nskeven"
 	ImageAdapterOpenAIImages     = "openai_images"
 	ImageAdapterMidjourney       = "midjourney_discord"
 	AudioAdapterAPIMart          = "apimart"

@@ -1,7 +1,7 @@
 export default {
   videoAccounts: {
     title: 'Video Accounts',
-    description: 'Manage upstream video provider accounts (Seedance, MaiToken, XingAPI), logical model bindings, and automatic failover scheduling',
+    description: 'Manage upstream video provider accounts (Seedance, MaiToken, NSKeven, XingAPI), logical model bindings, and automatic failover scheduling',
     imageTitle: 'Image Accounts',
     imageDescription: 'Manage upstream image provider accounts (Seedream 5.5, Muse Image 2.0, Midjourney V9), pool concurrency, and failover scheduling',
     audioTitle: 'Audio Accounts',
@@ -65,7 +65,7 @@ export default {
     },
     empty: {
       title: 'No video provider accounts yet',
-      description: 'Add a Seedance Official, MaiToken, or XingAPI account to expose video models with automatic failover.',
+      description: 'Add a Seedance Official, MaiToken, NSKeven, or XingAPI account to expose video models with automatic failover.',
       imageTitle: 'No image provider accounts yet',
       imageDescription: 'Add a MaiToken (Seedream 5.5), Oairegbox (Muse Image 2.0), or Midjourney (Discord) image account to enable generation models and pool scheduling.',
       audioTitle: 'No audio provider accounts yet',
@@ -102,6 +102,10 @@ export default {
       maitoken_kling: {
         name: 'MaiToken Kling',
         description: 'MaiToken kling4.5 official group protocol (/v1/videos) supporting Kling 4.5 Preview 1080p, 4-45s, first/last frames, and 480p draft to 1080p upgrade',
+      },
+      nskeven: {
+        name: 'NSKeven',
+        description: 'NSKeven video protocol (/v1/video/generations) for Kling 4.5 Preview Eco (4-45s, first/last frames). Auto-routes 480p to kling-4.5-preview and 1080p to kling-4.5-preview-1080p; 480p-to-1080p draft upgrade is not supported',
       },
       maitoken: {
         name: 'MaiToken',
@@ -188,6 +192,7 @@ export default {
     },
     placeholders: {
       name: 'e.g. MaiToken-HappyWan Primary',
+      nskevenName: 'e.g. NSKeven-Kling 4.5 Eco Primary',
       imageName: 'e.g. MaiToken-Seedream 5.5 Primary',
       midjourneyName: 'e.g. MJ-Discord Primary 01',
       audioName: 'e.g. MaiToken-Seed Audio 1.5 Primary',
@@ -219,6 +224,7 @@ export default {
       collapse: 'Collapse',
       expandOptional: 'Expand (Optional)',
       upstreamModelPlaceholder: 'Custom upstream model ID (blank = pass through)',
+      nskevenMappingHint: 'NSKeven routing: leave blank or keep kling-4.5-preview for kling-4.5-preview-eco to auto-route 480p to kling-4.5-preview and 1080p to kling-4.5-preview-1080p (via /v1/video/generations and authenticated /v1/videos/:task_id/content download); 480p-to-1080p draft upgrade is not supported.',
       sections: {
         adapter: 'Upstream Protocol Adapter',
         adapterHint: 'Switching adapter in create mode pre-fills default Base URL and recommended models',

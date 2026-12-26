@@ -11,18 +11,19 @@ const (
 	VideoBillingModeToken     = "token"
 	VideoBillingModePerSecond = "per_second"
 
-	VideoModelSeedance20      = "doubao-seedance-2-0-260128"
-	VideoModelSeedance20Fast  = "doubao-seedance-2-0-fast-260128"
-	VideoModelSeedance20Mini  = "doubao-seedance-2-0-mini-260615"
-	VideoModelSeedance25      = "doubao-seedance-2-5-260628"
-	VideoModelSeedance25Flash = "doubao-seedance-2-5-flash-261115"
-	VideoModelSeedance26      = "seedance-2.6"
-	VideoModelSeedance26Flash = "seedance-2.6-flash"
-	VideoModelHappyWan        = "happywan"
-	VideoModelHappyWanPrime   = "happywan-prime"
-	VideoModelMagi2           = "magi-2"
-	VideoModelKling45Preview  = "kling-4.5-preview"
-	VideoModelMuseVideo20     = "muse-video-2.0"
+	VideoModelSeedance20        = "doubao-seedance-2-0-260128"
+	VideoModelSeedance20Fast    = "doubao-seedance-2-0-fast-260128"
+	VideoModelSeedance20Mini    = "doubao-seedance-2-0-mini-260615"
+	VideoModelSeedance25        = "doubao-seedance-2-5-260628"
+	VideoModelSeedance25Flash   = "doubao-seedance-2-5-flash-261115"
+	VideoModelSeedance26        = "seedance-2.6"
+	VideoModelSeedance26Flash   = "seedance-2.6-flash"
+	VideoModelHappyWan          = "happywan"
+	VideoModelHappyWanPrime     = "happywan-prime"
+	VideoModelMagi2             = "magi-2"
+	VideoModelKling45Preview    = "kling-4.5-preview"
+	VideoModelKling45PreviewEco = "kling-4.5-preview-eco"
+	VideoModelMuseVideo20       = "muse-video-2.0"
 )
 
 // VideoAdapterCatalogItem 描述 Admin 端可选视频上游适配器元数据。
@@ -192,6 +193,24 @@ var (
 			},
 			DefaultModelResolutions: map[string][]string{
 				VideoModelKling45Preview: {"480p", "1080p"},
+			},
+		},
+		{
+			Type:           VideoAdapterNSKeven,
+			Name:           "NSKeven",
+			Description:    "NSKeven 视频协议（/v1/video/generations & /v1/videos/{id}/content），按分辨率自动将 480p 映射至 kling-4.5-preview、1080p 映射至 kling-4.5-preview-1080p，支持 4-45 秒与首尾帧，不支持 480p 转 1080p 转正",
+			DefaultBaseURL: "https://newapi.nskeven.uk",
+			DefaultModels: []string{
+				VideoModelKling45PreviewEco,
+			},
+			RecommendedModels: []string{
+				VideoModelKling45PreviewEco,
+			},
+			DefaultUpstreamModels: map[string]string{
+				VideoModelKling45PreviewEco: VideoModelKling45Preview,
+			},
+			DefaultModelResolutions: map[string][]string{
+				VideoModelKling45PreviewEco: {"480p", "1080p"},
 			},
 		},
 		{
@@ -561,6 +580,33 @@ var (
 			SupportedAdapters: []string{VideoAdapterMaiTokenKling},
 		},
 		{
+			ID:                     VideoModelKling45PreviewEco,
+			Label:                  "Kling 4.5 Preview 特价",
+			Family:                 "kling",
+			Description:            "可灵 4.5 Preview 特价视频模型，支持 480p/1080p 直出、4-45 秒长时长及文生/首帧/首尾帧过渡（不支持样片转正）",
+			BillingMode:            VideoBillingModePerSecond,
+			Currency:               "CNY",
+			MinDuration:            4,
+			MaxDuration:            45,
+			DefaultDuration:        5,
+			DefaultResolution:      "1080p",
+			Resolutions:            []string{"480p", "1080p"},
+			Ratios:                 klingVideoRatios,
+			SupportsRetake:         false,
+			SupportsAudio:          true,
+			SupportsReferenceOrder: false,
+			SupportsDraftMode:      false,
+			MaxRefImages:           0,
+			MaxRefVideos:           0,
+			MaxRefAudios:           0,
+			PricePerSecond: map[string]float64{
+				"480p":  0.25,
+				"1080p": 0.75,
+			},
+			PricingSummary:    "480p: 0.25元/秒 · 1080p: 0.75元/秒",
+			SupportedAdapters: []string{VideoAdapterNSKeven},
+		},
+		{
 			ID:                        VideoModelMuseVideo20,
 			Label:                     "Muse Video 2.0",
 			Family:                    "muse",
@@ -642,6 +688,8 @@ func GetBuiltinVideoModelSpec(modelID string) (BuiltinVideoModelSpec, bool) {
 		normalized = VideoModelMagi2
 	case "kling-4.5", "kling-4-5-preview", "kling_4_5_preview", "kling4.5", "kling4.5-preview":
 		normalized = VideoModelKling45Preview
+	case "kling-4.5-eco", "kling-4.5-preview-lite", "kling-4-5-preview-eco", "kling_4_5_preview_eco", "kling4.5-eco":
+		normalized = VideoModelKling45PreviewEco
 	case "muse-video-2", "muse-video-2-0", "muse_video_2_0", "muse-video-2.0-video":
 		normalized = VideoModelMuseVideo20
 	}
@@ -790,7 +838,7 @@ func (spec BuiltinVideoModelSpec) BuildCatalogMediaModel(allowedResolutions []st
 			"value": false,
 		})
 	}
-	if spec.Family == "kling" {
+	if spec.Family == "kling" && spec.SupportsDraftMode {
 		rules = append(rules, map[string]any{
 			"type":  "switch",
 			"field": "watermark",

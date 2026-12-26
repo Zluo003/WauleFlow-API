@@ -1413,9 +1413,14 @@ func (s *MediaTaskService) CreateTask(
 	switch modality {
 	case MediaModalityVideo:
 		normParams["task_type"] = taskType
+		builtinVideoSpec, isBuiltinVideo := GetBuiltinVideoModelSpec(model)
 		if draftFlag, _ := optionalBoolFromParams(normParams, "draft"); draftFlag {
-			if NormalizeVideoResolution(stringFromParams(normParams, "resolution"), "") == "" {
-				normParams["resolution"] = "480p"
+			if isBuiltinVideo && builtinVideoSpec.SupportsDraftMode {
+				if NormalizeVideoResolution(stringFromParams(normParams, "resolution"), "") == "" {
+					normParams["resolution"] = "480p"
+				}
+			} else {
+				delete(normParams, "draft")
 			}
 		}
 		if res := NormalizeVideoResolution(stringFromParams(normParams, "resolution"), ""); res != "" {
@@ -2396,8 +2401,8 @@ func (s *MediaTaskService) fetchVideoOutputsForPersistence(
 				out.SourceURL = ""
 				return []MediaProviderOutputBlob{out}, nil
 			}
-			// 若第三方链接下载失败且适配器支持 /content（如 XingAPI / MaiToken / MaiToken SDJ / Oairegbox），降级走带鉴权 + 跨域剥离的 /content 端点
-			if adapter.Type() == VideoAdapterXingAPI || adapter.Type() == VideoAdapterMaiToken || adapter.Type() == VideoAdapterMaiTokenSDJ || adapter.Type() == VideoAdapterOairegbox {
+			// 若第三方链接下载失败且适配器支持 /content（如 XingAPI / MaiToken / MaiToken SDJ / MaiToken Kling / Oairegbox / NSKeven），降级走带鉴权 + 跨域剥离的 /content 端点
+			if adapter.Type() == VideoAdapterXingAPI || adapter.Type() == VideoAdapterMaiToken || adapter.Type() == VideoAdapterMaiTokenSDJ || adapter.Type() == VideoAdapterMaiTokenKling || adapter.Type() == VideoAdapterOairegbox || adapter.Type() == VideoAdapterNSKeven {
 				data2, mime2, err2 := adapter.DownloadContent(ctx, creds, task.UpstreamTaskID)
 				if err2 == nil {
 					return []MediaProviderOutputBlob{{
@@ -3407,7 +3412,7 @@ func sanitizePublicErrorText(raw, fallback string) string {
 	}
 	lower := strings.ToLower(msg)
 	// 防止把上游域名、Key、厂商名、Discord 内部凭据或代理账密泄漏给下游客户端
-	for _, sensitive := range []string{"http://", "https://", "socks5://", "socks5h://", "sk-", "bearer ", "mfa.", "authorization", "discord.com/api", "apimart", "xingapi", "mai-token", "newtoken", "maitoken", "sdj分组"} {
+	for _, sensitive := range []string{"http://", "https://", "socks5://", "socks5h://", "sk-", "bearer ", "mfa.", "authorization", "discord.com/api", "nskeven", "apimart", "xingapi", "mai-token", "newtoken", "maitoken", "sdj分组"} {
 		if strings.Contains(lower, sensitive) {
 			return fallback
 		}
@@ -3867,6 +3872,10 @@ func (s *MediaTaskService) applyCompletedVideoDraftAndExtraMeta(task *MediaTaskR
 			CanUpgrade:        false,
 			SourceDraftTaskID: srcDraftID,
 		}
+		return
+	}
+	if spec, ok := GetBuiltinVideoModelSpec(task.Model); ok && !spec.SupportsDraftMode {
+		delete(task.BillingMeta, "draft")
 		return
 	}
 	isDraft, _ := optionalBoolFromParams(task.Params, "draft")

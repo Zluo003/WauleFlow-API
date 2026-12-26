@@ -10,6 +10,7 @@ export type MediaAdapterType =
   | 'seedance_official'
   | 'maitoken_sdj'
   | 'maitoken_kling'
+  | 'nskeven'
   | 'maitoken'
   | 'oairegbox'
   | 'xingapi'
@@ -327,6 +328,22 @@ export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
     }
   },
   {
+    type: 'nskeven',
+    modality: 'video',
+    name: 'NSKeven',
+    description:
+      'NSKeven 视频协议（/v1/video/generations），支持 Kling 4.5 Preview 特价 4-45 秒与首尾帧，按分辨率自动路由 480p（kling-4.5-preview）/ 1080p（kling-4.5-preview-1080p），不支持 480p 转 1080p 转正片',
+    default_base_url: 'https://newapi.nskeven.uk',
+    default_models: ['kling-4.5-preview-eco'],
+    recommended_models: ['kling-4.5-preview-eco'],
+    default_upstream_models: {
+      'kling-4.5-preview-eco': 'kling-4.5-preview'
+    },
+    default_model_resolutions: {
+      'kling-4.5-preview-eco': ['480p', '1080p']
+    }
+  },
+  {
     type: 'maitoken',
     modality: 'video',
     name: 'MaiToken',
@@ -591,6 +608,23 @@ export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
     supports_draft_mode: true,
     pricing_summary: '480p 样片: 0.40元/秒 · 1080p 正片: 1.20元/秒',
     supported_adapters: ['maitoken_kling']
+  },
+  {
+    id: 'kling-4.5-preview-eco',
+    label: 'Kling 4.5 Preview 特价',
+    modality: 'video',
+    family: 'kling',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 45,
+    resolutions: ['480p', '1080p'],
+    ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'],
+    supports_retake: false,
+    supports_audio: true,
+    supports_draft_mode: false,
+    pricing_summary: '480p: 0.25元/秒 · 1080p: 0.75元/秒',
+    supported_adapters: ['nskeven']
   },
   {
     id: 'muse-video-2.0',

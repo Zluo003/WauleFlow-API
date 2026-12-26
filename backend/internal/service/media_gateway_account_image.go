@@ -410,6 +410,10 @@ func lookupFriendlyModelLabel(modelID string) string {
 		return "HappyWan"
 	case lower == "happywan-prime" || lower == "happy-wan-prime" || lower == "happywan_prime":
 		return "HappyWan Prime"
+	case lower == "kling-4.5-preview" || lower == "kling-4.5" || lower == "kling-4-5-preview" || lower == "kling_4_5_preview" || lower == "kling4.5" || lower == "kling4.5-preview":
+		return "Kling 4.5 Preview"
+	case lower == "kling-4.5-preview-eco" || lower == "kling-4.5-eco" || lower == "kling-4.5-preview-lite" || lower == "kling-4-5-preview-eco" || lower == "kling_4_5_preview_eco" || lower == "kling4.5-eco":
+		return "Kling 4.5 Preview 特价"
 	}
 	// 复用内置默认文本模型元数据中的友好名称
 	for _, platform := range []string{PlatformAnthropic, PlatformOpenAI, PlatformGemini} {

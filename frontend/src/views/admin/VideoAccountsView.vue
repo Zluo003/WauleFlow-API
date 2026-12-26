@@ -818,6 +818,7 @@ const SHORT_MODEL_LABELS: Record<string, string> = {
   'happywan-prime': 'HappyWan Prime',
   'magi-2': 'Magi-2',
   'kling-4.5-preview': 'Kling 4.5',
+  'kling-4.5-preview-eco': 'Kling 4.5 特价',
   'muse-video-2.0': 'Muse 2.0',
   'seedream-5.5': 'Seedream 5.5',
   'muse-image-2.0': 'Muse Image 2.0',
@@ -1315,6 +1316,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   if (type === 'maitoken_kling') {
     return 'bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-200 dark:bg-violet-900/30 dark:text-violet-300 dark:ring-violet-800/60'
   }
+  if (type === 'nskeven') {
+    return 'bg-cyan-50 text-cyan-700 ring-1 ring-inset ring-cyan-200 dark:bg-cyan-900/30 dark:text-cyan-300 dark:ring-cyan-800/60'
+  }
   if (type === 'maitoken') {
     return 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:ring-emerald-800/60'
   }
@@ -1334,6 +1338,7 @@ function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'seedance_official') return 'bg-indigo-500'
   if (type === 'maitoken_sdj') return 'bg-sky-500'
   if (type === 'maitoken_kling') return 'bg-violet-500'
+  if (type === 'nskeven') return 'bg-cyan-500'
   if (type === 'maitoken') return 'bg-emerald-500'
   if (type === 'oairegbox') return 'bg-teal-500'
   if (type === 'midjourney_discord') return 'bg-purple-500'
