@@ -425,10 +425,14 @@ export default {
       invitesDescription: '查看全站邀请关系和被邀请用户累计返利',
       rebatesDescription: '查看每一笔返利入账，包括充值订单、兑换码和管理员充值产生的返利',
       transfersDescription: '查看返利额度转入余额与线下提现的流水',
+      withdrawalsDescription: '审核用户提交的支付宝线下提现申请，完成打款后标记已转账或驳回退回返利余额',
       errors: {
         loadFailed: '加载邀请返利记录失败',
         AFFILIATE_QUOTA_INSUFFICIENT: '可提取返利额度不足',
-        AFFILIATE_WITHDRAW_AMOUNT_INVALID: '提现金额无效'
+        AFFILIATE_WITHDRAW_AMOUNT_INVALID: '提现金额无效',
+        AFFILIATE_WITHDRAW_ALREADY_PROCESSED: '该提现申请已被处理，请刷新列表查看最新状态',
+        AFFILIATE_WITHDRAW_NOT_FOUND: '提现申请不存在',
+        AFFILIATE_WITHDRAW_REJECT_REASON_REQUIRED: '请填写驳回原因'
       },
       records: {
         search: '搜索',
@@ -489,6 +493,59 @@ export default {
         rebatedInviteeCount: '已产生返利人数',
         availableQuota: '可提余额',
         historyQuota: '历史返利'
+      },
+      withdrawRequests: {
+        searchPlaceholder: '搜索用户邮箱、昵称、支付宝账号或实名姓名...',
+        statuses: {
+          all: '全部',
+          pending: '待转账',
+          paid: '已转账',
+          rejected: '已驳回'
+        },
+        columns: {
+          id: '申请单号',
+          user: '用户',
+          amount: '提现金额',
+          alipayAccount: '支付宝账号',
+          alipayRealName: '实名姓名',
+          status: '状态',
+          note: '备注 / 驳回原因',
+          timestamps: '申请 / 处理时间',
+          actions: '操作'
+        },
+        appliedAt: '申请',
+        processedAt: '处理',
+        processedBy: '操作人：{email}',
+        processedText: '已处理',
+        copyAlipayAccount: '复制支付宝账号',
+        copyAlipayRealName: '复制实名姓名',
+        copiedAlipayAccount: '已复制支付宝账号',
+        copiedAlipayRealName: '已复制支付宝实名姓名',
+        emptyTitle: '暂无提现申请',
+        emptyDescription: '当前筛选条件下没有支付宝提现申请记录',
+        actions: {
+          markPaid: '已转账',
+          reject: '驳回'
+        },
+        markPaidDialog: {
+          title: '确认已完成支付宝转账',
+          confirmHint: '请核对下方收款信息并确认已在线下完成支付宝打款。提交后将标记为「已转账」并写入提现账本流水。',
+          noteLabel: '转账备注 / 流水号（选填）',
+          notePlaceholder: '可填写支付宝转账单号或备注说明（最多 500 字）',
+          submit: '确认已转账',
+          submitting: '提交中...',
+          success: '已标记申请单 #{id} 为已转账'
+        },
+        rejectDialog: {
+          title: '驳回提现申请',
+          refundNotice: '驳回后，提现金额 {amount} 将自动退回该用户的可提现返利余额，用户可重新发起提现或转入账户余额。',
+          reasonLabel: '驳回原因',
+          reasonPlaceholder: '请填写明确的驳回原因（例如：支付宝账号与实名不一致，最多 500 字）',
+          reasonRequired: '请填写驳回原因',
+          submit: '确认驳回并退回',
+          submitting: '提交中...',
+          success: '已驳回申请单 #{id}，金额已退回用户可提现返利余额'
+        }
       }
     },
 

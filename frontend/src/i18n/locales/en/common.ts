@@ -174,6 +174,7 @@ export default {
     affiliateInviteRecords: 'Invite Records',
     affiliateRebateRecords: 'Rebate Records',
     affiliateTransferRecords: 'Transfer Records',
+    affiliateWithdrawRequests: 'Withdraw Requests',
     profile: 'Profile',
     users: 'Users',
     teams: 'Teams',

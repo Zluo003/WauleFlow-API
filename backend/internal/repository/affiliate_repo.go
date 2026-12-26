@@ -232,58 +232,109 @@ WHERE user_id = $2`, thawed, userID)
 	return thawed, nil
 }
 
+func (r *affiliateRepository) GetPendingWithdrawQuota(ctx context.Context, userID int64) (float64, error) {
+	if userID <= 0 {
+		return 0, nil
+	}
+	client := clientFromContext(ctx, r.client)
+	return queryPendingWithdrawQuota(ctx, client, userID)
+}
+
+func queryPendingWithdrawQuota(ctx context.Context, client affiliateQueryExecer, userID int64) (float64, error) {
+	rows, err := client.QueryContext(ctx, `
+SELECT COALESCE(SUM(amount), 0)::double precision
+FROM user_affiliate_withdraw_requests
+WHERE user_id = $1
+  AND status = 'pending'`, userID)
+	if err != nil {
+		return 0, fmt.Errorf("query pending withdraw quota: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var total float64
+	if rows.Next() {
+		if err := rows.Scan(&total); err != nil {
+			return 0, err
+		}
+	}
+	return total, rows.Err()
+}
+
 func (r *affiliateRepository) TransferQuotaToBalance(ctx context.Context, userID int64) (float64, float64, error) {
-	var transferred float64
-	var newBalance float64
+	res, err := r.TransferQuotaToBalanceAmount(ctx, userID, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	return res.TransferredQuota, res.Balance, nil
+}
+
+// TransferQuotaToBalanceAmount 在单一事务内先解冻到期返利，锁定 user_affiliates 行，
+// 按全额（amount == nil）或指定金额（amount != nil）扣减已解冻的 aff_quota 并原子转入用户余额。
+func (r *affiliateRepository) TransferQuotaToBalanceAmount(ctx context.Context, userID int64, amount *float64) (*service.AffiliateTransferResult, error) {
+	if userID <= 0 {
+		return nil, service.ErrUserNotFound
+	}
+	var result *service.AffiliateTransferResult
 
 	err := r.withTx(ctx, func(txCtx context.Context, txClient *dbent.Client) error {
 		if _, err := ensureUserAffiliateWithClient(txCtx, txClient, userID); err != nil {
 			return err
 		}
 
-		// Thaw any matured frozen quota before transfer.
+		// 先在事务内原子解冻已到期的冻结返利，再锁定行扣减。
 		if _, err := thawFrozenQuotaTx(txCtx, txClient, userID); err != nil {
 			return fmt.Errorf("thaw before transfer: %w", err)
 		}
 
-		rows, err := txClient.QueryContext(txCtx, `
-WITH claimed AS (
-	SELECT aff_quota::double precision AS amount
-	FROM user_affiliates
-	WHERE user_id = $1
-	  AND aff_quota > 0
-	FOR UPDATE
-),
-cleared AS (
-	UPDATE user_affiliates ua
-	SET aff_quota = 0,
-	    updated_at = NOW()
-	FROM claimed c
-	WHERE ua.user_id = $1
-	RETURNING c.amount
-)
-SELECT amount
-FROM cleared`, userID)
+		availableQuota, err := lockAffiliateQuotaForUpdate(txCtx, txClient, userID)
 		if err != nil {
-			return fmt.Errorf("claim affiliate quota: %w", err)
+			return err
 		}
 
-		if !rows.Next() {
-			_ = rows.Close()
-			if err := rows.Err(); err != nil {
-				return err
+		var transferred float64
+		if amount == nil {
+			if availableQuota <= 0 {
+				return service.ErrAffiliateQuotaEmpty
 			}
-			return service.ErrAffiliateQuotaEmpty
-		}
-		if err := rows.Scan(&transferred); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if transferred <= 0 {
-			return service.ErrAffiliateQuotaEmpty
+			res, err := txClient.ExecContext(txCtx, `
+UPDATE user_affiliates
+SET aff_quota = 0,
+    updated_at = NOW()
+WHERE user_id = $1
+  AND aff_quota > 0`, userID)
+			if err != nil {
+				return fmt.Errorf("clear affiliate quota for transfer: %w", err)
+			}
+			affected, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("clear affiliate quota for transfer: %w", err)
+			}
+			if affected == 0 {
+				return service.ErrAffiliateQuotaEmpty
+			}
+			transferred = availableQuota
+		} else {
+			reqAmount := *amount
+			if reqAmount <= 0 {
+				return service.ErrAffiliateTransferAmountInvalid
+			}
+			res, err := txClient.ExecContext(txCtx, `
+UPDATE user_affiliates
+SET aff_quota = aff_quota - $1,
+    updated_at = NOW()
+WHERE user_id = $2
+  AND aff_quota >= $1`, reqAmount, userID)
+			if err != nil {
+				return fmt.Errorf("deduct affiliate quota for transfer: %w", err)
+			}
+			affected, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("deduct affiliate quota for transfer: %w", err)
+			}
+			if affected == 0 {
+				return service.ErrAffiliateQuotaInsufficient
+			}
+			transferred = reqAmount
 		}
 
 		affected, err := txClient.User.Update().
@@ -296,11 +347,6 @@ FROM cleared`, userID)
 		}
 		if affected == 0 {
 			return service.ErrUserNotFound
-		}
-
-		newBalance, err = queryUserBalance(txCtx, txClient, userID)
-		if err != nil {
-			return err
 		}
 
 		snapshot, err := queryAffiliateTransferSnapshot(txCtx, txClient, userID)
@@ -332,13 +378,45 @@ VALUES ($1, 'transfer', $2, NULL, $3, $4, $5, $6, NOW(), NOW())`,
 			return fmt.Errorf("insert affiliate transfer ledger: %w", err)
 		}
 
+		result = &service.AffiliateTransferResult{
+			TransferredQuota: transferred,
+			Balance:          snapshot.BalanceAfter,
+			RemainingQuota:   snapshot.AvailableQuotaAfter,
+		}
 		return nil
 	})
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 
-	return transferred, newBalance, nil
+	return result, nil
+}
+
+func lockAffiliateQuotaForUpdate(ctx context.Context, client affiliateQueryExecer, userID int64) (float64, error) {
+	rows, err := client.QueryContext(ctx, `
+SELECT aff_quota::double precision
+FROM user_affiliates
+WHERE user_id = $1
+FOR UPDATE`, userID)
+	if err != nil {
+		return 0, fmt.Errorf("lock affiliate quota: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
+		return 0, service.ErrAffiliateProfileNotFound
+	}
+	var quota float64
+	if err := rows.Scan(&quota); err != nil {
+		return 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	return quota, nil
 }
 
 // WithdrawQuota 登记一笔线下提现。operationID 标识一次登记：同一事务内先以
@@ -546,6 +624,668 @@ LIMIT $2`, inviterID, limit)
 		return nil, err
 	}
 	return invitees, nil
+}
+
+// ListUserRebateRecords 分页查询指定用户自己的返利入账（action = 'accrue'）明细。
+func (r *affiliateRepository) ListUserRebateRecords(ctx context.Context, userID int64, page, pageSize int) ([]service.UserAffiliateRebateItem, int64, error) {
+	if userID <= 0 {
+		return []service.UserAffiliateRebateItem{}, 0, nil
+	}
+	client := clientFromContext(ctx, r.client)
+	total, err := queryAffiliateRecordCount(ctx, client, `
+SELECT COUNT(*)
+FROM user_affiliate_ledger ual
+WHERE ual.user_id = $1
+  AND ual.action = 'accrue'`, userID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count user rebate records: %w", err)
+	}
+
+	offset := (page - 1) * pageSize
+	rows, err := client.QueryContext(ctx, `
+SELECT ual.id,
+       ual.source_user_id,
+       COALESCE(invitee.email, ''),
+       COALESCE(invitee.username, ''),
+       ual.source_order_id,
+       po.amount::double precision,
+       ual.amount::double precision,
+       ual.frozen_until,
+       ual.created_at
+FROM user_affiliate_ledger ual
+LEFT JOIN users invitee ON invitee.id = ual.source_user_id
+LEFT JOIN payment_orders po ON po.id = ual.source_order_id
+WHERE ual.user_id = $1
+  AND ual.action = 'accrue'
+ORDER BY ual.created_at DESC, ual.id DESC
+LIMIT $2 OFFSET $3`, userID, pageSize, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list user rebate records: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	items := make([]service.UserAffiliateRebateItem, 0)
+	for rows.Next() {
+		var item service.UserAffiliateRebateItem
+		var inviteeID sql.NullInt64
+		var orderID sql.NullInt64
+		var orderAmount sql.NullFloat64
+		var frozenUntil sql.NullTime
+		if err := rows.Scan(
+			&item.ID,
+			&inviteeID,
+			&item.InviteeEmail,
+			&item.InviteeUsername,
+			&orderID,
+			&orderAmount,
+			&item.RebateAmount,
+			&frozenUntil,
+			&item.CreatedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+		item.InviteeID = nullableInt64Ptr(inviteeID)
+		item.OrderID = nullableInt64Ptr(orderID)
+		item.OrderAmount = nullableFloat64Ptr(orderAmount)
+		item.FrozenUntil = nullableTimePtr(frozenUntil)
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+// ListUserWithdrawalRecords 联合分页查询用户本人的支付宝提现申请、转入余额与未关联申请单的旧线下提现流水。
+func (r *affiliateRepository) ListUserWithdrawalRecords(ctx context.Context, userID int64, page, pageSize int) ([]service.UserAffiliateWithdrawalItem, int64, error) {
+	if userID <= 0 {
+		return []service.UserAffiliateWithdrawalItem{}, 0, nil
+	}
+	client := clientFromContext(ctx, r.client)
+	total, err := queryAffiliateRecordCount(ctx, client, `
+SELECT COUNT(*)
+FROM (
+    SELECT r.id
+    FROM user_affiliate_withdraw_requests r
+    WHERE r.user_id = $1
+    UNION ALL
+    SELECT ual.id
+    FROM user_affiliate_ledger ual
+    WHERE ual.user_id = $1
+      AND ual.action IN ('transfer', 'withdraw')
+      AND NOT EXISTS (
+          SELECT 1
+          FROM user_affiliate_withdraw_requests r2
+          WHERE r2.ledger_id = ual.id
+      )
+) combined`, userID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count user withdrawal records: %w", err)
+	}
+
+	offset := (page - 1) * pageSize
+	rows, err := client.QueryContext(ctx, `
+SELECT id,
+       record_type,
+       channel,
+       amount,
+       alipay_account,
+       alipay_real_name,
+       status,
+       admin_note,
+       processed_at,
+       created_at
+FROM (
+    SELECT r.id,
+           'alipay_withdraw'::text AS record_type,
+           r.channel::text AS channel,
+           r.amount::double precision AS amount,
+           r.alipay_account::text AS alipay_account,
+           r.alipay_real_name::text AS alipay_real_name,
+           r.status::text AS status,
+           r.admin_note::text AS admin_note,
+           r.processed_at AS processed_at,
+           r.created_at AS created_at
+    FROM user_affiliate_withdraw_requests r
+    WHERE r.user_id = $1
+    UNION ALL
+    SELECT ual.id,
+           CASE WHEN ual.action = 'transfer' THEN 'balance_transfer' ELSE 'offline_withdraw' END::text AS record_type,
+           CASE WHEN ual.action = 'transfer' THEN 'balance' ELSE 'offline' END::text AS channel,
+           ual.amount::double precision AS amount,
+           ''::text AS alipay_account,
+           ''::text AS alipay_real_name,
+           'completed'::text AS status,
+           ''::text AS admin_note,
+           ual.created_at AS processed_at,
+           ual.created_at AS created_at
+    FROM user_affiliate_ledger ual
+    WHERE ual.user_id = $1
+      AND ual.action IN ('transfer', 'withdraw')
+      AND NOT EXISTS (
+          SELECT 1
+          FROM user_affiliate_withdraw_requests r2
+          WHERE r2.ledger_id = ual.id
+      )
+) combined
+ORDER BY created_at DESC, id DESC
+LIMIT $2 OFFSET $3`, userID, pageSize, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list user withdrawal records: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	items := make([]service.UserAffiliateWithdrawalItem, 0)
+	for rows.Next() {
+		var item service.UserAffiliateWithdrawalItem
+		var processedAt sql.NullTime
+		if err := rows.Scan(
+			&item.ID,
+			&item.RecordType,
+			&item.Channel,
+			&item.Amount,
+			&item.AlipayAccount,
+			&item.AlipayRealName,
+			&item.Status,
+			&item.AdminNote,
+			&processedAt,
+			&item.CreatedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+		item.ProcessedAt = nullableTimePtr(processedAt)
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+// CreateWithdrawRequest 在单一事务内解冻到期返利、锁行扣减已解冻 aff_quota 并写入 pending 支付宝提现申请。
+func (r *affiliateRepository) CreateWithdrawRequest(ctx context.Context, userID int64, amount float64, alipayAccount, alipayRealName string) (*service.AffiliateWithdrawRequestResult, error) {
+	if userID <= 0 {
+		return nil, service.ErrUserNotFound
+	}
+	var result *service.AffiliateWithdrawRequestResult
+
+	err := r.withTx(ctx, func(txCtx context.Context, txClient *dbent.Client) error {
+		if _, err := ensureUserAffiliateWithClient(txCtx, txClient, userID); err != nil {
+			return err
+		}
+		if _, err := thawFrozenQuotaTx(txCtx, txClient, userID); err != nil {
+			return fmt.Errorf("thaw before withdraw request: %w", err)
+		}
+		if _, err := lockAffiliateQuotaForUpdate(txCtx, txClient, userID); err != nil {
+			return err
+		}
+
+		remainingQuota, deducted, err := deductAffiliateQuotaReturning(txCtx, txClient, userID, amount)
+		if err != nil {
+			return err
+		}
+		if !deducted {
+			return service.ErrAffiliateQuotaInsufficient
+		}
+
+		inserted, err := insertAlipayWithdrawRequest(txCtx, txClient, userID, amount, alipayAccount, alipayRealName)
+		if err != nil {
+			return err
+		}
+
+		pendingTotal, err := queryPendingWithdrawQuota(txCtx, txClient, userID)
+		if err != nil {
+			return err
+		}
+		inserted.RemainingQuota = remainingQuota
+		inserted.PendingWithdrawQuota = pendingTotal
+		result = inserted
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func deductAffiliateQuotaReturning(ctx context.Context, client affiliateQueryExecer, userID int64, amount float64) (float64, bool, error) {
+	rows, err := client.QueryContext(ctx, `
+UPDATE user_affiliates
+SET aff_quota = aff_quota - $1,
+    updated_at = NOW()
+WHERE user_id = $2
+  AND aff_quota >= $1
+RETURNING aff_quota::double precision`, amount, userID)
+	if err != nil {
+		return 0, false, fmt.Errorf("deduct affiliate quota for withdraw request: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, false, err
+		}
+		return 0, false, nil
+	}
+	var remaining float64
+	if err := rows.Scan(&remaining); err != nil {
+		return 0, false, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, false, err
+	}
+	return remaining, true, nil
+}
+
+func insertAlipayWithdrawRequest(ctx context.Context, client affiliateQueryExecer, userID int64, amount float64, alipayAccount, alipayRealName string) (*service.AffiliateWithdrawRequestResult, error) {
+	rows, err := client.QueryContext(ctx, `
+INSERT INTO user_affiliate_withdraw_requests (
+    user_id,
+    channel,
+    amount,
+    alipay_account,
+    alipay_real_name,
+    status,
+    admin_note,
+    created_at,
+    updated_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, '', NOW(), NOW())
+RETURNING id,
+          user_id,
+          channel,
+          amount::double precision,
+          alipay_account,
+          alipay_real_name,
+          status,
+          admin_note,
+          created_at,
+          updated_at`,
+		userID,
+		service.AffiliateWithdrawChannelAlipay,
+		amount,
+		alipayAccount,
+		alipayRealName,
+		service.AffiliateWithdrawStatusPending,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("insert affiliate withdraw request: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("insert affiliate withdraw request: no row returned")
+	}
+	var out service.AffiliateWithdrawRequestResult
+	if err := rows.Scan(
+		&out.ID,
+		&out.UserID,
+		&out.Channel,
+		&out.Amount,
+		&out.AlipayAccount,
+		&out.AlipayRealName,
+		&out.Status,
+		&out.AdminNote,
+		&out.CreatedAt,
+		&out.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListAdminWithdrawRequests 分页查询管理端支付宝提现申请列表。
+func (r *affiliateRepository) ListAdminWithdrawRequests(ctx context.Context, filter service.AffiliateWithdrawRequestFilter) ([]service.AffiliateWithdrawRequestRecord, int64, error) {
+	client := clientFromContext(ctx, r.client)
+	clauses := make([]string, 0, 4)
+	args := make([]any, 0, 6)
+
+	if filter.Status != "" {
+		args = append(args, filter.Status)
+		clauses = append(clauses, fmt.Sprintf("r.status = $%d", len(args)))
+	}
+	if filter.StartAt != nil {
+		args = append(args, *filter.StartAt)
+		clauses = append(clauses, fmt.Sprintf("r.created_at >= $%d", len(args)))
+	}
+	if filter.EndAt != nil {
+		args = append(args, *filter.EndAt)
+		clauses = append(clauses, fmt.Sprintf("r.created_at <= $%d", len(args)))
+	}
+	if search := strings.TrimSpace(filter.Search); search != "" {
+		args = append(args, "%"+strings.ToLower(search)+"%")
+		p := len(args)
+		clauses = append(clauses, fmt.Sprintf(
+			"(LOWER(COALESCE(u.email, '')) LIKE $%d OR LOWER(COALESCE(u.username, '')) LIKE $%d OR LOWER(r.alipay_account) LIKE $%d OR LOWER(r.alipay_real_name) LIKE $%d OR r.id::text LIKE $%d OR r.user_id::text LIKE $%d)",
+			p, p, p, p, p, p,
+		))
+	}
+
+	where := ""
+	if len(clauses) > 0 {
+		where = " WHERE " + strings.Join(clauses, " AND ")
+	}
+
+	const baseFrom = `
+FROM user_affiliate_withdraw_requests r
+JOIN users u ON u.id = r.user_id
+LEFT JOIN users admin_u ON admin_u.id = r.processed_by`
+
+	total, err := queryAffiliateRecordCount(ctx, client, "SELECT COUNT(*) "+baseFrom+where, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count admin withdraw requests: %w", err)
+	}
+
+	offset := (filter.Page - 1) * filter.PageSize
+	args = append(args, filter.PageSize, offset)
+	rows, err := client.QueryContext(ctx, `
+SELECT r.id,
+       r.user_id,
+       COALESCE(u.email, ''),
+       COALESCE(u.username, ''),
+       r.channel,
+       r.amount::double precision,
+       r.alipay_account,
+       r.alipay_real_name,
+       r.status,
+       r.admin_note,
+       r.processed_by,
+       COALESCE(admin_u.email, ''),
+       r.processed_at,
+       r.ledger_id,
+       r.created_at,
+       r.updated_at
+`+baseFrom+where+`
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT $`+fmt.Sprint(len(args)-1)+` OFFSET $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list admin withdraw requests: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	items := make([]service.AffiliateWithdrawRequestRecord, 0)
+	for rows.Next() {
+		item, scanErr := scanAdminWithdrawRequestRow(rows)
+		if scanErr != nil {
+			return nil, 0, scanErr
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+// MarkWithdrawRequestPaid 事务内锁定申请单与用户返利档案，写入 withdraw 账本快照并将状态置为 paid。
+func (r *affiliateRepository) MarkWithdrawRequestPaid(ctx context.Context, requestID, adminUserID int64, adminNote string) (*service.AffiliateWithdrawRequestRecord, error) {
+	var updated *service.AffiliateWithdrawRequestRecord
+	err := r.withTx(ctx, func(txCtx context.Context, txClient *dbent.Client) error {
+		locked, err := lockWithdrawRequestForUpdate(txCtx, txClient, requestID)
+		if err != nil {
+			return err
+		}
+		if locked.status != service.AffiliateWithdrawStatusPending {
+			return service.ErrAffiliateWithdrawAlreadyProcessed
+		}
+
+		// 锁定 user_affiliates 行保证账本快照一致性（申请提交时已扣减 aff_quota，此处不再重复扣减）。
+		if _, err := lockAffiliateQuotaForUpdate(txCtx, txClient, locked.userID); err != nil {
+			return err
+		}
+
+		snapshot, err := queryAffiliateTransferSnapshot(txCtx, txClient, locked.userID)
+		if err != nil {
+			return err
+		}
+
+		ledgerID, err := insertAffiliateWithdrawLedgerWithSnapshot(txCtx, txClient, locked.userID, locked.amount, snapshot)
+		if err != nil {
+			return err
+		}
+
+		if _, err := txClient.ExecContext(txCtx, `
+UPDATE user_affiliate_withdraw_requests
+SET status = $1,
+    admin_note = $2,
+    processed_by = $3,
+    processed_at = NOW(),
+    ledger_id = $4,
+    updated_at = NOW()
+WHERE id = $5`,
+			service.AffiliateWithdrawStatusPaid,
+			adminNote,
+			adminUserID,
+			ledgerID,
+			requestID,
+		); err != nil {
+			return fmt.Errorf("mark withdraw request paid: %w", err)
+		}
+
+		updated, err = queryAdminWithdrawRequestByID(txCtx, txClient, requestID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// RejectWithdrawRequest 事务内锁定申请单与用户返利档案，将状态置为 rejected 并原子退回 aff_quota。
+func (r *affiliateRepository) RejectWithdrawRequest(ctx context.Context, requestID, adminUserID int64, adminNote string) (*service.AffiliateWithdrawRequestRecord, error) {
+	var updated *service.AffiliateWithdrawRequestRecord
+	err := r.withTx(ctx, func(txCtx context.Context, txClient *dbent.Client) error {
+		locked, err := lockWithdrawRequestForUpdate(txCtx, txClient, requestID)
+		if err != nil {
+			return err
+		}
+		if locked.status != service.AffiliateWithdrawStatusPending {
+			return service.ErrAffiliateWithdrawAlreadyProcessed
+		}
+
+		if _, err := lockAffiliateQuotaForUpdate(txCtx, txClient, locked.userID); err != nil {
+			return err
+		}
+
+		res, err := txClient.ExecContext(txCtx, `
+UPDATE user_affiliates
+SET aff_quota = aff_quota + $1,
+    updated_at = NOW()
+WHERE user_id = $2`, locked.amount, locked.userID)
+		if err != nil {
+			return fmt.Errorf("refund affiliate quota on reject: %w", err)
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("refund affiliate quota on reject: %w", err)
+		}
+		if affected == 0 {
+			return service.ErrAffiliateProfileNotFound
+		}
+
+		if _, err := txClient.ExecContext(txCtx, `
+UPDATE user_affiliate_withdraw_requests
+SET status = $1,
+    admin_note = $2,
+    processed_by = $3,
+    processed_at = NOW(),
+    updated_at = NOW()
+WHERE id = $4`,
+			service.AffiliateWithdrawStatusRejected,
+			adminNote,
+			adminUserID,
+			requestID,
+		); err != nil {
+			return fmt.Errorf("mark withdraw request rejected: %w", err)
+		}
+
+		updated, err = queryAdminWithdrawRequestByID(txCtx, txClient, requestID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+type lockedWithdrawRequest struct {
+	userID int64
+	amount float64
+	status string
+}
+
+func lockWithdrawRequestForUpdate(ctx context.Context, client affiliateQueryExecer, requestID int64) (*lockedWithdrawRequest, error) {
+	rows, err := client.QueryContext(ctx, `
+SELECT user_id,
+       amount::double precision,
+       status
+FROM user_affiliate_withdraw_requests
+WHERE id = $1
+FOR UPDATE`, requestID)
+	if err != nil {
+		return nil, fmt.Errorf("lock withdraw request: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, service.ErrAffiliateWithdrawRequestNotFound
+	}
+	var out lockedWithdrawRequest
+	if err := rows.Scan(&out.userID, &out.amount, &out.status); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func insertAffiliateWithdrawLedgerWithSnapshot(ctx context.Context, client affiliateQueryExecer, userID int64, amount float64, snapshot *affiliateTransferSnapshot) (int64, error) {
+	rows, err := client.QueryContext(ctx, `
+INSERT INTO user_affiliate_ledger (
+    user_id,
+    action,
+    amount,
+    source_user_id,
+    balance_after,
+    aff_quota_after,
+    aff_frozen_quota_after,
+    aff_history_quota_after,
+    created_at,
+    updated_at
+)
+VALUES ($1, 'withdraw', $2, NULL, $3, $4, $5, $6, NOW(), NOW())
+RETURNING id`,
+		userID,
+		amount,
+		snapshot.BalanceAfter,
+		snapshot.AvailableQuotaAfter,
+		snapshot.FrozenQuotaAfter,
+		snapshot.HistoryQuotaAfter,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("insert affiliate withdraw ledger: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
+		return 0, fmt.Errorf("insert affiliate withdraw ledger: no id returned")
+	}
+	var ledgerID int64
+	if err := rows.Scan(&ledgerID); err != nil {
+		return 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	return ledgerID, nil
+}
+
+func queryAdminWithdrawRequestByID(ctx context.Context, client affiliateQueryExecer, requestID int64) (*service.AffiliateWithdrawRequestRecord, error) {
+	rows, err := client.QueryContext(ctx, `
+SELECT r.id,
+       r.user_id,
+       COALESCE(u.email, ''),
+       COALESCE(u.username, ''),
+       r.channel,
+       r.amount::double precision,
+       r.alipay_account,
+       r.alipay_real_name,
+       r.status,
+       r.admin_note,
+       r.processed_by,
+       COALESCE(admin_u.email, ''),
+       r.processed_at,
+       r.ledger_id,
+       r.created_at,
+       r.updated_at
+FROM user_affiliate_withdraw_requests r
+JOIN users u ON u.id = r.user_id
+LEFT JOIN users admin_u ON admin_u.id = r.processed_by
+WHERE r.id = $1
+LIMIT 1`, requestID)
+	if err != nil {
+		return nil, fmt.Errorf("query withdraw request by id: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, service.ErrAffiliateWithdrawRequestNotFound
+	}
+	item, err := scanAdminWithdrawRequestRow(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func scanAdminWithdrawRequestRow(rows *sql.Rows) (service.AffiliateWithdrawRequestRecord, error) {
+	var item service.AffiliateWithdrawRequestRecord
+	var processedBy sql.NullInt64
+	var processedAt sql.NullTime
+	var ledgerID sql.NullInt64
+	if err := rows.Scan(
+		&item.ID,
+		&item.UserID,
+		&item.UserEmail,
+		&item.Username,
+		&item.Channel,
+		&item.Amount,
+		&item.AlipayAccount,
+		&item.AlipayRealName,
+		&item.Status,
+		&item.AdminNote,
+		&processedBy,
+		&item.ProcessedByEmail,
+		&processedAt,
+		&ledgerID,
+		&item.CreatedAt,
+		&item.UpdatedAt,
+	); err != nil {
+		return service.AffiliateWithdrawRequestRecord{}, err
+	}
+	item.ProcessedBy = nullableInt64Ptr(processedBy)
+	item.ProcessedAt = nullableTimePtr(processedAt)
+	item.LedgerID = nullableInt64Ptr(ledgerID)
+	return item, nil
 }
 
 func (r *affiliateRepository) ListAffiliateInviteRecords(ctx context.Context, filter service.AffiliateRecordFilter) ([]service.AffiliateInviteRecord, int64, error) {
@@ -1065,28 +1805,6 @@ LIMIT 1`, strings.ToUpper(strings.TrimSpace(code)))
 	return &out, nil
 }
 
-func queryUserBalance(ctx context.Context, client affiliateQueryExecer, userID int64) (float64, error) {
-	rows, err := client.QueryContext(ctx,
-		"SELECT balance::double precision FROM users WHERE id = $1 LIMIT 1",
-		userID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = rows.Close() }()
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		return 0, service.ErrUserNotFound
-	}
-	var balance float64
-	if err := rows.Scan(&balance); err != nil {
-		return 0, err
-	}
-	return balance, nil
-}
-
 type affiliateTransferSnapshot struct {
 	BalanceAfter        float64
 	AvailableQuotaAfter float64
@@ -1140,6 +1858,14 @@ func nullableInt64Ptr(v sql.NullInt64) *int64 {
 		return nil
 	}
 	return &v.Int64
+}
+
+func nullableTimePtr(v sql.NullTime) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	t := v.Time
+	return &t
 }
 
 func generateAffiliateCode() (string, error) {

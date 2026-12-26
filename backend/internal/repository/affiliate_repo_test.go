@@ -73,3 +73,54 @@ func TestAffiliateWithdrawClaimsOperationBeforeDeducting(t *testing.T) {
 	require.Contains(t, string(migration), "CREATE UNIQUE INDEX IF NOT EXISTS idx_user_affiliate_ledger_operation_id")
 	require.Contains(t, string(migration), "WHERE operation_id IS NOT NULL")
 }
+
+// TestAffiliateWithdrawRequestMigrationAndSQLContracts 锁定 266 迁移幂等性及零 DELETE，
+// 以及提现申请的防双花、去重查询、确认打款与驳回退回 SQL 契约。
+func TestAffiliateWithdrawRequestMigrationAndSQLContracts(t *testing.T) {
+	migrationBytes, err := os.ReadFile("../../migrations/266_affiliate_withdraw_requests.sql")
+	require.NoError(t, err)
+	migration := string(migrationBytes)
+	upperMig := strings.ToUpper(migration)
+
+	require.Contains(t, migration, "CREATE TABLE IF NOT EXISTS user_affiliate_withdraw_requests")
+	require.Contains(t, migration, "CREATE INDEX IF NOT EXISTS idx_uawr_user_created")
+	require.Contains(t, migration, "CREATE INDEX IF NOT EXISTS idx_uawr_status_created")
+	require.Contains(t, migration, "ledger_id BIGINT NULL REFERENCES user_affiliate_ledger(id)")
+	require.NotContains(t, upperMig, "DELETE ")
+	require.NotContains(t, upperMig, "DROP ")
+	require.NotContains(t, upperMig, "TRUNCATE ")
+
+	repoBytes, err := os.ReadFile("affiliate_repo.go")
+	require.NoError(t, err)
+	repo := string(repoBytes)
+
+	// 提现申请单事务：先解冻 + 行锁 + 条件扣减 aff_quota（不触碰 aff_frozen_quota）
+	createFn := repo[strings.Index(repo, "func (r *affiliateRepository) CreateWithdrawRequest("):]
+	createFn = createFn[:strings.Index(createFn, "\n}\n")]
+	thawAt := strings.Index(createFn, "thawFrozenQuotaTx(")
+	lockAt := strings.Index(createFn, "lockAffiliateQuotaForUpdate(")
+	deductAt := strings.Index(createFn, "deductAffiliateQuotaReturning(")
+	insertAt := strings.Index(createFn, "insertAlipayWithdrawRequest(")
+	require.Positive(t, thawAt)
+	require.Greater(t, lockAt, thawAt)
+	require.Greater(t, deductAt, lockAt)
+	require.Greater(t, insertAt, deductAt)
+
+	// 联合提现与转出查询必须排除已关联 ledger_id 的 withdraw 流水防重复展示
+	require.Contains(t, repo, "WHERE r2.ledger_id = ual.id")
+	require.Contains(t, repo, "AND NOT EXISTS (")
+
+	// 标记已转账不得重复扣减 aff_quota，且写入 user_affiliate_ledger 后回填 ledger_id
+	paidFn := repo[strings.Index(repo, "func (r *affiliateRepository) MarkWithdrawRequestPaid("):]
+	paidFn = paidFn[:strings.Index(paidFn, "\n}\n")]
+	require.Contains(t, paidFn, "lockWithdrawRequestForUpdate(")
+	require.Contains(t, paidFn, "insertAffiliateWithdrawLedgerWithSnapshot(")
+	require.Contains(t, paidFn, "ledger_id = $4")
+	require.NotContains(t, paidFn, "aff_quota = aff_quota -")
+
+	// 驳回必须锁行校验 pending 并原子退回 aff_quota = aff_quota + $1
+	rejectFn := repo[strings.Index(repo, "func (r *affiliateRepository) RejectWithdrawRequest("):]
+	rejectFn = rejectFn[:strings.Index(rejectFn, "\n}\n")]
+	require.Contains(t, rejectFn, "lockWithdrawRequestForUpdate(")
+	require.Contains(t, rejectFn, "SET aff_quota = aff_quota + $1")
+}

@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"io"
 	"strings"
 	"time"
 
@@ -241,7 +243,20 @@ func (h *UserHandler) GetAffiliate(c *gin.Context) {
 	response.Success(c, detail)
 }
 
-// TransferAffiliateQuota transfers all available affiliate quota into current balance.
+// TransferAffiliateQuotaRequest 是返利转入账户余额的可选请求体。
+// 空请求体或 amount 为空表示全部转出；传入 amount 时按指定金额部分转出。
+type TransferAffiliateQuotaRequest struct {
+	Amount *float64 `json:"amount"`
+}
+
+// CreateAffiliateWithdrawRequest 是用户提交支付宝提现申请的请求体。
+type CreateAffiliateWithdrawRequest struct {
+	Amount         float64 `json:"amount"`
+	AlipayAccount  string  `json:"alipay_account"`
+	AlipayRealName string  `json:"alipay_real_name"`
+}
+
+// TransferAffiliateQuota transfers available affiliate quota (full or specified amount) into current balance.
 // POST /api/v1/user/aff/transfer
 func (h *UserHandler) TransferAffiliateQuota(c *gin.Context) {
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
@@ -250,16 +265,90 @@ func (h *UserHandler) TransferAffiliateQuota(c *gin.Context) {
 		return
 	}
 
-	transferred, balance, err := h.affiliateService.TransferAffiliateQuota(c.Request.Context(), subject.UserID)
+	var req TransferAffiliateQuotaRequest
+	if c.Request.Body != nil {
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			response.BadRequest(c, "Invalid request: "+err.Error())
+			return
+		}
+	}
+
+	result, err := h.affiliateService.TransferAffiliateQuotaAmount(c.Request.Context(), subject.UserID, req.Amount)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
 
-	response.Success(c, gin.H{
-		"transferred_quota": transferred,
-		"balance":           balance,
+	response.Success(c, result)
+}
+
+// ListAffiliateRebates 分页返回当前用户的返利入账明细。
+// GET /api/v1/user/aff/rebates
+func (h *UserHandler) ListAffiliateRebates(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+
+	page, pageSize := response.ParsePagination(c)
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	items, total, err := h.affiliateService.ListUserRebateRecords(c.Request.Context(), subject.UserID, page, pageSize)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Paginated(c, items, total, page, pageSize)
+}
+
+// ListAffiliateWithdrawals 分页返回当前用户的提现申请与转出记录。
+// GET /api/v1/user/aff/withdrawals
+func (h *UserHandler) ListAffiliateWithdrawals(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+
+	page, pageSize := response.ParsePagination(c)
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	items, total, err := h.affiliateService.ListUserWithdrawalRecords(c.Request.Context(), subject.UserID, page, pageSize)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Paginated(c, items, total, page, pageSize)
+}
+
+// CreateAffiliateWithdrawRequest 提交支付宝提现申请。
+// POST /api/v1/user/aff/withdraw-requests
+func (h *UserHandler) CreateAffiliateWithdrawRequest(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+
+	var req CreateAffiliateWithdrawRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+
+	result, err := h.affiliateService.SubmitAlipayWithdrawRequest(c.Request.Context(), subject.UserID, service.CreateAffiliateWithdrawRequestInput{
+		Amount:         req.Amount,
+		AlipayAccount:  req.AlipayAccount,
+		AlipayRealName: req.AlipayRealName,
 	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
 }
 
 type StartIdentityBindingRequest struct {

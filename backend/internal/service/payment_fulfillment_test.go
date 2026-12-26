@@ -194,6 +194,38 @@ func (r *paymentFulfillmentAffiliateRepoStub) GetAffiliateUserOverview(context.C
 	panic("unexpected GetAffiliateUserOverview call")
 }
 
+func (r *paymentFulfillmentAffiliateRepoStub) GetPendingWithdrawQuota(context.Context, int64) (float64, error) {
+	panic("unexpected GetPendingWithdrawQuota call")
+}
+
+func (r *paymentFulfillmentAffiliateRepoStub) TransferQuotaToBalanceAmount(context.Context, int64, *float64) (*AffiliateTransferResult, error) {
+	panic("unexpected TransferQuotaToBalanceAmount call")
+}
+
+func (r *paymentFulfillmentAffiliateRepoStub) ListUserRebateRecords(context.Context, int64, int, int) ([]UserAffiliateRebateItem, int64, error) {
+	panic("unexpected ListUserRebateRecords call")
+}
+
+func (r *paymentFulfillmentAffiliateRepoStub) ListUserWithdrawalRecords(context.Context, int64, int, int) ([]UserAffiliateWithdrawalItem, int64, error) {
+	panic("unexpected ListUserWithdrawalRecords call")
+}
+
+func (r *paymentFulfillmentAffiliateRepoStub) CreateWithdrawRequest(context.Context, int64, float64, string, string) (*AffiliateWithdrawRequestResult, error) {
+	panic("unexpected CreateWithdrawRequest call")
+}
+
+func (r *paymentFulfillmentAffiliateRepoStub) ListAdminWithdrawRequests(context.Context, AffiliateWithdrawRequestFilter) ([]AffiliateWithdrawRequestRecord, int64, error) {
+	panic("unexpected ListAdminWithdrawRequests call")
+}
+
+func (r *paymentFulfillmentAffiliateRepoStub) MarkWithdrawRequestPaid(context.Context, int64, int64, string) (*AffiliateWithdrawRequestRecord, error) {
+	panic("unexpected MarkWithdrawRequestPaid call")
+}
+
+func (r *paymentFulfillmentAffiliateRepoStub) RejectWithdrawRequest(context.Context, int64, int64, string) (*AffiliateWithdrawRequestRecord, error) {
+	panic("unexpected RejectWithdrawRequest call")
+}
+
 type paymentFulfillmentSettingRepoStub struct {
 	values map[string]string
 }

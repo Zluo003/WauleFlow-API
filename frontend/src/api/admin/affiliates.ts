@@ -107,6 +107,45 @@ export interface AffiliateWithdrawResponse {
   replayed: boolean
 }
 
+export type AffiliateWithdrawRequestStatus = 'pending' | 'paid' | 'rejected'
+
+export interface AffiliateWithdrawRequestRecord {
+  id: number
+  user_id: number
+  user_email: string
+  username: string
+  channel: string
+  amount: number
+  alipay_account: string
+  alipay_real_name: string
+  status: AffiliateWithdrawRequestStatus
+  admin_note: string
+  processed_by: number | null
+  processed_by_email: string
+  processed_at: string | null
+  ledger_id: number | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ListAffiliateWithdrawRequestsParams {
+  page?: number
+  page_size?: number
+  status?: '' | AffiliateWithdrawRequestStatus
+  search?: string
+  start_at?: string
+  end_at?: string
+  timezone?: string
+}
+
+export interface MarkAffiliateWithdrawPaidRequest {
+  admin_note?: string
+}
+
+export interface RejectAffiliateWithdrawRequest {
+  admin_note: string
+}
+
 export interface AffiliateUserOverview {
   user_id: number
   email: string
@@ -266,6 +305,48 @@ export async function withdrawUserQuota(
   }
 }
 
+export async function listWithdrawRequests(
+  params: ListAffiliateWithdrawRequestsParams = {},
+): Promise<PaginatedResponse<AffiliateWithdrawRequestRecord>> {
+  const { data } = await apiClient.get<PaginatedResponse<AffiliateWithdrawRequestRecord>>(
+    '/admin/affiliates/withdraw-requests',
+    {
+      params: {
+        page: params.page ?? 1,
+        page_size: params.page_size ?? 20,
+        status: params.status || undefined,
+        search: params.search?.trim() || undefined,
+        start_at: params.start_at || undefined,
+        end_at: params.end_at || undefined,
+        timezone: params.timezone || undefined,
+      },
+    },
+  )
+  return data
+}
+
+export async function markWithdrawRequestPaid(
+  id: number,
+  payload: MarkAffiliateWithdrawPaidRequest = {},
+): Promise<AffiliateWithdrawRequestRecord> {
+  const { data } = await apiClient.post<AffiliateWithdrawRequestRecord>(
+    `/admin/affiliates/withdraw-requests/${id}/mark-paid`,
+    { admin_note: payload.admin_note?.trim() ?? '' },
+  )
+  return data
+}
+
+export async function rejectWithdrawRequest(
+  id: number,
+  payload: RejectAffiliateWithdrawRequest,
+): Promise<AffiliateWithdrawRequestRecord> {
+  const { data } = await apiClient.post<AffiliateWithdrawRequestRecord>(
+    `/admin/affiliates/withdraw-requests/${id}/reject`,
+    { admin_note: payload.admin_note.trim() },
+  )
+  return data
+}
+
 export const affiliatesAPI = {
   listUsers,
   lookupUsers,
@@ -277,6 +358,9 @@ export const affiliatesAPI = {
   listTransferRecords,
   getUserOverview,
   withdrawUserQuota,
+  listWithdrawRequests,
+  markWithdrawRequestPaid,
+  rejectWithdrawRequest,
 }
 
 export default affiliatesAPI

@@ -451,6 +451,38 @@ func (r *oauthEmailAffiliateRepoStub) GetAffiliateUserOverview(context.Context, 
 	panic("unexpected GetAffiliateUserOverview call")
 }
 
+func (r *oauthEmailAffiliateRepoStub) GetPendingWithdrawQuota(context.Context, int64) (float64, error) {
+	panic("unexpected GetPendingWithdrawQuota call")
+}
+
+func (r *oauthEmailAffiliateRepoStub) TransferQuotaToBalanceAmount(context.Context, int64, *float64) (*service.AffiliateTransferResult, error) {
+	panic("unexpected TransferQuotaToBalanceAmount call")
+}
+
+func (r *oauthEmailAffiliateRepoStub) ListUserRebateRecords(context.Context, int64, int, int) ([]service.UserAffiliateRebateItem, int64, error) {
+	panic("unexpected ListUserRebateRecords call")
+}
+
+func (r *oauthEmailAffiliateRepoStub) ListUserWithdrawalRecords(context.Context, int64, int, int) ([]service.UserAffiliateWithdrawalItem, int64, error) {
+	panic("unexpected ListUserWithdrawalRecords call")
+}
+
+func (r *oauthEmailAffiliateRepoStub) CreateWithdrawRequest(context.Context, int64, float64, string, string) (*service.AffiliateWithdrawRequestResult, error) {
+	panic("unexpected CreateWithdrawRequest call")
+}
+
+func (r *oauthEmailAffiliateRepoStub) ListAdminWithdrawRequests(context.Context, service.AffiliateWithdrawRequestFilter) ([]service.AffiliateWithdrawRequestRecord, int64, error) {
+	panic("unexpected ListAdminWithdrawRequests call")
+}
+
+func (r *oauthEmailAffiliateRepoStub) MarkWithdrawRequestPaid(context.Context, int64, int64, string) (*service.AffiliateWithdrawRequestRecord, error) {
+	panic("unexpected MarkWithdrawRequestPaid call")
+}
+
+func (r *oauthEmailAffiliateRepoStub) RejectWithdrawRequest(context.Context, int64, int64, string) (*service.AffiliateWithdrawRequestRecord, error) {
+	panic("unexpected RejectWithdrawRequest call")
+}
+
 func findSetCookieValue(cookies []*http.Cookie, name string) string {
 	for _, cookie := range cookies {
 		if cookie != nil && strings.EqualFold(cookie.Name, name) && cookie.MaxAge >= 0 {

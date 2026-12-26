@@ -174,6 +174,7 @@ export default {
     affiliateInviteRecords: '邀请记录',
     affiliateRebateRecords: '返利记录',
     affiliateTransferRecords: '提取记录',
+    affiliateWithdrawRequests: '提现申请',
     profile: '个人资料',
     users: '用户管理',
     teams: '团队管理',

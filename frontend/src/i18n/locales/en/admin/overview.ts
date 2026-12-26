@@ -425,10 +425,14 @@ export default {
       invitesDescription: 'View site-wide inviter and invitee relationships',
       rebatesDescription: 'View every affiliate rebate accrual from recharge orders, redeem codes, and admin recharges',
       transfersDescription: 'View affiliate quota transfers into balance and offline withdrawals',
+      withdrawalsDescription: 'Review user Alipay withdrawal requests, mark them as paid after off-site payout, or reject and refund quota',
       errors: {
         loadFailed: 'Failed to load affiliate records',
         AFFILIATE_QUOTA_INSUFFICIENT: 'Insufficient available affiliate quota',
-        AFFILIATE_WITHDRAW_AMOUNT_INVALID: 'Invalid withdrawal amount'
+        AFFILIATE_WITHDRAW_AMOUNT_INVALID: 'Invalid withdrawal amount',
+        AFFILIATE_WITHDRAW_ALREADY_PROCESSED: 'This withdrawal request has already been processed',
+        AFFILIATE_WITHDRAW_NOT_FOUND: 'Withdrawal request not found',
+        AFFILIATE_WITHDRAW_REJECT_REASON_REQUIRED: 'Please enter a rejection reason'
       },
       records: {
         search: 'Search',
@@ -489,6 +493,59 @@ export default {
         rebatedInviteeCount: 'Rebated Invitees',
         availableQuota: 'Available Quota',
         historyQuota: 'Historical Rebate'
+      },
+      withdrawRequests: {
+        searchPlaceholder: 'Search user email, username, Alipay account, or real name...',
+        statuses: {
+          all: 'All',
+          pending: 'Pending',
+          paid: 'Paid',
+          rejected: 'Rejected'
+        },
+        columns: {
+          id: 'Request ID',
+          user: 'User',
+          amount: 'Amount',
+          alipayAccount: 'Alipay Account',
+          alipayRealName: 'Real Name',
+          status: 'Status',
+          note: 'Note / Rejection Reason',
+          timestamps: 'Applied / Processed At',
+          actions: 'Actions'
+        },
+        appliedAt: 'Applied',
+        processedAt: 'Processed',
+        processedBy: 'By {email}',
+        processedText: 'Processed',
+        copyAlipayAccount: 'Copy Alipay account',
+        copyAlipayRealName: 'Copy real name',
+        copiedAlipayAccount: 'Alipay account copied',
+        copiedAlipayRealName: 'Alipay real name copied',
+        emptyTitle: 'No withdrawal requests',
+        emptyDescription: 'No Alipay withdrawal requests match the current filter',
+        actions: {
+          markPaid: 'Mark Paid',
+          reject: 'Reject'
+        },
+        markPaidDialog: {
+          title: 'Confirm Alipay Payout Completed',
+          confirmHint: 'Verify the recipient details below and confirm the off-site Alipay transfer has been sent. Submitting marks this request as Paid and writes a withdrawal ledger entry.',
+          noteLabel: 'Transfer Reference / Note (Optional)',
+          notePlaceholder: 'Optional Alipay transaction ID or note (max 500 chars)',
+          submit: 'Confirm Paid',
+          submitting: 'Submitting...',
+          success: 'Marked request #{id} as paid'
+        },
+        rejectDialog: {
+          title: 'Reject Withdrawal Request',
+          refundNotice: 'Rejecting this request automatically refunds {amount} back to the user\'s withdrawable affiliate balance.',
+          reasonLabel: 'Rejection Reason',
+          reasonPlaceholder: 'Enter a clear reason (e.g. Alipay account does not match real name, max 500 chars)',
+          reasonRequired: 'Please enter a rejection reason',
+          submit: 'Confirm Reject & Refund',
+          submitting: 'Submitting...',
+          success: 'Rejected request #{id} and refunded quota to user'
+        }
       }
     },
 

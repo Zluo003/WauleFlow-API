@@ -929,6 +929,13 @@ func registerAffiliateRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		affiliates.GET("/rebates", h.Admin.Affiliate.ListRebateRecords)
 		affiliates.GET("/transfers", h.Admin.Affiliate.ListTransferRecords)
 
+		withdrawRequests := affiliates.Group("/withdraw-requests")
+		{
+			withdrawRequests.GET("", h.Admin.Affiliate.ListWithdrawRequests)
+			withdrawRequests.POST("/:id/mark-paid", h.Admin.Affiliate.MarkWithdrawRequestPaid)
+			withdrawRequests.POST("/:id/reject", h.Admin.Affiliate.RejectWithdrawRequest)
+		}
+
 		users := affiliates.Group("/users")
 		{
 			users.GET("", h.Admin.Affiliate.ListUsers)

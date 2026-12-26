@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -20,8 +21,16 @@ var (
 	ErrAffiliateAlreadyBound    = infraerrors.Conflict("AFFILIATE_ALREADY_BOUND", "affiliate inviter already bound")
 	ErrAffiliateQuotaEmpty      = infraerrors.BadRequest("AFFILIATE_QUOTA_EMPTY", "no affiliate quota available to transfer")
 
-	ErrAffiliateQuotaInsufficient     = infraerrors.BadRequest("AFFILIATE_QUOTA_INSUFFICIENT", "insufficient available affiliate quota")
-	ErrAffiliateWithdrawAmountInvalid = infraerrors.BadRequest("AFFILIATE_WITHDRAW_AMOUNT_INVALID", "invalid offline withdrawal amount")
+	ErrAffiliateQuotaInsufficient        = infraerrors.BadRequest("AFFILIATE_QUOTA_INSUFFICIENT", "insufficient available affiliate quota")
+	ErrAffiliateWithdrawAmountInvalid    = infraerrors.BadRequest("AFFILIATE_WITHDRAW_AMOUNT_INVALID", "invalid offline withdrawal amount")
+	ErrAffiliateTransferAmountInvalid    = infraerrors.BadRequest("AFFILIATE_TRANSFER_AMOUNT_INVALID", "转入金额必须大于 0 且最多保留 2 位小数")
+	ErrAffiliateAlipayMinAmount          = infraerrors.BadRequest("AFFILIATE_ALIPAY_MIN_AMOUNT", "支付宝提现最低金额为 100 元")
+	ErrAffiliateAlipayInfoInvalid        = infraerrors.BadRequest("AFFILIATE_ALIPAY_INFO_INVALID", "支付宝账号或实名姓名格式不正确")
+	ErrAffiliateWithdrawRequestNotFound  = infraerrors.NotFound("AFFILIATE_WITHDRAW_NOT_FOUND", "withdraw request not found")
+	ErrAffiliateWithdrawAlreadyProcessed = infraerrors.Conflict("AFFILIATE_WITHDRAW_ALREADY_PROCESSED", "withdraw request has already been processed")
+	ErrAffiliateRejectReasonRequired     = infraerrors.BadRequest("AFFILIATE_WITHDRAW_REJECT_REASON_REQUIRED", "请填写驳回原因")
+	ErrAffiliateAdminNoteTooLong         = infraerrors.BadRequest("AFFILIATE_ADMIN_NOTE_TOO_LONG", "备注长度不能超过 500 字")
+	ErrAffiliateWithdrawStatusInvalid    = infraerrors.BadRequest("AFFILIATE_WITHDRAW_STATUS_INVALID", "invalid withdraw request status")
 )
 
 const (
@@ -30,6 +39,27 @@ const (
 	// 12-char codes and admin-customized codes (e.g. "VIP2026").
 	AffiliateCodeMinLength = 4
 	AffiliateCodeMaxLength = 32
+
+	// AffiliateAlipayMinWithdrawAmount 是用户申请支付宝线下提现的最低金额门槛（元）。
+	AffiliateAlipayMinWithdrawAmount = 100.0
+	// affiliateMaxDecimalAmount 对应 DECIMAL(20,8) 安全上限，防止超大浮点数溢出。
+	affiliateMaxDecimalAmount = 1e12
+
+	AffiliateWithdrawChannelAlipay   = "alipay"
+	AffiliateWithdrawStatusPending   = "pending"
+	AffiliateWithdrawStatusPaid      = "paid"
+	AffiliateWithdrawStatusRejected  = "rejected"
+	AffiliateWithdrawStatusCompleted = "completed"
+
+	AffiliateWithdrawRecordTypeAlipay  = "alipay_withdraw"
+	AffiliateWithdrawRecordTypeBalance = "balance_transfer"
+	AffiliateWithdrawRecordTypeOffline = "offline_withdraw"
+
+	AffiliateAlipayAccountMinLength  = 3
+	AffiliateAlipayAccountMaxLength  = 128
+	AffiliateAlipayRealNameMinLength = 2
+	AffiliateAlipayRealNameMaxLength = 64
+	AffiliateAdminNoteMaxLength      = 500
 )
 
 // affiliateCodeValidChar accepts uppercase letters, digits, underscore and dash.
@@ -96,7 +126,99 @@ type AffiliateDetail struct {
 	// 优先用户自己的专属比例（aff_rebate_rate_percent），否则回退到全局比例。
 	// 用于在用户的 /affiliate 页面直观展示「分享后能拿到多少」。
 	EffectiveRebateRatePercent float64            `json:"effective_rebate_rate_percent"`
+	Enabled                    bool               `json:"enabled"`
+	FreezeHours                int                `json:"freeze_hours"`
+	AlipayMinWithdrawAmount    float64            `json:"alipay_min_withdraw_amount"`
+	PendingWithdrawQuota       float64            `json:"pending_withdraw_quota"`
 	Invitees                   []AffiliateInvitee `json:"invitees"`
+}
+
+// AffiliateTransferResult 表示返利转入账户余额完成后的结果。
+type AffiliateTransferResult struct {
+	TransferredQuota float64 `json:"transferred_quota"`
+	Balance          float64 `json:"balance"`
+	RemainingQuota   float64 `json:"remaining_quota"`
+}
+
+// UserAffiliateRebateItem 表示用户侧看到的单条返利入账明细（邮箱已脱敏）。
+type UserAffiliateRebateItem struct {
+	ID              int64      `json:"id"`
+	InviteeID       *int64     `json:"invitee_id"`
+	InviteeEmail    string     `json:"invitee_email"`
+	InviteeUsername string     `json:"invitee_username"`
+	OrderID         *int64     `json:"order_id"`
+	OrderAmount     *float64   `json:"order_amount"`
+	RebateAmount    float64    `json:"rebate_amount"`
+	FrozenUntil     *time.Time `json:"frozen_until"`
+	Status          string     `json:"status"`
+	CreatedAt       time.Time  `json:"created_at"`
+}
+
+// UserAffiliateWithdrawalItem 表示用户侧看到的提现与转出记录（联合支付宝申请、转余额、线下提现）。
+type UserAffiliateWithdrawalItem struct {
+	ID             int64      `json:"id"`
+	RecordType     string     `json:"record_type"`
+	Channel        string     `json:"channel"`
+	Amount         float64    `json:"amount"`
+	AlipayAccount  string     `json:"alipay_account"`
+	AlipayRealName string     `json:"alipay_real_name"`
+	Status         string     `json:"status"`
+	AdminNote      string     `json:"admin_note"`
+	ProcessedAt    *time.Time `json:"processed_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
+// CreateAffiliateWithdrawRequestInput 是用户提交支付宝提现申请的入参。
+type CreateAffiliateWithdrawRequestInput struct {
+	Amount         float64
+	AlipayAccount  string
+	AlipayRealName string
+}
+
+// AffiliateWithdrawRequestResult 是用户提交支付宝提现申请后的返回结果（扁平含申请单字段与最新额度）。
+type AffiliateWithdrawRequestResult struct {
+	ID                   int64     `json:"id"`
+	UserID               int64     `json:"user_id"`
+	Channel              string    `json:"channel"`
+	Amount               float64   `json:"amount"`
+	AlipayAccount        string    `json:"alipay_account"`
+	AlipayRealName       string    `json:"alipay_real_name"`
+	Status               string    `json:"status"`
+	AdminNote            string    `json:"admin_note"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
+	RemainingQuota       float64   `json:"remaining_quota"`
+	PendingWithdrawQuota float64   `json:"pending_withdraw_quota"`
+}
+
+// AffiliateWithdrawRequestRecord 是管理端查看与处理的支付宝提现申请完整记录。
+type AffiliateWithdrawRequestRecord struct {
+	ID               int64      `json:"id"`
+	UserID           int64      `json:"user_id"`
+	UserEmail        string     `json:"user_email"`
+	Username         string     `json:"username"`
+	Channel          string     `json:"channel"`
+	Amount           float64    `json:"amount"`
+	AlipayAccount    string     `json:"alipay_account"`
+	AlipayRealName   string     `json:"alipay_real_name"`
+	Status           string     `json:"status"`
+	AdminNote        string     `json:"admin_note"`
+	ProcessedBy      *int64     `json:"processed_by"`
+	ProcessedByEmail string     `json:"processed_by_email"`
+	ProcessedAt      *time.Time `json:"processed_at"`
+	LedgerID         *int64     `json:"ledger_id"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+// AffiliateWithdrawRequestFilter 是管理端查询提现申请的筛选条件。
+type AffiliateWithdrawRequestFilter struct {
+	Status   string
+	Search   string
+	Page     int
+	PageSize int
+	StartAt  *time.Time
+	EndAt    *time.Time
 }
 
 type AffiliateRepository interface {
@@ -106,11 +228,16 @@ type AffiliateRepository interface {
 	AccrueQuota(ctx context.Context, inviterID, inviteeUserID int64, amount float64, freezeHours int, sourceOrderID *int64) (bool, error)
 	GetAccruedRebateFromInvitee(ctx context.Context, inviterID, inviteeUserID int64) (float64, error)
 	ThawFrozenQuota(ctx context.Context, userID int64) (float64, error)
+	GetPendingWithdrawQuota(ctx context.Context, userID int64) (float64, error)
 	TransferQuotaToBalance(ctx context.Context, userID int64) (float64, float64, error)
+	TransferQuotaToBalanceAmount(ctx context.Context, userID int64, amount *float64) (*AffiliateTransferResult, error)
 	WithdrawQuota(ctx context.Context, userID int64, amount float64, operationID string) (*AffiliateWithdrawResult, error)
 	ListInvitees(ctx context.Context, inviterID int64, limit int) ([]AffiliateInvitee, error)
+	ListUserRebateRecords(ctx context.Context, userID int64, page, pageSize int) ([]UserAffiliateRebateItem, int64, error)
+	ListUserWithdrawalRecords(ctx context.Context, userID int64, page, pageSize int) ([]UserAffiliateWithdrawalItem, int64, error)
+	CreateWithdrawRequest(ctx context.Context, userID int64, amount float64, alipayAccount, alipayRealName string) (*AffiliateWithdrawRequestResult, error)
 
-	// 管理端：用户级专属配置
+	// 管理端：用户级专属配置与提现申请审核
 	UpdateUserAffCode(ctx context.Context, userID int64, newCode string) error
 	ResetUserAffCode(ctx context.Context, userID int64) (string, error)
 	SetUserRebateRate(ctx context.Context, userID int64, ratePercent *float64) error
@@ -120,6 +247,9 @@ type AffiliateRepository interface {
 	ListAffiliateRebateRecords(ctx context.Context, filter AffiliateRecordFilter) ([]AffiliateRebateRecord, int64, error)
 	ListAffiliateTransferRecords(ctx context.Context, filter AffiliateRecordFilter) ([]AffiliateTransferRecord, int64, error)
 	GetAffiliateUserOverview(ctx context.Context, userID int64) (*AffiliateUserOverview, error)
+	ListAdminWithdrawRequests(ctx context.Context, filter AffiliateWithdrawRequestFilter) ([]AffiliateWithdrawRequestRecord, int64, error)
+	MarkWithdrawRequestPaid(ctx context.Context, requestID, adminUserID int64, adminNote string) (*AffiliateWithdrawRequestRecord, error)
+	RejectWithdrawRequest(ctx context.Context, requestID, adminUserID int64, adminNote string) (*AffiliateWithdrawRequestRecord, error)
 }
 
 // AffiliateAdminFilter 列表筛选条件
@@ -285,6 +415,10 @@ func (s *AffiliateService) GetAffiliateDetail(ctx context.Context, userID int64)
 	if err != nil {
 		return nil, err
 	}
+	pendingWithdrawQuota, err := s.repo.GetPendingWithdrawQuota(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	return &AffiliateDetail{
 		UserID:                     summary.UserID,
 		AffCode:                    summary.AffCode,
@@ -294,6 +428,10 @@ func (s *AffiliateService) GetAffiliateDetail(ctx context.Context, userID int64)
 		AffFrozenQuota:             summary.AffFrozenQuota,
 		AffHistoryQuota:            summary.AffHistoryQuota,
 		EffectiveRebateRatePercent: s.resolveRebateRatePercent(ctx, summary),
+		Enabled:                    s.IsEnabled(ctx),
+		FreezeHours:                s.globalRebateFreezeHours(ctx),
+		AlipayMinWithdrawAmount:    AffiliateAlipayMinWithdrawAmount,
+		PendingWithdrawQuota:       pendingWithdrawQuota,
 		Invitees:                   invitees,
 	}, nil
 }
@@ -440,14 +578,20 @@ func (s *AffiliateService) globalRebateRatePercent(ctx context.Context) float64 
 	return s.settingService.GetAffiliateRebateRatePercent(ctx)
 }
 
+// globalRebateFreezeHours 读取全局返利冻结小时数；SettingService 未配置时返回默认值。
+func (s *AffiliateService) globalRebateFreezeHours(ctx context.Context) int {
+	if s == nil || s.settingService == nil {
+		return AffiliateRebateFreezeHoursDefault
+	}
+	return s.settingService.GetAffiliateRebateFreezeHours(ctx)
+}
+
 func (s *AffiliateService) TransferAffiliateQuota(ctx context.Context, userID int64) (float64, float64, error) {
 	if s == nil || s.repo == nil {
 		return 0, 0, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
 	}
-	if s.teamAuthReader != nil && userID > 0 {
-		if m, err := s.teamAuthReader.GetActiveMembershipByUserID(ctx, userID); err == nil && m != nil && m.Status == TeamMemberStatusActive && m.Role == TeamRoleMember {
-			return 0, 0, infraerrors.Forbidden("TEAM_MEMBER_RECHARGE_DISABLED", "team members cannot transfer affiliate quota to personal balance while in a team")
-		}
+	if err := s.checkTeamMemberTransferAllowed(ctx, userID); err != nil {
+		return 0, 0, err
 	}
 
 	transferred, balance, err := s.repo.TransferQuotaToBalance(ctx, userID)
@@ -458,6 +602,137 @@ func (s *AffiliateService) TransferAffiliateQuota(ctx context.Context, userID in
 		s.invalidateAffiliateCaches(ctx, userID)
 	}
 	return transferred, balance, nil
+}
+
+// TransferAffiliateQuotaAmount 将已解冻的返利额度转入用户余额。
+// amount == nil 表示全部转出；amount != nil 表示指定金额部分转出（要求 > 0 且最多 2 位小数）。
+func (s *AffiliateService) TransferAffiliateQuotaAmount(ctx context.Context, userID int64, amount *float64) (*AffiliateTransferResult, error) {
+	if userID <= 0 {
+		return nil, infraerrors.BadRequest("INVALID_USER", "invalid user")
+	}
+	if s == nil || s.repo == nil {
+		return nil, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	if err := s.checkTeamMemberTransferAllowed(ctx, userID); err != nil {
+		return nil, err
+	}
+
+	var normalizedAmount *float64
+	if amount != nil {
+		v := *amount
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v >= affiliateMaxDecimalAmount || !isAtMostTwoDecimals(v) {
+			return nil, ErrAffiliateTransferAmountInvalid
+		}
+		rounded := roundTo(v, 2)
+		if rounded <= 0 {
+			return nil, ErrAffiliateTransferAmountInvalid
+		}
+		normalizedAmount = &rounded
+	}
+
+	res, err := s.repo.TransferQuotaToBalanceAmount(ctx, userID, normalizedAmount)
+	if err != nil {
+		return nil, err
+	}
+	if res != nil && res.TransferredQuota > 0 {
+		s.invalidateAffiliateCaches(ctx, userID)
+	}
+	return res, nil
+}
+
+func (s *AffiliateService) checkTeamMemberTransferAllowed(ctx context.Context, userID int64) error {
+	if s.teamAuthReader != nil && userID > 0 {
+		if m, err := s.teamAuthReader.GetActiveMembershipByUserID(ctx, userID); err == nil && m != nil && m.Status == TeamMemberStatusActive && m.Role == TeamRoleMember {
+			return infraerrors.Forbidden("TEAM_MEMBER_RECHARGE_DISABLED", "team members cannot transfer affiliate quota to personal balance while in a team")
+		}
+	}
+	return nil
+}
+
+// ListUserRebateRecords 分页返回当前用户的返利入账明细（先懒解冻，邮箱脱敏并标注冻结/可提现状态）。
+func (s *AffiliateService) ListUserRebateRecords(ctx context.Context, userID int64, page, pageSize int) ([]UserAffiliateRebateItem, int64, error) {
+	if userID <= 0 {
+		return nil, 0, infraerrors.BadRequest("INVALID_USER", "invalid user")
+	}
+	if s == nil || s.repo == nil {
+		return nil, 0, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	// 先懒解冻已到期的冻结返利（尽力而为，不阻断查询）
+	_, _ = s.repo.ThawFrozenQuota(ctx, userID)
+
+	page, pageSize = normalizeAffiliatePagination(page, pageSize)
+	items, total, err := s.repo.ListUserRebateRecords(ctx, userID, page, pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	now := time.Now()
+	for i := range items {
+		items[i].InviteeEmail = maskEmail(items[i].InviteeEmail)
+		if items[i].FrozenUntil != nil && now.Before(*items[i].FrozenUntil) {
+			items[i].Status = "frozen"
+		} else {
+			items[i].Status = "available"
+		}
+	}
+	return items, total, nil
+}
+
+// ListUserWithdrawalRecords 分页返回当前用户的提现申请、转余额与旧线下提现记录（已去重）。
+func (s *AffiliateService) ListUserWithdrawalRecords(ctx context.Context, userID int64, page, pageSize int) ([]UserAffiliateWithdrawalItem, int64, error) {
+	if userID <= 0 {
+		return nil, 0, infraerrors.BadRequest("INVALID_USER", "invalid user")
+	}
+	if s == nil || s.repo == nil {
+		return nil, 0, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	page, pageSize = normalizeAffiliatePagination(page, pageSize)
+	return s.repo.ListUserWithdrawalRecords(ctx, userID, page, pageSize)
+}
+
+// SubmitAlipayWithdrawRequest 校验入参并提交用户支付宝提现申请（单事务防并发双花）。
+func (s *AffiliateService) SubmitAlipayWithdrawRequest(ctx context.Context, userID int64, input CreateAffiliateWithdrawRequestInput) (*AffiliateWithdrawRequestResult, error) {
+	if userID <= 0 {
+		return nil, infraerrors.BadRequest("INVALID_USER", "invalid user")
+	}
+	if s == nil || s.repo == nil {
+		return nil, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	if math.IsNaN(input.Amount) || math.IsInf(input.Amount, 0) || input.Amount >= affiliateMaxDecimalAmount || !isAtMostTwoDecimals(input.Amount) {
+		return nil, ErrAffiliateWithdrawAmountInvalid
+	}
+	amount := roundTo(input.Amount, 2)
+	if amount < AffiliateAlipayMinWithdrawAmount {
+		return nil, ErrAffiliateAlipayMinAmount
+	}
+
+	account := strings.TrimSpace(input.AlipayAccount)
+	realName := strings.TrimSpace(input.AlipayRealName)
+	accountLen := utf8.RuneCountInString(account)
+	realNameLen := utf8.RuneCountInString(realName)
+	if accountLen < AffiliateAlipayAccountMinLength || accountLen > AffiliateAlipayAccountMaxLength ||
+		realNameLen < AffiliateAlipayRealNameMinLength || realNameLen > AffiliateAlipayRealNameMaxLength {
+		return nil, ErrAffiliateAlipayInfoInvalid
+	}
+
+	return s.repo.CreateWithdrawRequest(ctx, userID, amount, account, realName)
+}
+
+func isAtMostTwoDecimals(v float64) bool {
+	scaled := v * 100
+	return math.Abs(scaled-math.Round(scaled)) < 1e-6
+}
+
+func normalizeAffiliatePagination(page, pageSize int) (int, int) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	return page, pageSize
 }
 
 func (s *AffiliateService) listInvitees(ctx context.Context, inviterID int64) ([]AffiliateInvitee, error) {
@@ -682,16 +957,65 @@ func (s *AffiliateService) AdminGetUserOverview(ctx context.Context, userID int6
 	return overview, nil
 }
 
+// AdminListWithdrawRequests 分页列出支付宝提现申请。
+func (s *AffiliateService) AdminListWithdrawRequests(ctx context.Context, filter AffiliateWithdrawRequestFilter) ([]AffiliateWithdrawRequestRecord, int64, error) {
+	if s == nil || s.repo == nil {
+		return nil, 0, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	filter.Page, filter.PageSize = normalizeAffiliatePagination(filter.Page, filter.PageSize)
+	filter.Search = strings.TrimSpace(filter.Search)
+	filter.Status = strings.ToLower(strings.TrimSpace(filter.Status))
+	if filter.Status != "" &&
+		filter.Status != AffiliateWithdrawStatusPending &&
+		filter.Status != AffiliateWithdrawStatusPaid &&
+		filter.Status != AffiliateWithdrawStatusRejected {
+		return nil, 0, ErrAffiliateWithdrawStatusInvalid
+	}
+	return s.repo.ListAdminWithdrawRequests(ctx, filter)
+}
+
+// AdminMarkWithdrawRequestPaid 管理员确认已完成线下支付宝打款，将申请置为已转账并记录提现流水。
+func (s *AffiliateService) AdminMarkWithdrawRequestPaid(ctx context.Context, requestID, adminUserID int64, adminNote string) (*AffiliateWithdrawRequestRecord, error) {
+	if requestID <= 0 {
+		return nil, infraerrors.BadRequest("INVALID_REQUEST_ID", "invalid withdraw request id")
+	}
+	if adminUserID <= 0 {
+		return nil, infraerrors.BadRequest("INVALID_USER", "invalid admin user")
+	}
+	if s == nil || s.repo == nil {
+		return nil, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	note := strings.TrimSpace(adminNote)
+	if utf8.RuneCountInString(note) > AffiliateAdminNoteMaxLength {
+		return nil, ErrAffiliateAdminNoteTooLong
+	}
+	return s.repo.MarkWithdrawRequestPaid(ctx, requestID, adminUserID, note)
+}
+
+// AdminRejectWithdrawRequest 管理员驳回提现申请并将提现金额原子退回用户可提现返利额度。
+func (s *AffiliateService) AdminRejectWithdrawRequest(ctx context.Context, requestID, adminUserID int64, adminNote string) (*AffiliateWithdrawRequestRecord, error) {
+	if requestID <= 0 {
+		return nil, infraerrors.BadRequest("INVALID_REQUEST_ID", "invalid withdraw request id")
+	}
+	if adminUserID <= 0 {
+		return nil, infraerrors.BadRequest("INVALID_USER", "invalid admin user")
+	}
+	if s == nil || s.repo == nil {
+		return nil, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	note := strings.TrimSpace(adminNote)
+	noteLen := utf8.RuneCountInString(note)
+	if noteLen == 0 {
+		return nil, ErrAffiliateRejectReasonRequired
+	}
+	if noteLen > AffiliateAdminNoteMaxLength {
+		return nil, ErrAffiliateAdminNoteTooLong
+	}
+	return s.repo.RejectWithdrawRequest(ctx, requestID, adminUserID, note)
+}
+
 func normalizeAffiliateRecordFilter(filter AffiliateRecordFilter) AffiliateRecordFilter {
-	if filter.Page <= 0 {
-		filter.Page = 1
-	}
-	if filter.PageSize <= 0 {
-		filter.PageSize = 20
-	}
-	if filter.PageSize > 100 {
-		filter.PageSize = 100
-	}
+	filter.Page, filter.PageSize = normalizeAffiliatePagination(filter.Page, filter.PageSize)
 	filter.Search = strings.TrimSpace(filter.Search)
 	filter.SortBy = strings.TrimSpace(filter.SortBy)
 	return filter

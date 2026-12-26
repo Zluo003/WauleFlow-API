@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -244,4 +245,466 @@ func TestAdminWithdrawQuota_PropagatesRepositoryErrors(t *testing.T) {
 		_, err := svc.AdminWithdrawQuota(context.Background(), 1, 1, testAffiliateWithdrawKey)
 		require.ErrorIs(t, err, want)
 	}
+}
+
+type affiliateFlowSettingRepoStub struct {
+	SettingRepository
+	values map[string]string
+}
+
+func (s *affiliateFlowSettingRepoStub) GetValue(_ context.Context, key string) (string, error) {
+	if s.values != nil {
+		if v, ok := s.values[key]; ok {
+			return v, nil
+		}
+	}
+	return "", ErrSettingNotFound
+}
+
+type affiliateAuthCacheInvalidatorStub struct {
+	invalidated []int64
+}
+
+func (s *affiliateAuthCacheInvalidatorStub) InvalidateAuthCacheByKey(context.Context, string) {}
+
+func (s *affiliateAuthCacheInvalidatorStub) InvalidateAuthCacheByUserID(_ context.Context, userID int64) {
+	s.invalidated = append(s.invalidated, userID)
+}
+
+func (s *affiliateAuthCacheInvalidatorStub) InvalidateAuthCacheByGroupID(context.Context, int64) {}
+
+type affiliateTeamMemberReaderStub struct {
+	membership *TeamActiveMembership
+}
+
+func (s *affiliateTeamMemberReaderStub) GetActiveMembershipByUserID(context.Context, int64) (*TeamActiveMembership, error) {
+	return s.membership, nil
+}
+
+type affiliateFlowRepoStub struct {
+	AffiliateRepository
+
+	thawCalls    []int64
+	summary      *AffiliateSummary
+	invitees     []AffiliateInvitee
+	pendingQuota float64
+
+	transferCalled bool
+	transferUserID int64
+	transferAmount *float64
+	transferResult *AffiliateTransferResult
+	transferErr    error
+
+	rebateItems []UserAffiliateRebateItem
+	rebateTotal int64
+	rebatePage  int
+	rebateSize  int
+
+	withdrawalItems []UserAffiliateWithdrawalItem
+	withdrawalTotal int64
+	withdrawalPage  int
+	withdrawalSize  int
+
+	createReqCalled bool
+	createReqUserID int64
+	createReqAmount float64
+	createReqAcct   string
+	createReqName   string
+	createReqResult *AffiliateWithdrawRequestResult
+	createReqErr    error
+
+	adminListFilter AffiliateWithdrawRequestFilter
+	adminListItems  []AffiliateWithdrawRequestRecord
+	adminListTotal  int64
+
+	markPaidID    int64
+	markPaidAdmin int64
+	markPaidNote  string
+	markPaidRec   *AffiliateWithdrawRequestRecord
+	markPaidErr   error
+
+	rejectID    int64
+	rejectAdmin int64
+	rejectNote  string
+	rejectRec   *AffiliateWithdrawRequestRecord
+	rejectErr   error
+}
+
+func (r *affiliateFlowRepoStub) ThawFrozenQuota(_ context.Context, userID int64) (float64, error) {
+	r.thawCalls = append(r.thawCalls, userID)
+	return 0, nil
+}
+
+func (r *affiliateFlowRepoStub) EnsureUserAffiliate(_ context.Context, userID int64) (*AffiliateSummary, error) {
+	if r.summary != nil {
+		cp := *r.summary
+		return &cp, nil
+	}
+	return &AffiliateSummary{UserID: userID, AffCode: "CODE12345678"}, nil
+}
+
+func (r *affiliateFlowRepoStub) ListInvitees(context.Context, int64, int) ([]AffiliateInvitee, error) {
+	out := make([]AffiliateInvitee, len(r.invitees))
+	copy(out, r.invitees)
+	return out, nil
+}
+
+func (r *affiliateFlowRepoStub) GetPendingWithdrawQuota(context.Context, int64) (float64, error) {
+	return r.pendingQuota, nil
+}
+
+func (r *affiliateFlowRepoStub) TransferQuotaToBalanceAmount(_ context.Context, userID int64, amount *float64) (*AffiliateTransferResult, error) {
+	r.transferCalled = true
+	r.transferUserID = userID
+	if amount != nil {
+		v := *amount
+		r.transferAmount = &v
+	} else {
+		r.transferAmount = nil
+	}
+	return r.transferResult, r.transferErr
+}
+
+func (r *affiliateFlowRepoStub) ListUserRebateRecords(_ context.Context, _ int64, page, pageSize int) ([]UserAffiliateRebateItem, int64, error) {
+	r.rebatePage = page
+	r.rebateSize = pageSize
+	out := make([]UserAffiliateRebateItem, len(r.rebateItems))
+	copy(out, r.rebateItems)
+	return out, r.rebateTotal, nil
+}
+
+func (r *affiliateFlowRepoStub) ListUserWithdrawalRecords(_ context.Context, _ int64, page, pageSize int) ([]UserAffiliateWithdrawalItem, int64, error) {
+	r.withdrawalPage = page
+	r.withdrawalSize = pageSize
+	out := make([]UserAffiliateWithdrawalItem, len(r.withdrawalItems))
+	copy(out, r.withdrawalItems)
+	return out, r.withdrawalTotal, nil
+}
+
+func (r *affiliateFlowRepoStub) CreateWithdrawRequest(_ context.Context, userID int64, amount float64, alipayAccount, alipayRealName string) (*AffiliateWithdrawRequestResult, error) {
+	r.createReqCalled = true
+	r.createReqUserID = userID
+	r.createReqAmount = amount
+	r.createReqAcct = alipayAccount
+	r.createReqName = alipayRealName
+	return r.createReqResult, r.createReqErr
+}
+
+func (r *affiliateFlowRepoStub) ListAdminWithdrawRequests(_ context.Context, filter AffiliateWithdrawRequestFilter) ([]AffiliateWithdrawRequestRecord, int64, error) {
+	r.adminListFilter = filter
+	return r.adminListItems, r.adminListTotal, nil
+}
+
+func (r *affiliateFlowRepoStub) MarkWithdrawRequestPaid(_ context.Context, requestID, adminUserID int64, adminNote string) (*AffiliateWithdrawRequestRecord, error) {
+	r.markPaidID = requestID
+	r.markPaidAdmin = adminUserID
+	r.markPaidNote = adminNote
+	return r.markPaidRec, r.markPaidErr
+}
+
+func (r *affiliateFlowRepoStub) RejectWithdrawRequest(_ context.Context, requestID, adminUserID int64, adminNote string) (*AffiliateWithdrawRequestRecord, error) {
+	r.rejectID = requestID
+	r.rejectAdmin = adminUserID
+	r.rejectNote = adminNote
+	return r.rejectRec, r.rejectErr
+}
+
+func TestGetAffiliateDetail_EnrichesSettingsAndPendingQuota(t *testing.T) {
+	t.Parallel()
+	settingSvc := NewSettingService(&affiliateFlowSettingRepoStub{
+		values: map[string]string{
+			SettingKeyAffiliateEnabled:           "true",
+			SettingKeyAffiliateRebateRate:        "15",
+			SettingKeyAffiliateRebateFreezeHours: "72",
+		},
+	}, nil)
+	repo := &affiliateFlowRepoStub{
+		summary: &AffiliateSummary{
+			UserID:          7,
+			AffCode:         "VIP2026",
+			AffCount:        2,
+			AffQuota:        128.5,
+			AffFrozenQuota:  40.0,
+			AffHistoryQuota: 300.0,
+		},
+		pendingQuota: 100.0,
+		invitees: []AffiliateInvitee{
+			{UserID: 11, Email: "alice@example.com", Username: "alice", TotalRebate: 25.5},
+		},
+	}
+	svc := NewAffiliateService(repo, settingSvc, nil, nil)
+
+	detail, err := svc.GetAffiliateDetail(context.Background(), 7)
+	require.NoError(t, err)
+	require.Equal(t, []int64{7}, repo.thawCalls)
+	require.True(t, detail.Enabled)
+	require.Equal(t, 72, detail.FreezeHours)
+	require.InDelta(t, 100.0, detail.AlipayMinWithdrawAmount, 1e-9)
+	require.InDelta(t, 100.0, detail.PendingWithdrawQuota, 1e-9)
+	require.InDelta(t, 15.0, detail.EffectiveRebateRatePercent, 1e-9)
+	require.Len(t, detail.Invitees, 1)
+	require.Equal(t, "a***@e***.com", detail.Invitees[0].Email)
+}
+
+func TestTransferAffiliateQuotaAmount_FullPartialAndValidation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil amount transfers full available quota and invalidates cache", func(t *testing.T) {
+		repo := &affiliateFlowRepoStub{
+			transferResult: &AffiliateTransferResult{
+				TransferredQuota: 88.125,
+				Balance:          188.125,
+				RemainingQuota:   0,
+			},
+		}
+		cache := &affiliateAuthCacheInvalidatorStub{}
+		svc := NewAffiliateService(repo, nil, cache, nil)
+
+		res, err := svc.TransferAffiliateQuotaAmount(context.Background(), 9, nil)
+		require.NoError(t, err)
+		require.True(t, repo.transferCalled)
+		require.Nil(t, repo.transferAmount)
+		require.InDelta(t, 88.125, res.TransferredQuota, 1e-9)
+		require.InDelta(t, 0, res.RemainingQuota, 1e-9)
+		require.Equal(t, []int64{9}, cache.invalidated)
+	})
+
+	t.Run("partial amount passes rounded 2-decimal value", func(t *testing.T) {
+		repo := &affiliateFlowRepoStub{
+			transferResult: &AffiliateTransferResult{
+				TransferredQuota: 50.25,
+				Balance:          150.25,
+				RemainingQuota:   49.75,
+			},
+		}
+		svc := NewAffiliateService(repo, nil, nil, nil)
+		amt := 50.25
+		res, err := svc.TransferAffiliateQuotaAmount(context.Background(), 9, &amt)
+		require.NoError(t, err)
+		require.NotNil(t, repo.transferAmount)
+		require.InDelta(t, 50.25, *repo.transferAmount, 1e-9)
+		require.InDelta(t, 49.75, res.RemainingQuota, 1e-9)
+	})
+
+	t.Run("rejects invalid partial amounts", func(t *testing.T) {
+		for _, amt := range []float64{0, -1, math.NaN(), math.Inf(1), 10.123, 0.001, 1e12} {
+			repo := &affiliateFlowRepoStub{}
+			svc := NewAffiliateService(repo, nil, nil, nil)
+			v := amt
+			_, err := svc.TransferAffiliateQuotaAmount(context.Background(), 9, &v)
+			require.ErrorIs(t, err, ErrAffiliateTransferAmountInvalid, "amount=%v", amt)
+			require.False(t, repo.transferCalled)
+		}
+	})
+
+	t.Run("blocks active team member from transferring to personal balance", func(t *testing.T) {
+		repo := &affiliateFlowRepoStub{}
+		svc := NewAffiliateService(repo, nil, nil, nil)
+		svc.SetTeamAuthReader(&affiliateTeamMemberReaderStub{
+			membership: &TeamActiveMembership{
+				Status: TeamMemberStatusActive,
+				Role:   TeamRoleMember,
+			},
+		})
+		_, err := svc.TransferAffiliateQuotaAmount(context.Background(), 9, nil)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "TEAM_MEMBER_RECHARGE_DISABLED")
+		require.False(t, repo.transferCalled)
+	})
+}
+
+func TestListUserRebateRecords_MasksEmailAndComputesStatus(t *testing.T) {
+	t.Parallel()
+	future := time.Now().Add(24 * time.Hour)
+	past := time.Now().Add(-2 * time.Hour)
+	repo := &affiliateFlowRepoStub{
+		rebateTotal: 3,
+		rebateItems: []UserAffiliateRebateItem{
+			{ID: 1, InviteeEmail: "alice@example.com", FrozenUntil: &future, RebateAmount: 10},
+			{ID: 2, InviteeEmail: "bob@test.org", FrozenUntil: &past, RebateAmount: 20},
+			{ID: 3, InviteeEmail: "carol@mail.cn", FrozenUntil: nil, RebateAmount: 30},
+		},
+	}
+	svc := NewAffiliateService(repo, nil, nil, nil)
+
+	items, total, err := svc.ListUserRebateRecords(context.Background(), 7, 0, 200)
+	require.NoError(t, err)
+	require.Equal(t, []int64{7}, repo.thawCalls)
+	require.Equal(t, 1, repo.rebatePage)
+	require.Equal(t, 100, repo.rebateSize)
+	require.Equal(t, int64(3), total)
+	require.Len(t, items, 3)
+
+	require.Equal(t, "a***@e***.com", items[0].InviteeEmail)
+	require.Equal(t, "frozen", items[0].Status)
+	require.Equal(t, "b***@t***.org", items[1].InviteeEmail)
+	require.Equal(t, "available", items[1].Status)
+	require.Equal(t, "c***@m***.cn", items[2].InviteeEmail)
+	require.Equal(t, "available", items[2].Status)
+}
+
+func TestListUserWithdrawalRecords_NormalizesPagination(t *testing.T) {
+	t.Parallel()
+	repo := &affiliateFlowRepoStub{
+		withdrawalTotal: 2,
+		withdrawalItems: []UserAffiliateWithdrawalItem{
+			{ID: 1, RecordType: AffiliateWithdrawRecordTypeAlipay, Channel: AffiliateWithdrawChannelAlipay, Amount: 120, Status: AffiliateWithdrawStatusPending},
+			{ID: 2, RecordType: AffiliateWithdrawRecordTypeBalance, Channel: "balance", Amount: 30, Status: AffiliateWithdrawStatusCompleted},
+		},
+	}
+	svc := NewAffiliateService(repo, nil, nil, nil)
+
+	items, total, err := svc.ListUserWithdrawalRecords(context.Background(), 7, -1, 500)
+	require.NoError(t, err)
+	require.Equal(t, 1, repo.withdrawalPage)
+	require.Equal(t, 100, repo.withdrawalSize)
+	require.Equal(t, int64(2), total)
+	require.Len(t, items, 2)
+}
+
+func TestSubmitAlipayWithdrawRequest_ValidationAndSuccess(t *testing.T) {
+	t.Parallel()
+
+	t.Run("below minimum 100 returns AFFILIATE_ALIPAY_MIN_AMOUNT", func(t *testing.T) {
+		for _, amt := range []float64{0, -10, 50, 99.99} {
+			repo := &affiliateFlowRepoStub{}
+			svc := NewAffiliateService(repo, nil, nil, nil)
+			_, err := svc.SubmitAlipayWithdrawRequest(context.Background(), 7, CreateAffiliateWithdrawRequestInput{
+				Amount:         amt,
+				AlipayAccount:  "user@example.com",
+				AlipayRealName: "张三",
+			})
+			require.ErrorIs(t, err, ErrAffiliateAlipayMinAmount, "amount=%v", amt)
+			require.False(t, repo.createReqCalled)
+		}
+	})
+
+	t.Run("invalid precision or non-finite returns AFFILIATE_WITHDRAW_AMOUNT_INVALID", func(t *testing.T) {
+		for _, amt := range []float64{100.123, math.NaN(), math.Inf(1), 1e12} {
+			repo := &affiliateFlowRepoStub{}
+			svc := NewAffiliateService(repo, nil, nil, nil)
+			_, err := svc.SubmitAlipayWithdrawRequest(context.Background(), 7, CreateAffiliateWithdrawRequestInput{
+				Amount:         amt,
+				AlipayAccount:  "user@example.com",
+				AlipayRealName: "张三",
+			})
+			require.ErrorIs(t, err, ErrAffiliateWithdrawAmountInvalid, "amount=%v", amt)
+			require.False(t, repo.createReqCalled)
+		}
+	})
+
+	t.Run("invalid alipay account or real name length returns AFFILIATE_ALIPAY_INFO_INVALID", func(t *testing.T) {
+		cases := []CreateAffiliateWithdrawRequestInput{
+			{Amount: 100, AlipayAccount: "ab", AlipayRealName: "张三"},
+			{Amount: 100, AlipayAccount: strings.Repeat("a", 129), AlipayRealName: "张三"},
+			{Amount: 100, AlipayAccount: "13800138000", AlipayRealName: "张"},
+			{Amount: 100, AlipayAccount: "13800138000", AlipayRealName: strings.Repeat("张", 65)},
+		}
+		for _, tc := range cases {
+			repo := &affiliateFlowRepoStub{}
+			svc := NewAffiliateService(repo, nil, nil, nil)
+			_, err := svc.SubmitAlipayWithdrawRequest(context.Background(), 7, tc)
+			require.ErrorIs(t, err, ErrAffiliateAlipayInfoInvalid)
+			require.False(t, repo.createReqCalled)
+		}
+	})
+
+	t.Run("valid request trims fields and delegates to repository", func(t *testing.T) {
+		want := &AffiliateWithdrawRequestResult{
+			ID:                   15,
+			UserID:               7,
+			Channel:              AffiliateWithdrawChannelAlipay,
+			Amount:               150.5,
+			AlipayAccount:        "13800138000",
+			AlipayRealName:       "张三",
+			Status:               AffiliateWithdrawStatusPending,
+			RemainingQuota:       49.5,
+			PendingWithdrawQuota: 150.5,
+		}
+		repo := &affiliateFlowRepoStub{createReqResult: want}
+		svc := NewAffiliateService(repo, nil, nil, nil)
+		// 团队成员依然允许提交支付宝提现申请
+		svc.SetTeamAuthReader(&affiliateTeamMemberReaderStub{
+			membership: &TeamActiveMembership{Status: TeamMemberStatusActive, Role: TeamRoleMember},
+		})
+
+		got, err := svc.SubmitAlipayWithdrawRequest(context.Background(), 7, CreateAffiliateWithdrawRequestInput{
+			Amount:         150.5,
+			AlipayAccount:  "  13800138000  ",
+			AlipayRealName: " 张三 ",
+		})
+		require.NoError(t, err)
+		require.Same(t, want, got)
+		require.True(t, repo.createReqCalled)
+		require.Equal(t, int64(7), repo.createReqUserID)
+		require.InDelta(t, 150.5, repo.createReqAmount, 1e-9)
+		require.Equal(t, "13800138000", repo.createReqAcct)
+		require.Equal(t, "张三", repo.createReqName)
+	})
+}
+
+func TestAdminWithdrawRequests_ValidationAndActions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("list validates status filter", func(t *testing.T) {
+		repo := &affiliateFlowRepoStub{
+			adminListTotal: 1,
+			adminListItems: []AffiliateWithdrawRequestRecord{{ID: 10, Status: AffiliateWithdrawStatusPending}},
+		}
+		svc := NewAffiliateService(repo, nil, nil, nil)
+
+		_, _, err := svc.AdminListWithdrawRequests(context.Background(), AffiliateWithdrawRequestFilter{Status: "unknown"})
+		require.ErrorIs(t, err, ErrAffiliateWithdrawStatusInvalid)
+
+		items, total, err := svc.AdminListWithdrawRequests(context.Background(), AffiliateWithdrawRequestFilter{Status: " PENDING ", Page: 0, PageSize: 200})
+		require.NoError(t, err)
+		require.Equal(t, int64(1), total)
+		require.Len(t, items, 1)
+		require.Equal(t, "pending", repo.adminListFilter.Status)
+		require.Equal(t, 1, repo.adminListFilter.Page)
+		require.Equal(t, 100, repo.adminListFilter.PageSize)
+	})
+
+	t.Run("mark paid trims note and enforces length <= 500", func(t *testing.T) {
+		repo := &affiliateFlowRepoStub{markPaidRec: &AffiliateWithdrawRequestRecord{ID: 3, Status: AffiliateWithdrawStatusPaid}}
+		svc := NewAffiliateService(repo, nil, nil, nil)
+
+		_, err := svc.AdminMarkWithdrawRequestPaid(context.Background(), 3, 1, strings.Repeat("注", 501))
+		require.ErrorIs(t, err, ErrAffiliateAdminNoteTooLong)
+
+		rec, err := svc.AdminMarkWithdrawRequestPaid(context.Background(), 3, 1, "  支付宝流水号 20261226  ")
+		require.NoError(t, err)
+		require.Equal(t, AffiliateWithdrawStatusPaid, rec.Status)
+		require.Equal(t, int64(3), repo.markPaidID)
+		require.Equal(t, int64(1), repo.markPaidAdmin)
+		require.Equal(t, "支付宝流水号 20261226", repo.markPaidNote)
+
+		repoErr := &affiliateFlowRepoStub{markPaidErr: ErrAffiliateWithdrawAlreadyProcessed}
+		svcErr := NewAffiliateService(repoErr, nil, nil, nil)
+		_, err = svcErr.AdminMarkWithdrawRequestPaid(context.Background(), 3, 1, "")
+		require.ErrorIs(t, err, ErrAffiliateWithdrawAlreadyProcessed)
+	})
+
+	t.Run("reject requires non-empty reason within 500 chars", func(t *testing.T) {
+		repo := &affiliateFlowRepoStub{rejectRec: &AffiliateWithdrawRequestRecord{ID: 4, Status: AffiliateWithdrawStatusRejected}}
+		svc := NewAffiliateService(repo, nil, nil, nil)
+
+		_, err := svc.AdminRejectWithdrawRequest(context.Background(), 4, 1, "   ")
+		require.ErrorIs(t, err, ErrAffiliateRejectReasonRequired)
+
+		_, err = svc.AdminRejectWithdrawRequest(context.Background(), 4, 1, strings.Repeat("错", 501))
+		require.ErrorIs(t, err, ErrAffiliateAdminNoteTooLong)
+
+		rec, err := svc.AdminRejectWithdrawRequest(context.Background(), 4, 1, " 支付宝账号与实名不符 ")
+		require.NoError(t, err)
+		require.Equal(t, AffiliateWithdrawStatusRejected, rec.Status)
+		require.Equal(t, int64(4), repo.rejectID)
+		require.Equal(t, int64(1), repo.rejectAdmin)
+		require.Equal(t, "支付宝账号与实名不符", repo.rejectNote)
+
+		repoErr := &affiliateFlowRepoStub{rejectErr: ErrAffiliateWithdrawRequestNotFound}
+		svcErr := NewAffiliateService(repoErr, nil, nil, nil)
+		_, err = svcErr.AdminRejectWithdrawRequest(context.Background(), 999, 1, "不存在")
+		require.ErrorIs(t, err, ErrAffiliateWithdrawRequestNotFound)
+	})
 }

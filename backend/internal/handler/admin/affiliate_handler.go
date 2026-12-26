@@ -1,12 +1,15 @@
 package admin
 
 import (
+	"errors"
+	"io"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
+	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -276,6 +279,93 @@ func (h *AffiliateHandler) ListTransferRecords(c *gin.Context) {
 		return
 	}
 	response.Paginated(c, items, total, filter.Page, filter.PageSize)
+}
+
+// ProcessWithdrawRequestBody 是管理员标记已转账/驳回提现申请的请求体。
+type ProcessWithdrawRequestBody struct {
+	AdminNote string `json:"admin_note"`
+}
+
+// ListWithdrawRequests 分页查询用户提交的支付宝提现申请。
+// GET /api/v1/admin/affiliates/withdraw-requests
+func (h *AffiliateHandler) ListWithdrawRequests(c *gin.Context) {
+	page, pageSize := response.ParsePagination(c)
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	userTZ := c.Query("timezone")
+	filter := service.AffiliateWithdrawRequestFilter{
+		Status:   c.Query("status"),
+		Search:   c.Query("search"),
+		Page:     page,
+		PageSize: pageSize,
+		StartAt:  parseAffiliateRecordStartTime(c.Query("start_at"), userTZ),
+		EndAt:    parseAffiliateRecordEndTime(c.Query("end_at"), userTZ),
+	}
+	items, total, err := h.affiliateService.AdminListWithdrawRequests(c.Request.Context(), filter)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Paginated(c, items, total, filter.Page, filter.PageSize)
+}
+
+// MarkWithdrawRequestPaid 管理员确认已完成线下支付宝打款，标记已转账并记录提现流水。
+// POST /api/v1/admin/affiliates/withdraw-requests/:id/mark-paid
+func (h *AffiliateHandler) MarkWithdrawRequestPaid(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Admin not authenticated")
+		return
+	}
+	requestID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || requestID <= 0 {
+		response.BadRequest(c, "Invalid withdraw request id")
+		return
+	}
+
+	var req ProcessWithdrawRequestBody
+	if c.Request.Body != nil {
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			response.BadRequest(c, "Invalid request: "+err.Error())
+			return
+		}
+	}
+
+	record, err := h.affiliateService.AdminMarkWithdrawRequestPaid(c.Request.Context(), requestID, subject.UserID, req.AdminNote)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, record)
+}
+
+// RejectWithdrawRequest 管理员驳回提现申请并原子退回用户可提现返利额度。
+// POST /api/v1/admin/affiliates/withdraw-requests/:id/reject
+func (h *AffiliateHandler) RejectWithdrawRequest(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "Admin not authenticated")
+		return
+	}
+	requestID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || requestID <= 0 {
+		response.BadRequest(c, "Invalid withdraw request id")
+		return
+	}
+
+	var req ProcessWithdrawRequestBody
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+
+	record, err := h.affiliateService.AdminRejectWithdrawRequest(c.Request.Context(), requestID, subject.UserID, req.AdminNote)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, record)
 }
 
 func parseAffiliateRecordFilter(c *gin.Context, page, pageSize int) service.AffiliateRecordFilter {
