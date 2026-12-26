@@ -275,9 +275,13 @@ func (s *affiliateAuthCacheInvalidatorStub) InvalidateAuthCacheByGroupID(context
 
 type affiliateTeamMemberReaderStub struct {
 	membership *TeamActiveMembership
+	byUser     map[int64]*TeamActiveMembership
 }
 
-func (s *affiliateTeamMemberReaderStub) GetActiveMembershipByUserID(context.Context, int64) (*TeamActiveMembership, error) {
+func (s *affiliateTeamMemberReaderStub) GetActiveMembershipByUserID(_ context.Context, userID int64) (*TeamActiveMembership, error) {
+	if s.byUser != nil {
+		return s.byUser[userID], nil
+	}
 	return s.membership, nil
 }
 
@@ -285,7 +289,12 @@ type affiliateFlowRepoStub struct {
 	AffiliateRepository
 
 	thawCalls    []int64
+	ensureCalls  []int64
 	summary      *AffiliateSummary
+	codeOwners   map[string]*AffiliateSummary
+	boundInviter map[int64]int64
+	updatedCodes map[int64]string
+	resetCalls   []int64
 	invitees     []AffiliateInvitee
 	pendingQuota float64
 
@@ -336,11 +345,43 @@ func (r *affiliateFlowRepoStub) ThawFrozenQuota(_ context.Context, userID int64)
 }
 
 func (r *affiliateFlowRepoStub) EnsureUserAffiliate(_ context.Context, userID int64) (*AffiliateSummary, error) {
+	r.ensureCalls = append(r.ensureCalls, userID)
 	if r.summary != nil {
 		cp := *r.summary
 		return &cp, nil
 	}
 	return &AffiliateSummary{UserID: userID, AffCode: "CODE12345678"}, nil
+}
+
+func (r *affiliateFlowRepoStub) GetAffiliateByCode(_ context.Context, code string) (*AffiliateSummary, error) {
+	if r.codeOwners != nil {
+		if s, ok := r.codeOwners[strings.ToUpper(strings.TrimSpace(code))]; ok && s != nil {
+			cp := *s
+			return &cp, nil
+		}
+	}
+	return nil, ErrAffiliateProfileNotFound
+}
+
+func (r *affiliateFlowRepoStub) BindInviter(_ context.Context, userID, inviterID int64) (bool, error) {
+	if r.boundInviter == nil {
+		r.boundInviter = map[int64]int64{}
+	}
+	r.boundInviter[userID] = inviterID
+	return true, nil
+}
+
+func (r *affiliateFlowRepoStub) UpdateUserAffCode(_ context.Context, userID int64, newCode string) error {
+	if r.updatedCodes == nil {
+		r.updatedCodes = map[int64]string{}
+	}
+	r.updatedCodes[userID] = newCode
+	return nil
+}
+
+func (r *affiliateFlowRepoStub) ResetUserAffCode(_ context.Context, userID int64) (string, error) {
+	r.resetCalls = append(r.resetCalls, userID)
+	return "NEWCODE12345", nil
 }
 
 func (r *affiliateFlowRepoStub) ListInvitees(context.Context, int64, int) ([]AffiliateInvitee, error) {
@@ -507,8 +548,7 @@ func TestTransferAffiliateQuotaAmount_FullPartialAndValidation(t *testing.T) {
 			},
 		})
 		_, err := svc.TransferAffiliateQuotaAmount(context.Background(), 9, nil)
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "TEAM_MEMBER_RECHARGE_DISABLED")
+		require.ErrorIs(t, err, ErrTeamMemberAffiliateDisabled)
 		require.False(t, repo.transferCalled)
 	})
 }
@@ -609,7 +649,7 @@ func TestSubmitAlipayWithdrawRequest_ValidationAndSuccess(t *testing.T) {
 		}
 	})
 
-	t.Run("valid request trims fields and delegates to repository", func(t *testing.T) {
+	t.Run("valid request for team owner trims fields and delegates to repository", func(t *testing.T) {
 		want := &AffiliateWithdrawRequestResult{
 			ID:                   15,
 			UserID:               7,
@@ -623,9 +663,9 @@ func TestSubmitAlipayWithdrawRequest_ValidationAndSuccess(t *testing.T) {
 		}
 		repo := &affiliateFlowRepoStub{createReqResult: want}
 		svc := NewAffiliateService(repo, nil, nil, nil)
-		// 团队成员依然允许提交支付宝提现申请
+		// 团队管理员允许正常提交支付宝提现申请
 		svc.SetTeamAuthReader(&affiliateTeamMemberReaderStub{
-			membership: &TeamActiveMembership{Status: TeamMemberStatusActive, Role: TeamRoleMember},
+			membership: &TeamActiveMembership{Status: TeamMemberStatusActive, Role: TeamRoleOwner},
 		})
 
 		got, err := svc.SubmitAlipayWithdrawRequest(context.Background(), 7, CreateAffiliateWithdrawRequestInput{
@@ -640,6 +680,22 @@ func TestSubmitAlipayWithdrawRequest_ValidationAndSuccess(t *testing.T) {
 		require.InDelta(t, 150.5, repo.createReqAmount, 1e-9)
 		require.Equal(t, "13800138000", repo.createReqAcct)
 		require.Equal(t, "张三", repo.createReqName)
+	})
+
+	t.Run("blocks active team member from submitting alipay withdraw request", func(t *testing.T) {
+		repo := &affiliateFlowRepoStub{}
+		svc := NewAffiliateService(repo, nil, nil, nil)
+		svc.SetTeamAuthReader(&affiliateTeamMemberReaderStub{
+			membership: &TeamActiveMembership{Status: TeamMemberStatusActive, Role: TeamRoleMember},
+		})
+
+		_, err := svc.SubmitAlipayWithdrawRequest(context.Background(), 7, CreateAffiliateWithdrawRequestInput{
+			Amount:         150,
+			AlipayAccount:  "13800138000",
+			AlipayRealName: "张三",
+		})
+		require.ErrorIs(t, err, ErrTeamMemberAffiliateDisabled)
+		require.False(t, repo.createReqCalled)
 	})
 }
 
@@ -706,5 +762,130 @@ func TestAdminWithdrawRequests_ValidationAndActions(t *testing.T) {
 		svcErr := NewAffiliateService(repoErr, nil, nil, nil)
 		_, err = svcErr.AdminRejectWithdrawRequest(context.Background(), 999, 1, "不存在")
 		require.ErrorIs(t, err, ErrAffiliateWithdrawRequestNotFound)
+	})
+}
+
+func TestAffiliateTeamRoleAccessControl(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	settingSvc := NewSettingService(&affiliateFlowSettingRepoStub{
+		values: map[string]string{
+			SettingKeyAffiliateEnabled: "true",
+		},
+	}, nil)
+
+	teamReader := &affiliateTeamMemberReaderStub{
+		byUser: map[int64]*TeamActiveMembership{
+			101: {TeamID: 1, Role: TeamRoleMember, Status: TeamMemberStatusActive},
+			201: {TeamID: 1, Role: TeamRoleOwner, Status: TeamMemberStatusActive},
+		},
+	}
+
+	t.Run("active team member is blocked across all user affiliate endpoints and never generates aff record", func(t *testing.T) {
+		repo := &affiliateFlowRepoStub{}
+		svc := NewAffiliateService(repo, settingSvc, nil, nil)
+		svc.SetTeamAuthReader(teamReader)
+
+		_, err := svc.GetAffiliateDetail(ctx, 101)
+		require.ErrorIs(t, err, ErrTeamMemberAffiliateDisabled)
+		require.Empty(t, repo.thawCalls)
+		require.Empty(t, repo.ensureCalls)
+
+		_, _, err = svc.ListUserRebateRecords(ctx, 101, 1, 20)
+		require.ErrorIs(t, err, ErrTeamMemberAffiliateDisabled)
+		require.Empty(t, repo.thawCalls)
+
+		_, _, err = svc.ListUserWithdrawalRecords(ctx, 101, 1, 20)
+		require.ErrorIs(t, err, ErrTeamMemberAffiliateDisabled)
+
+		_, err = svc.TransferAffiliateQuotaAmount(ctx, 101, nil)
+		require.ErrorIs(t, err, ErrTeamMemberAffiliateDisabled)
+		require.False(t, repo.transferCalled)
+
+		_, err = svc.SubmitAlipayWithdrawRequest(ctx, 101, CreateAffiliateWithdrawRequestInput{
+			Amount:         100,
+			AlipayAccount:  "13800138000",
+			AlipayRealName: "张三",
+		})
+		require.ErrorIs(t, err, ErrTeamMemberAffiliateDisabled)
+		require.False(t, repo.createReqCalled)
+
+		err = svc.AdminUpdateUserAffCode(ctx, 101, "VIP2026")
+		require.ErrorIs(t, err, ErrTeamMemberAffiliateDisabled)
+		require.Empty(t, repo.updatedCodes)
+
+		_, err = svc.AdminResetUserAffCode(ctx, 101)
+		require.ErrorIs(t, err, ErrTeamMemberAffiliateDisabled)
+		require.Empty(t, repo.resetCalls)
+	})
+
+	t.Run("team owner and personal account are allowed on all user and admin aff code operations", func(t *testing.T) {
+		for _, uid := range []int64{201, 301} {
+			repo := &affiliateFlowRepoStub{
+				summary:        &AffiliateSummary{UserID: uid, AffCode: "OWNER2026", AffQuota: 200},
+				transferResult: &AffiliateTransferResult{TransferredQuota: 50, Balance: 50, RemainingQuota: 150},
+				createReqResult: &AffiliateWithdrawRequestResult{
+					ID: 1, UserID: uid, Channel: AffiliateWithdrawChannelAlipay, Amount: 100, Status: AffiliateWithdrawStatusPending,
+				},
+			}
+			svc := NewAffiliateService(repo, settingSvc, nil, nil)
+			svc.SetTeamAuthReader(teamReader)
+
+			detail, err := svc.GetAffiliateDetail(ctx, uid)
+			require.NoError(t, err, "uid=%d", uid)
+			require.Equal(t, "OWNER2026", detail.AffCode)
+			require.Equal(t, []int64{uid}, repo.ensureCalls)
+
+			_, _, err = svc.ListUserRebateRecords(ctx, uid, 1, 20)
+			require.NoError(t, err, "uid=%d", uid)
+
+			_, _, err = svc.ListUserWithdrawalRecords(ctx, uid, 1, 20)
+			require.NoError(t, err, "uid=%d", uid)
+
+			_, err = svc.TransferAffiliateQuotaAmount(ctx, uid, nil)
+			require.NoError(t, err, "uid=%d", uid)
+
+			_, err = svc.SubmitAlipayWithdrawRequest(ctx, uid, CreateAffiliateWithdrawRequestInput{
+				Amount:         100,
+				AlipayAccount:  "owner@alipay.com",
+				AlipayRealName: "李四",
+			})
+			require.NoError(t, err, "uid=%d", uid)
+
+			require.NoError(t, svc.AdminUpdateUserAffCode(ctx, uid, "VIP2026"))
+			require.Equal(t, "VIP2026", repo.updatedCodes[uid])
+
+			newCode, err := svc.AdminResetUserAffCode(ctx, uid)
+			require.NoError(t, err)
+			require.Equal(t, "NEWCODE12345", newCode)
+		}
+	})
+
+	t.Run("BindInviterByCode rejects historical code owned by active team member and accepts owner or personal", func(t *testing.T) {
+		repo := &affiliateFlowRepoStub{
+			codeOwners: map[string]*AffiliateSummary{
+				"MEMBERCODE": {UserID: 101, AffCode: "MEMBERCODE"},
+				"OWNERCODE":  {UserID: 201, AffCode: "OWNERCODE"},
+				"PERSONCODE": {UserID: 301, AffCode: "PERSONCODE"},
+			},
+		}
+		svc := NewAffiliateService(repo, settingSvc, nil, nil)
+		svc.SetTeamAuthReader(teamReader)
+
+		// 普通团队成员历史邀请码被拒绝，且不绑定
+		err := svc.BindInviterByCode(ctx, 401, "MEMBERCODE")
+		require.ErrorIs(t, err, ErrAffiliateCodeInvalid)
+		require.Zero(t, repo.boundInviter[401])
+
+		// 团队管理员邀请码可正常绑定
+		err = svc.BindInviterByCode(ctx, 402, "OWNERCODE")
+		require.NoError(t, err)
+		require.Equal(t, int64(201), repo.boundInviter[402])
+
+		// 个人账号邀请码可正常绑定
+		err = svc.BindInviterByCode(ctx, 403, "PERSONCODE")
+		require.NoError(t, err)
+		require.Equal(t, int64(301), repo.boundInviter[403])
 	})
 }

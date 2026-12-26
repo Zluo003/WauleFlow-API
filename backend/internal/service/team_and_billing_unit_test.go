@@ -356,7 +356,7 @@ func TestPureRechargeHardGuards_PaymentRedeemAndAffiliate(t *testing.T) {
 		require.Equal(t, "TEAM_MEMBER_RECHARGE_DISABLED", appErr.Reason)
 	})
 
-	t.Run("affiliate transfer blocks team member with 403 TEAM_MEMBER_RECHARGE_DISABLED", func(t *testing.T) {
+	t.Run("affiliate transfer blocks team member with 403 TEAM_MEMBER_AFFILIATE_DISABLED", func(t *testing.T) {
 		affRepo := &teamUnitAffiliateRepo{}
 		affSvc := NewAffiliateService(affRepo, settingSvc, nil, nil)
 		affSvc.SetTeamAuthReader(teamMemberReader)
@@ -366,7 +366,7 @@ func TestPureRechargeHardGuards_PaymentRedeemAndAffiliate(t *testing.T) {
 		var appErr *infraerrors.ApplicationError
 		require.ErrorAs(t, err, &appErr)
 		require.Equal(t, int32(http.StatusForbidden), appErr.Code)
-		require.Equal(t, "TEAM_MEMBER_RECHARGE_DISABLED", appErr.Reason)
+		require.Equal(t, "TEAM_MEMBER_AFFILIATE_DISABLED", appErr.Reason)
 		require.False(t, affRepo.transferCalled)
 	})
 }

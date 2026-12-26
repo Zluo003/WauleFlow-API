@@ -20,6 +20,7 @@ import (
 type userAffiliateRepoStub struct {
 	service.AffiliateRepository
 
+	ensureCalled bool
 	summary      *service.AffiliateSummary
 	invitees     []service.AffiliateInvitee
 	pendingQuota float64
@@ -52,6 +53,7 @@ func (r *userAffiliateRepoStub) ThawFrozenQuota(context.Context, int64) (float64
 }
 
 func (r *userAffiliateRepoStub) EnsureUserAffiliate(_ context.Context, userID int64) (*service.AffiliateSummary, error) {
+	r.ensureCalled = true
 	if r.summary != nil {
 		cp := *r.summary
 		return &cp, nil
@@ -228,7 +230,7 @@ func TestUserHandler_TransferAffiliateQuota_EmptyFullAndPartial(t *testing.T) {
 		require.InDelta(t, 35.5, *repo.transferAmount, 1e-9)
 	})
 
-	t.Run("team member gets 403 TEAM_MEMBER_RECHARGE_DISABLED", func(t *testing.T) {
+	t.Run("team member gets 403 TEAM_MEMBER_AFFILIATE_DISABLED", func(t *testing.T) {
 		repo := &userAffiliateRepoStub{}
 		affSvc := service.NewAffiliateService(repo, nil, nil, nil)
 		affSvc.SetTeamAuthReader(&userAffiliateTeamReaderStub{
@@ -246,7 +248,7 @@ func TestUserHandler_TransferAffiliateQuota_EmptyFullAndPartial(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, rec.Code)
 		var env userAffiliateEnvelope
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env))
-		require.Equal(t, "TEAM_MEMBER_RECHARGE_DISABLED", env.Reason)
+		require.Equal(t, "TEAM_MEMBER_AFFILIATE_DISABLED", env.Reason)
 	})
 }
 
@@ -395,5 +397,78 @@ func TestUserHandler_CreateAffiliateWithdrawRequest(t *testing.T) {
 		require.Equal(t, "user@alipay.com", repo.createReqAcct)
 		require.Equal(t, "李四", repo.createReqName)
 		require.InDelta(t, 150.0, repo.createReqAmount, 1e-9)
+	})
+}
+
+func TestUserHandler_AffiliateTeamRoleAccessMatrix(t *testing.T) {
+	endpoints := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/v1/user/aff", ""},
+		{http.MethodGet, "/api/v1/user/aff/rebates?page=1&page_size=20", ""},
+		{http.MethodGet, "/api/v1/user/aff/withdrawals?page=1&page_size=20", ""},
+		{http.MethodPost, "/api/v1/user/aff/transfer", `{}`},
+		{http.MethodPost, "/api/v1/user/aff/withdraw-requests", `{"amount":100,"alipay_account":"13800138000","alipay_real_name":"张三"}`},
+	}
+
+	t.Run("team member gets 403 TEAM_MEMBER_AFFILIATE_DISABLED on all 5 endpoints without ensuring affiliate record", func(t *testing.T) {
+		repo := &userAffiliateRepoStub{}
+		affSvc := service.NewAffiliateService(repo, nil, nil, nil)
+		affSvc.SetTeamAuthReader(&userAffiliateTeamReaderStub{
+			membership: &service.TeamActiveMembership{
+				Status: service.TeamMemberStatusActive,
+				Role:   service.TeamRoleMember,
+			},
+		})
+		router := setupUserAffiliateRouter(affSvc, 101)
+
+		for _, ep := range endpoints {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(ep.method, ep.path, bytes.NewBufferString(ep.body))
+			if ep.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			router.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusForbidden, rec.Code, "%s %s", ep.method, ep.path)
+			var env userAffiliateEnvelope
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env))
+			require.Equal(t, "TEAM_MEMBER_AFFILIATE_DISABLED", env.Reason, "%s %s", ep.method, ep.path)
+		}
+		require.False(t, repo.ensureCalled)
+		require.False(t, repo.transferCalled)
+		require.False(t, repo.createReqCalled)
+	})
+
+	t.Run("team owner succeeds on all 5 endpoints", func(t *testing.T) {
+		repo := &userAffiliateRepoStub{
+			summary:        &service.AffiliateSummary{UserID: 201, AffCode: "OWNER201", AffQuota: 200},
+			transferResult: &service.AffiliateTransferResult{TransferredQuota: 100, Balance: 100, RemainingQuota: 100},
+			createReqResult: &service.AffiliateWithdrawRequestResult{
+				ID: 1, UserID: 201, Channel: "alipay", Amount: 100, Status: "pending", RemainingQuota: 100, PendingWithdrawQuota: 100,
+			},
+		}
+		affSvc := service.NewAffiliateService(repo, nil, nil, nil)
+		affSvc.SetTeamAuthReader(&userAffiliateTeamReaderStub{
+			membership: &service.TeamActiveMembership{
+				Status: service.TeamMemberStatusActive,
+				Role:   service.TeamRoleOwner,
+			},
+		})
+		router := setupUserAffiliateRouter(affSvc, 201)
+
+		for _, ep := range endpoints {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(ep.method, ep.path, bytes.NewBufferString(ep.body))
+			if ep.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			router.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, "%s %s", ep.method, ep.path)
+		}
+		require.True(t, repo.ensureCalled)
+		require.True(t, repo.transferCalled)
+		require.True(t, repo.createReqCalled)
 	})
 }

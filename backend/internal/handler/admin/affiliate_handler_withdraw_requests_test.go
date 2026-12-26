@@ -230,3 +230,36 @@ func TestAffiliateHandler_RejectWithdrawRequest(t *testing.T) {
 		require.Equal(t, "AFFILIATE_WITHDRAW_NOT_FOUND", resp.Reason)
 	})
 }
+
+type adminAffiliateTeamReaderStub struct {
+	membership *service.TeamActiveMembership
+}
+
+func (s *adminAffiliateTeamReaderStub) GetActiveMembershipByUserID(context.Context, int64) (*service.TeamActiveMembership, error) {
+	return s.membership, nil
+}
+
+func TestAffiliateHandler_AdminUpdateAndResetAffCode_BlocksActiveTeamMember(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &withdrawRequestsAdminRepoStub{}
+	svc := service.NewAffiliateService(repo, nil, nil, nil)
+	svc.SetTeamAuthReader(&adminAffiliateTeamReaderStub{
+		membership: &service.TeamActiveMembership{
+			Status: service.TeamMemberStatusActive,
+			Role:   service.TeamRoleMember,
+		},
+	})
+	h := NewAffiliateHandler(svc, nil)
+	router := gin.New()
+	router.PUT("/api/v1/admin/affiliates/users/:user_id", h.UpdateUserSettings)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/affiliates/users/101", bytes.NewBufferString(`{"aff_code":"VIP2026"}`))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusForbidden, rec.Code)
+	var resp withdrawQuotaResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Equal(t, "TEAM_MEMBER_AFFILIATE_DISABLED", resp.Reason)
+}

@@ -31,6 +31,7 @@ var (
 	ErrAffiliateRejectReasonRequired     = infraerrors.BadRequest("AFFILIATE_WITHDRAW_REJECT_REASON_REQUIRED", "请填写驳回原因")
 	ErrAffiliateAdminNoteTooLong         = infraerrors.BadRequest("AFFILIATE_ADMIN_NOTE_TOO_LONG", "备注长度不能超过 500 字")
 	ErrAffiliateWithdrawStatusInvalid    = infraerrors.BadRequest("AFFILIATE_WITHDRAW_STATUS_INVALID", "invalid withdraw request status")
+	ErrTeamMemberAffiliateDisabled       = infraerrors.Forbidden("TEAM_MEMBER_AFFILIATE_DISABLED", "普通团队成员不可使用邀请返利功能")
 )
 
 const (
@@ -401,11 +402,18 @@ func (s *AffiliateService) EnsureUserAffiliate(ctx context.Context, userID int64
 }
 
 func (s *AffiliateService) GetAffiliateDetail(ctx context.Context, userID int64) (*AffiliateDetail, error) {
-	// Lazy thaw: move any matured frozen quota to available before reading.
-	if s != nil && s.repo != nil {
-		// best-effort: thaw failure is non-fatal
-		_, _ = s.repo.ThawFrozenQuota(ctx, userID)
+	if userID <= 0 {
+		return nil, infraerrors.BadRequest("INVALID_USER", "invalid user")
 	}
+	if s == nil || s.repo == nil {
+		return nil, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	if err := s.checkAffiliateAccessAllowed(ctx, userID); err != nil {
+		return nil, err
+	}
+	// Lazy thaw: move any matured frozen quota to available before reading.
+	// best-effort: thaw failure is non-fatal
+	_, _ = s.repo.ThawFrozenQuota(ctx, userID)
 
 	summary, err := s.EnsureUserAffiliate(ctx, userID)
 	if err != nil {
@@ -468,6 +476,10 @@ func (s *AffiliateService) BindInviterByCode(ctx context.Context, userID int64, 
 		return err
 	}
 	if inviterSummary == nil || inviterSummary.UserID <= 0 || inviterSummary.UserID == userID {
+		return ErrAffiliateCodeInvalid
+	}
+	// 普通团队成员无邀请返利资格，其历史邀请码在团期间不可用于新绑定（不删库，离团后恢复可用）。
+	if s.isActiveTeamMember(ctx, inviterSummary.UserID) {
 		return ErrAffiliateCodeInvalid
 	}
 
@@ -590,7 +602,7 @@ func (s *AffiliateService) TransferAffiliateQuota(ctx context.Context, userID in
 	if s == nil || s.repo == nil {
 		return 0, 0, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
 	}
-	if err := s.checkTeamMemberTransferAllowed(ctx, userID); err != nil {
+	if err := s.checkAffiliateAccessAllowed(ctx, userID); err != nil {
 		return 0, 0, err
 	}
 
@@ -613,7 +625,7 @@ func (s *AffiliateService) TransferAffiliateQuotaAmount(ctx context.Context, use
 	if s == nil || s.repo == nil {
 		return nil, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
 	}
-	if err := s.checkTeamMemberTransferAllowed(ctx, userID); err != nil {
+	if err := s.checkAffiliateAccessAllowed(ctx, userID); err != nil {
 		return nil, err
 	}
 
@@ -640,11 +652,21 @@ func (s *AffiliateService) TransferAffiliateQuotaAmount(ctx context.Context, use
 	return res, nil
 }
 
-func (s *AffiliateService) checkTeamMemberTransferAllowed(ctx context.Context, userID int64) error {
-	if s.teamAuthReader != nil && userID > 0 {
-		if m, err := s.teamAuthReader.GetActiveMembershipByUserID(ctx, userID); err == nil && m != nil && m.Status == TeamMemberStatusActive && m.Role == TeamRoleMember {
-			return infraerrors.Forbidden("TEAM_MEMBER_RECHARGE_DISABLED", "team members cannot transfer affiliate quota to personal balance while in a team")
-		}
+// isActiveTeamMember 判断用户当前是否为活跃普通团队成员（TeamRoleMember）。
+// 个人账号与团队管理员（TeamRoleOwner）返回 false，可正常使用邀请返利。
+func (s *AffiliateService) isActiveTeamMember(ctx context.Context, userID int64) bool {
+	if s == nil || s.teamAuthReader == nil || userID <= 0 {
+		return false
+	}
+	m, err := s.teamAuthReader.GetActiveMembershipByUserID(ctx, userID)
+	return err == nil && m != nil && m.Status == TeamMemberStatusActive && m.Role == TeamRoleMember
+}
+
+// checkAffiliateAccessAllowed 校验用户是否允许访问邀请返利能力。
+// 仅拦截活跃普通团队成员（TeamRoleMember），放行个人账号与团队管理员（TeamRoleOwner）。
+func (s *AffiliateService) checkAffiliateAccessAllowed(ctx context.Context, userID int64) error {
+	if s.isActiveTeamMember(ctx, userID) {
+		return ErrTeamMemberAffiliateDisabled
 	}
 	return nil
 }
@@ -656,6 +678,9 @@ func (s *AffiliateService) ListUserRebateRecords(ctx context.Context, userID int
 	}
 	if s == nil || s.repo == nil {
 		return nil, 0, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	if err := s.checkAffiliateAccessAllowed(ctx, userID); err != nil {
+		return nil, 0, err
 	}
 	// 先懒解冻已到期的冻结返利（尽力而为，不阻断查询）
 	_, _ = s.repo.ThawFrozenQuota(ctx, userID)
@@ -685,6 +710,9 @@ func (s *AffiliateService) ListUserWithdrawalRecords(ctx context.Context, userID
 	if s == nil || s.repo == nil {
 		return nil, 0, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
 	}
+	if err := s.checkAffiliateAccessAllowed(ctx, userID); err != nil {
+		return nil, 0, err
+	}
 	page, pageSize = normalizeAffiliatePagination(page, pageSize)
 	return s.repo.ListUserWithdrawalRecords(ctx, userID, page, pageSize)
 }
@@ -696,6 +724,9 @@ func (s *AffiliateService) SubmitAlipayWithdrawRequest(ctx context.Context, user
 	}
 	if s == nil || s.repo == nil {
 		return nil, infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	if err := s.checkAffiliateAccessAllowed(ctx, userID); err != nil {
+		return nil, err
 	}
 	if math.IsNaN(input.Amount) || math.IsInf(input.Amount, 0) || input.Amount >= affiliateMaxDecimalAmount || !isAtMostTwoDecimals(input.Amount) {
 		return nil, ErrAffiliateWithdrawAmountInvalid
@@ -825,6 +856,9 @@ func (s *AffiliateService) AdminUpdateUserAffCode(ctx context.Context, userID in
 	if s == nil || s.repo == nil {
 		return infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
 	}
+	if err := s.checkAffiliateAccessAllowed(ctx, userID); err != nil {
+		return err
+	}
 	code := strings.ToUpper(strings.TrimSpace(rawCode))
 	if !isValidAffiliateCodeFormat(code) {
 		return ErrAffiliateCodeInvalid
@@ -836,6 +870,9 @@ func (s *AffiliateService) AdminUpdateUserAffCode(ctx context.Context, userID in
 func (s *AffiliateService) AdminResetUserAffCode(ctx context.Context, userID int64) (string, error) {
 	if s == nil || s.repo == nil {
 		return "", infraerrors.ServiceUnavailable("SERVICE_UNAVAILABLE", "affiliate service unavailable")
+	}
+	if err := s.checkAffiliateAccessAllowed(ctx, userID); err != nil {
+		return "", err
 	}
 	return s.repo.ResetUserAffCode(ctx, userID)
 }
