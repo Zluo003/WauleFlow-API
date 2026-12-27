@@ -51,7 +51,7 @@ type UnifiedImageJobSpec struct {
 	Prompt             string
 	TranslatedPrompt   string
 	NegativePrompt     string
-	Resolution         string // 传给上游的精确 resolution（"1K"/"1.5K"/"2K"/"3K" 或 "WxH"，官方渠道 3K 映射为 "high" 且严禁另传 ratio）
+	Resolution         string // 传给上游的精确 resolution（"1K"/"1.5K"/"2K"/"3K" 或 "WxH"，官方渠道 3K 发送 <=8.29M px 的精确 WxH 且严禁另传 ratio）
 	RawResolutionInput string // 下游原始传入的 resolution/size 字符串，用于精确区分显式自定义 WxH 与档位选择
 	Ratio              string // 规范化后的画幅比例（如 "1:1"/"16:9"，供特价渠道与 Muse Image 2.0 等按比例协议使用）
 	Tier               string // "1K" | "1.5K" | "2K" | "3K"

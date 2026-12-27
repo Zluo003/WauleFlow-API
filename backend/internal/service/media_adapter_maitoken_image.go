@@ -71,10 +71,12 @@ func (a *MaiTokenImageAdapter) Submit(ctx context.Context, creds VideoAccountCre
 	}
 
 	// 严格遵守 Seedream 官方协议（/v1/images/tasks）：
-	// 1. 绝不发送 ratio / aspect_ratio；
-	// 2. 显式自定义 WxH 超出官方像素上限（4,624,220 px）时返回能力不兼容错误，不冷却账号并透明切换至特价渠道；
-	// 3. 用户选 3K（或 high）档位时固定提交 resolution: "high"（绝不传 "3K"，也绝不换算超限 WxH）；
-	// 4. 1K / 1.5K / 2K 保持原有逻辑不变；图层拆解（layer:true）严禁发送 WxH。
+	// 1. 绝不发送 ratio / aspect_ratio，绝不发送 "high" 或 "3K"（官方实测拒绝二者，仅接受 1K/1.5K/2K 或 <=8,294,400 px 的 WxH）；
+	// 2. 显式自定义 WxH 超出官方像素上限（8,294,400 px）时返回能力不兼容错误，不冷却账号并透明切换至特价渠道；
+	// 3. 常规生图选 3K（或 high）：发送按比例换算好的精确 WxH（如 16:9 -> "3840x2160"），未传比例时回退 "2880x2880"；
+	// 4. 图层拆解（layer:true）：1K / 1.5K / 2K / auto 保持原样，3K（或 high）发送 "2880x2880"；
+	// 5. 1K / 1.5K / 2K 常规生图保持原有行为不变。
+	const seedreamOfficial3KFallbackWxH = "2880x2880"
 	resolution := strings.TrimSpace(spec.Resolution)
 	rawW, rawH, isExplicitWxH := ParseWxH(spec.RawResolutionInput)
 	if !spec.Layer && isExplicitWxH {
@@ -95,12 +97,12 @@ func (a *MaiTokenImageAdapter) Submit(ctx context.Context, creds VideoAccountCre
 		case "1K", "1.5K", "2K":
 			resolution = strings.ToUpper(resolution)
 		case "3K", "HIGH":
-			resolution = "high"
+			resolution = seedreamOfficial3KFallbackWxH
 		default:
 			fallbackTier := normalizeSeedreamTierLabel(firstNonEmpty(spec.Tier, "1K"))
 			switch fallbackTier {
 			case "3K":
-				resolution = "high"
+				resolution = seedreamOfficial3KFallbackWxH
 			case "1K", "1.5K", "2K":
 				resolution = fallbackTier
 			default:
@@ -108,7 +110,11 @@ func (a *MaiTokenImageAdapter) Submit(ctx context.Context, creds VideoAccountCre
 			}
 		}
 	} else if strings.EqualFold(normalizeSeedreamTierLabel(spec.Tier), "3K") || strings.EqualFold(resolution, "3K") || strings.EqualFold(resolution, "HIGH") {
-		resolution = "high"
+		if rw, rh, ok := ParseWxH(resolution); ok && rw*rh <= SeedreamMaxTotalPixels {
+			resolution = fmt.Sprintf("%dx%d", rw, rh)
+		} else {
+			resolution = seedreamOfficial3KFallbackWxH
+		}
 	}
 	body := map[string]any{
 		"model":      spec.UpstreamModel,

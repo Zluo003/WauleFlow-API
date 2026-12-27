@@ -22,7 +22,7 @@ const (
 	SeedreamMinTotalPixels    = 921_600
 	SeedreamTier1KMaxPixels   = 2_610_000
 	SeedreamTier2KMaxPixels   = 6_000_000
-	SeedreamMaxTotalPixels    = 4_624_220
+	SeedreamMaxTotalPixels    = 8_294_400
 	SeedreamEcoMaxTotalPixels = 16_777_216
 	SeedreamEcoMaxEdgePixels  = 8192
 	SeedreamMaxAspectRatio    = 16.0
@@ -121,7 +121,7 @@ var (
 	}
 
 	// Seedream 5.5 精确 (档位 + 14 比例) -> WxH 像素映射表：
-	// 1K 与 1.5K 全部 <= 2,610,000 px（1K/1.5K 档），2K 全部在 (2,610,000, 4,624,220]（2K 档），3K 全部在 (6,000,000, 16,777,216]（3K 档）。
+	// 1K 与 1.5K 全部 <= 2,610,000 px（1K/1.5K 档），2K 全部在 (2,610,000, 6,000,000]（2K 档），3K 全部在 (6,000,000, 8,294,400]（3K 档，同时兼容官方与特价渠道）。
 	seedreamPresetResolutionMap = map[string]map[string]imageDimensions{
 		"1K": {
 			"1:1":  {1024, 1024},
@@ -172,20 +172,20 @@ var (
 			"1:3":  {1152, 3456},
 		},
 		"3K": {
-			"1:1":  {3072, 3072},
+			"1:1":  {2880, 2880},
 			"16:9": {3840, 2160},
 			"9:16": {2160, 3840},
-			"4:3":  {3456, 2592},
-			"3:4":  {2592, 3456},
-			"3:2":  {3600, 2400},
-			"2:3":  {2400, 3600},
-			"4:5":  {2688, 3360},
-			"5:4":  {3360, 2688},
-			"21:9": {4704, 2016},
-			"2:1":  {4096, 2048},
-			"1:2":  {2048, 4096},
-			"3:1":  {5184, 1728},
-			"1:3":  {1728, 5184},
+			"4:3":  {3264, 2448},
+			"3:4":  {2448, 3264},
+			"3:2":  {3504, 2336},
+			"2:3":  {2336, 3504},
+			"4:5":  {2560, 3200},
+			"5:4":  {3200, 2560},
+			"21:9": {4368, 1872},
+			"2:1":  {4064, 2032},
+			"1:2":  {2032, 4064},
+			"3:1":  {4944, 1648},
+			"1:3":  {1648, 4944},
 		},
 	}
 
@@ -194,7 +194,7 @@ var (
 			Type:              VideoAdapterMaiToken,
 			Modality:          MediaModalityImage,
 			Name:              "MaiToken（Seedream 官方生图协议）",
-			Description:       "MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持文生图、最多 14 张参考图编辑、透明图层拆解与 3K(high) 画质",
+			Description:       "MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持文生图、最多 14 张参考图编辑、透明图层拆解与 3K(≤8.29M px) 画质",
 			DefaultBaseURL:    "https://api.mai-token.com",
 			DefaultModels:     []string{ImageModelSeedream55},
 			RecommendedModels: []string{ImageModelSeedream55},
@@ -546,7 +546,7 @@ func ParseWxH(raw string) (int, int, bool) {
 
 // ResolveSeedreamResolution 将下游 (size/resolution + ratio) 精确换算为上游 Seedream resolution 参数、档位与像素宽高。
 // - 若传 WxH：严格校验单边 64..8192、921,600 <= W*H <= 16,777,216 与宽高比 [1/16, 16]，原样返回 "WxH"；
-// - 若传 1K/1.5K/2K/3K/high（缺省 1K）：未传 ratio 时返回档位与默认方图尺寸；传入 ratio 时按契约像素表精确换算为 "WxH"（官方渠道 3K 在适配器内映射为 "high"）。
+// - 若传 1K/1.5K/2K/3K/high（缺省 1K）：未传 ratio 时返回档位与默认方图尺寸；传入 ratio 时按契约像素表精确换算为 "WxH"（3K 全比例严格落在 (6M, 8.2944M] 内）。
 func ResolveSeedreamResolution(rawSizeOrRes, rawRatio string) (upstreamRes string, tier string, width int, height int, err error) {
 	resInput := strings.TrimSpace(rawSizeOrRes)
 	ratioInput := strings.TrimSpace(rawRatio)
@@ -592,7 +592,7 @@ func ResolveSeedreamResolution(rawSizeOrRes, rawRatio string) (upstreamRes strin
 	case "1.5K":
 		targetPixels = 2_200_000
 	case "3K":
-		targetPixels = 9_000_000
+		targetPixels = 7_800_000
 	default:
 		targetPixels = 3_900_000
 	}
@@ -604,6 +604,31 @@ func ResolveSeedreamResolution(rawSizeOrRes, rawRatio string) (upstreamRes strin
 	if h < SeedreamMinEdgePixels {
 		h = SeedreamMinEdgePixels
 	}
+	if tier == "3K" {
+		if w > SeedreamEcoMaxEdgePixels {
+			w = SeedreamEcoMaxEdgePixels
+			h = int(math.Round(float64(w)/aspect/16.0)) * 16
+			if h < SeedreamMinEdgePixels {
+				h = SeedreamMinEdgePixels
+			}
+		}
+		if h > SeedreamEcoMaxEdgePixels {
+			h = SeedreamEcoMaxEdgePixels
+			w = int(math.Round(float64(h)*aspect/16.0)) * 16
+			if w < SeedreamMinEdgePixels {
+				w = SeedreamMinEdgePixels
+			}
+		}
+		for w*h > SeedreamMaxTotalPixels {
+			if w >= h && w > SeedreamMinEdgePixels {
+				w -= 16
+			} else if h > SeedreamMinEdgePixels {
+				h -= 16
+			} else {
+				break
+			}
+		}
+	}
 	if err := validateSeedreamDimensions(w, h); err != nil {
 		return "", "", 0, 0, err
 	}
@@ -612,7 +637,7 @@ func ResolveSeedreamResolution(rawSizeOrRes, rawRatio string) (upstreamRes strin
 
 // ResolveSeedreamEffectiveResolution 按是否启用透明图层拆解（layer）解析上游 Seedream resolution 参数：
 //   - 普通生图/图生图（layer=false）：完整保留 ResolveSeedreamResolution 的 WxH 换算行为；
-//   - 透明图层拆解（layer=true）：忽略 ratio，上游 resolution 严格仅输出 "auto" | "1K" | "1.5K" | "2K" | "3K"（绝不换算为 "WxH"；官方渠道在提交时将 "3K" 映射为 "high"）。
+//   - 透明图层拆解（layer=true）：忽略 ratio，上游 resolution 输出 "auto" | "1K" | "1.5K" | "2K" | "3K"（官方渠道提交 3K 时转换为 "2880x2880"）。
 func ResolveSeedreamEffectiveResolution(rawSizeOrRes, rawRatio string, layer bool) (upstreamRes string, tier string, width int, height int, err error) {
 	if !layer {
 		return ResolveSeedreamResolution(rawSizeOrRes, rawRatio)

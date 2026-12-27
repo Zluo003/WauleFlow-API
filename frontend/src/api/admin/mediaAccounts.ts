@@ -394,7 +394,7 @@ export const DEFAULT_IMAGE_ADAPTERS: MediaAdapterMeta[] = [
     modality: 'image',
     name: 'MaiToken（Seedream 官方生图协议）',
     description:
-      'MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持 1K/1.5K/2K/3K（3K 自动提交 high）、最多 14 张参考图编辑与透明图层拆解',
+      'MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持 1K/1.5K/2K/3K（3K 自动按画幅换算为 ≤8.29M px 精确 WxH，如 3840x2160 / 2880x2880）、最多 14 张参考图编辑与透明图层拆解',
     default_base_url: 'https://api.mai-token.com',
     default_models: ['seedream-5.5'],
     recommended_models: ['seedream-5.5'],

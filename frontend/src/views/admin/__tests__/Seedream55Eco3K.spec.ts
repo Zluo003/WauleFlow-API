@@ -294,6 +294,16 @@ describe('Seedream 5.5 3K & MaiToken Eco image adapter admin frontend integratio
     const official = DEFAULT_IMAGE_ADAPTERS.find((a) => a.type === 'maitoken')
     expect(official).toBeTruthy()
     expect(official?.default_base_url).toBe('https://api.mai-token.com')
+    expect(official?.description).toContain('8.29M px')
+    expect(official?.description).not.toContain('high')
+    expect(zh.admin.videoAccounts.imageAdapters.maitoken.description).toContain('8.29M px')
+    expect(zh.admin.videoAccounts.imageAdapters.maitoken.description).not.toContain('high')
+    expect(zh.admin.videoAccounts.modal.seedream3kRoutingHint).toContain('3840x2160')
+    expect(zh.admin.videoAccounts.modal.seedream3kRoutingHint).not.toContain('high')
+    expect(en.admin.videoAccounts.imageAdapters.maitoken.description).toContain('8.29M px')
+    expect(en.admin.videoAccounts.imageAdapters.maitoken.description).not.toContain('high')
+    expect(en.admin.videoAccounts.modal.seedream3kRoutingHint).toContain('3840x2160')
+    expect(en.admin.videoAccounts.modal.seedream3kRoutingHint).not.toContain('high')
     expect(official?.default_upstream_models).toEqual({
       'seedream-5.5': 'seedream-5.5'
     })

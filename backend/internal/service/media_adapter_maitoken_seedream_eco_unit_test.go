@@ -18,16 +18,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSeedream55_3KResolutionAndOfficialHighMapping(t *testing.T) {
-	// 1. 验证 3K 与 high 归档及 14 比例预期像素全部 16px 对齐且严格落入 (6M, 16.77M] 区间
+func TestSeedream55_3KResolutionAndOfficialWxHMapping(t *testing.T) {
+	// 1. 验证 3K 与 high 归档及 14 比例预期像素全部 16px 对齐且严格落入 (6M, 8.2944M] 官方兼容区间
 	ratios14 := []string{"1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "4:5", "5:4", "21:9", "2:1", "1:2", "3:1", "1:3"}
 	for _, inputRes := range []string{"3K", "3k", "high", "HIGH"} {
 		resNoRatio, tierNoRatio, w0, h0, err := ResolveSeedreamResolution(inputRes, "")
 		require.NoError(t, err)
 		require.Equal(t, "3K", resNoRatio)
 		require.Equal(t, "3K", tierNoRatio)
-		require.Equal(t, 3072, w0)
-		require.Equal(t, 3072, h0)
+		require.Equal(t, 2880, w0)
+		require.Equal(t, 2880, h0)
 
 		for _, ratio := range ratios14 {
 			res, tier, w, h, err := ResolveSeedreamResolution(inputRes, ratio)
@@ -38,8 +38,21 @@ func TestSeedream55_3KResolutionAndOfficialHighMapping(t *testing.T) {
 			require.Equal(t, 0, h%16)
 			px := w * h
 			require.Greater(t, px, SeedreamTier2KMaxPixels, "3K %s must exceed 6M px", ratio)
-			require.LessOrEqual(t, px, SeedreamEcoMaxTotalPixels, "3K %s must not exceed 16.77M px", ratio)
+			require.LessOrEqual(t, px, SeedreamMaxTotalPixels, "3K %s must not exceed official 8.2944M px limit", ratio)
 		}
+	}
+
+	// 验证自定义 A:B 比例推算 3K 同样严格落在 (6M, 8.2944M] 区间
+	for _, customRatio := range []string{"16:10", "7:5", "5:3", "10:16"} {
+		res, tier, w, h, err := ResolveSeedreamResolution("3K", customRatio)
+		require.NoError(t, err, customRatio)
+		require.Equal(t, "3K", tier, customRatio)
+		require.Contains(t, res, "x")
+		require.Equal(t, 0, w%16)
+		require.Equal(t, 0, h%16)
+		px := w * h
+		require.Greater(t, px, SeedreamTier2KMaxPixels, "custom 3K %s must exceed 6M px", customRatio)
+		require.LessOrEqual(t, px, SeedreamMaxTotalPixels, "custom 3K %s must not exceed 8.2944M px", customRatio)
 	}
 
 	// 2. 验证自定义 WxH 在 [921,600 .. 16,777,216] 像素范围内的三档归类边界
@@ -50,8 +63,10 @@ func TestSeedream55_3KResolutionAndOfficialHighMapping(t *testing.T) {
 		{"2048x1152", "1K"}, // 2,359,296 <= 2,610,000
 		{"2560x1440", "2K"}, // 3,686,400 ∈ (2.61M, 6M]
 		{"3000x2000", "2K"}, // 6,000,000 == 6M
-		{"3072x3072", "3K"}, // 9,437,184 > 6M
-		{"4096x4096", "3K"}, // 16,777,216 == 16.77M 上限
+		{"2880x2880", "3K"}, // 8,294,400 == 官方 8.29M 上限
+		{"3840x2160", "3K"}, // 8,294,400 == 官方 8.29M 上限
+		{"3072x3072", "3K"}, // 9,437,184 > 官方上限但特价渠道合法
+		{"4096x4096", "3K"}, // 16,777,216 == 16.77M 特价上限
 	} {
 		res, tier, _, _, err := ResolveSeedreamResolution(tc.raw, "")
 		require.NoError(t, err, tc.raw)
@@ -59,8 +74,8 @@ func TestSeedream55_3KResolutionAndOfficialHighMapping(t *testing.T) {
 		require.Equal(t, tc.wantTier, tier, tc.raw)
 	}
 
-	// 3. 验证老渠道（maitoken · /v1/images/tasks）在 3K / high / layer+3K 下固定提交 resolution:"high" 且绝不传 ratio / aspect_ratio，
-	//    1K / 1.5K / 2K 保持原有行为，自定义大像素（>4,624,220 px）返回可 Failover 且不冷却账号的 CAPABILITY_NOT_SUPPORTED。
+	// 3. 验证老渠道（maitoken · /v1/images/tasks）在 3K / high / layer+3K 下发送精确 WxH（<=8.29M px）且绝不传 "high"、"3K" 或 ratio / aspect_ratio，
+	//    1K / 1.5K / 2K 保持原有行为，自定义大像素（>8,294,400 px，如 3072x3072）返回可 Failover 且不冷却账号的 CAPABILITY_NOT_SUPPORTED。
 	var mu sync.Mutex
 	var capturedPayloads []map[string]any
 	officialSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,10 +102,12 @@ func TestSeedream55_3KResolutionAndOfficialHighMapping(t *testing.T) {
 		layer          bool
 		wantResolution string
 	}{
-		{"3K with 16:9 sends high", "3K", "16:9", false, "high"},
-		{"3K without ratio sends high", "3K", "", false, "high"},
-		{"high with 4:3 sends high", "high", "4:3", false, "high"},
-		{"layer with 3K sends high", "3K", "16:9", true, "high"},
+		{"3K with 16:9 sends 3840x2160", "3K", "16:9", false, "3840x2160"},
+		{"3K with 9:16 sends 2160x3840", "3K", "9:16", false, "2160x3840"},
+		{"3K without ratio sends 2880x2880", "3K", "", false, "2880x2880"},
+		{"high with 4:3 sends 3264x2448", "high", "4:3", false, "3264x2448"},
+		{"layer with 3K sends 2880x2880", "3K", "16:9", true, "2880x2880"},
+		{"explicit 3840x2160 accepted by official", "3840x2160", "", false, "3840x2160"},
 		{"1K with 16:9 unchanged", "1K", "16:9", false, "1366x768"},
 		{"1.5K with 16:9 unchanged", "1.5K", "16:9", false, "1920x1080"},
 		{"2K with 16:9 unchanged", "2K", "16:9", false, "2560x1440"},
@@ -116,11 +133,12 @@ func TestSeedream55_3KResolutionAndOfficialHighMapping(t *testing.T) {
 		require.Equal(t, ImageModelSeedream55, got["model"], tc.name)
 		require.Equal(t, tc.wantResolution, got["resolution"], tc.name)
 		require.NotEqual(t, "3K", got["resolution"], tc.name)
+		require.NotEqual(t, "high", got["resolution"], tc.name)
 		require.Nil(t, got["ratio"], tc.name)
 		require.Nil(t, got["aspect_ratio"], tc.name)
 	}
 
-	// 官方渠道遇到超过 4,624,220 px 的显式自定义 WxH：返回 CAPABILITY_NOT_SUPPORTED 且不冷却账号，允许 failover 给特价渠道
+	// 官方渠道遇到超过 8,294,400 px 的显式自定义 WxH（如 3072x3072 = 9.43M px）：返回 CAPABILITY_NOT_SUPPORTED 且不冷却账号，允许 failover 给特价渠道
 	customBigTask := &MediaTaskRecord{
 		TaskID: "med_official_big_wxh",
 		Model:  ImageModelSeedream55,
@@ -491,7 +509,7 @@ func TestSeedream55_PriorityRouting_TransparentFailover_AndUnifiedBilling(t *tes
 				Params:   map[string]any{"resolution": "3K", "layer": true, "layer_max_count": 4},
 			},
 			verify: func(t *testing.T, offBody map[string]any) {
-				require.Equal(t, "high", offBody["resolution"])
+				require.Equal(t, "2880x2880", offBody["resolution"])
 				po := videoAsMap(offBody["provider_options"])
 				require.Equal(t, true, po["layer"])
 			},
@@ -505,7 +523,7 @@ func TestSeedream55_PriorityRouting_TransparentFailover_AndUnifiedBilling(t *tes
 				Params:   map[string]any{"resolution": "3K", "ratio": "2:1"},
 			},
 			verify: func(t *testing.T, offBody map[string]any) {
-				require.Equal(t, "high", offBody["resolution"])
+				require.Equal(t, "4064x2032", offBody["resolution"])
 				require.Nil(t, offBody["ratio"])
 			},
 		},
@@ -558,7 +576,7 @@ func TestSeedream55_PriorityRouting_TransparentFailover_AndUnifiedBilling(t *tes
 				Params:   map[string]any{"resolution": "3K", "ratio": "1:1"},
 			},
 			verify: func(t *testing.T, offBody map[string]any) {
-				require.Equal(t, "high", offBody["resolution"])
+				require.Equal(t, "2880x2880", offBody["resolution"])
 			},
 		},
 	}
@@ -584,7 +602,7 @@ func TestSeedream55_PriorityRouting_TransparentFailover_AndUnifiedBilling(t *tes
 	require.Empty(t, ecoAccState.LastError)
 	require.Nil(t, ecoAccState.TempUnschedulableUntil)
 
-	// 场景 C：特价渠道返回 502 故障 -> 自动 Failover 至官方渠道（提交 resolution:"high"）并完成，下游实结同为 0.75 元（不因渠道变价）
+	// 场景 C：特价渠道返回 502 故障 -> 自动 Failover 至官方渠道（提交精确 WxH "3840x2160"）并完成，下游实结同为 0.75 元（不因渠道变价）
 	ecoShouldFail502.Store(true)
 	createdFailover, err := svc.CreateTask(context.Background(), 11, nil, BillingLedgerContext{Scope: BillingLedgerScopePersonal}, "idem-failover-502", CreateMediaTaskRequest{
 		Modality: MediaModalityImage,
@@ -605,7 +623,7 @@ func TestSeedream55_PriorityRouting_TransparentFailover_AndUnifiedBilling(t *tes
 	require.Equal(t, VideoAdapterMaiToken, tFailoverDone.AdapterType)
 	require.InDelta(t, 0.75, tFailoverDone.ActualCost, 1e-6) // 与场景 A 特价渠道 0.75 元 100% 一致
 	mu.Lock()
-	require.Equal(t, "high", lastOfficialBody["resolution"])
+	require.Equal(t, "3840x2160", lastOfficialBody["resolution"])
 	require.Nil(t, lastOfficialBody["ratio"])
 	mu.Unlock()
 	require.GreaterOrEqual(t, officialPostCount.Load(), int32(6))
@@ -845,7 +863,7 @@ func TestSeedream55_OfficialBigWxHFailoverToEco_AndContentFallback(t *testing.T)
 	require.NoError(t, err)
 	require.InDelta(t, 0.65, created.EstimatedCost, 1e-6)
 
-	// 官方前置检测到 3072x3072 > 4.62M px，不发请求且不冷却账号，透明切换至特价渠道
+	// 官方前置检测到 3072x3072 (9.43M px) > 8.2944M px 官方上限，不发请求且不冷却账号，透明切换至特价渠道
 	require.NoError(t, svc.ProcessTaskOnce(context.Background(), created.TaskID))
 	require.Equal(t, int32(0), officialCalls.Load())
 	offAccState, err := accRepo.GetByID(context.Background(), offAcc.ID)
