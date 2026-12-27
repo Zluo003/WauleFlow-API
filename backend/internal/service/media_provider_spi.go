@@ -204,6 +204,7 @@ type MediaTaskUsage struct {
 	RefImages           int     `json:"ref_images,omitempty"`
 	Tier1KCount         int     `json:"tier_1k_count,omitempty"`
 	Tier2KCount         int     `json:"tier_2k_count,omitempty"`
+	Tier3KCount         int     `json:"tier_3k_count,omitempty"`
 	Currency            string  `json:"currency"`
 }
 

@@ -67,7 +67,7 @@ func TestWave14_CatalogAndAll8ModelSeries(t *testing.T) {
 	require.Equal(t, ImageModelSeedream55, srSpec.ID)
 	srFromAccount := buildAccountImageCatalogModelWithTiers("doubao-seedream-5-5", nil)
 	require.Equal(t, "doubao-seedream-5-5", srFromAccount.ID)
-	require.Equal(t, []string{"1K", "1.5K", "2K"}, srFromAccount.ImageSizes)
+	require.Equal(t, []string{"1K", "1.5K", "2K", "3K"}, srFromAccount.ImageSizes)
 	require.Len(t, srFromAccount.ImageRatios, 14)
 	require.Len(t, srFromAccount.Rules, 1)
 	require.Equal(t, "layer", srFromAccount.Rules[0]["field"])

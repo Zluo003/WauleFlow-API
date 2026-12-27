@@ -124,7 +124,12 @@ export default {
       maitoken: {
         name: 'MaiToken (Official Seedream Image Protocol)',
         shortName: 'MaiToken Image',
-        description: 'MaiToken official Seedream image & layer protocol (/v1/images/tasks) supporting text-to-image, up to 14 reference images, and layer decomposition',
+        description: 'MaiToken official Seedream image & layer protocol (/v1/images/tasks) supporting 1K/1.5K/2K/3K (3K submits high), up to 14 reference images, and layer decomposition',
+      },
+      maitoken_seedream_eco: {
+        name: 'MaiToken (Eco Channel)',
+        shortName: 'MaiToken Eco',
+        description: 'MaiToken default-group Seedream 5.5 eco protocol (/v1/images/generations · doubao-seedream-5.5) supporting 1K/1.5K/2K/3K, 8 aspect ratios, and up to 10 reference images (no layer decomposition), with priority routing and failover to Official',
       },
       oairegbox: {
         name: 'Oairegbox (Muse Image Protocol)',
@@ -194,6 +199,7 @@ export default {
       name: 'e.g. MaiToken-HappyWan Primary',
       nskevenName: 'e.g. NSKeven-Kling 4.5 Eco Primary',
       imageName: 'e.g. MaiToken-Seedream 5.5 Primary',
+      seedreamEcoName: 'e.g. MaiToken-Seedream Eco Primary',
       midjourneyName: 'e.g. MJ-Discord Primary 01',
       audioName: 'e.g. MaiToken-Seed Audio 1.5 Primary',
       apiKey: 'Enter upstream API Key',
@@ -225,6 +231,7 @@ export default {
       expandOptional: 'Expand (Optional)',
       upstreamModelPlaceholder: 'Custom upstream model ID (blank = pass through)',
       nskevenMappingHint: 'NSKeven routing: leave blank or keep kling-4.5-preview for kling-4.5-preview-eco to auto-route 480p to kling-4.5-preview and 1080p to kling-4.5-preview-1080p (via /v1/video/generations and authenticated /v1/videos/:task_id/content download); 480p-to-1080p draft upgrade is not supported.',
+      seedream3kRoutingHint: 'Seedream 5.5 3K routing: Official channel automatically submits high for 3K (supports layer decomposition and 14 ratios); Eco channel automatically submits 3K via doubao-seedream-5.5 (8 ratios, up to 10 ref images). Pair with account priority for Eco-first routing and automatic failover to Official.',
       sections: {
         adapter: 'Upstream Protocol Adapter',
         adapterHint: 'Switching adapter in create mode pre-fills default Base URL and recommended models',

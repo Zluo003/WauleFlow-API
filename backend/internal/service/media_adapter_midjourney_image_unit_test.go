@@ -316,7 +316,7 @@ func TestMidjourneyV9_AccountConfigValidationCatalogAndPricing(t *testing.T) {
 
 	// 5. 验证 Admin Catalog、App Catalog 与 YingzoPricingService 管理端定价目录
 	adminCat := GetMediaAccountAdminCatalogByModality(MediaModalityImage)
-	require.Len(t, adminCat.ImageAdapters, 4)
+	require.Len(t, adminCat.ImageAdapters, 5)
 	require.Equal(t, ImageAdapterMidjourney, adminCat.ImageAdapters[3].Type)
 	require.Equal(t, "", adminCat.ImageAdapters[3].DefaultBaseURL)
 	require.Equal(t, []string{ImageModelMidjourneyV9}, adminCat.ImageAdapters[3].DefaultModels)

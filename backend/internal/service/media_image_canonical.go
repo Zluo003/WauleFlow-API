@@ -51,9 +51,10 @@ type UnifiedImageJobSpec struct {
 	Prompt             string
 	TranslatedPrompt   string
 	NegativePrompt     string
-	Resolution         string // 传给上游的精确 resolution（"1K"/"1.5K"/"2K" 或 "WxH"，Seedream 严禁另传 ratio）
-	Ratio              string // 规范化后的画幅比例（如 "1:1"/"16:9"，供 Muse Image 2.0 等按 aspect_ratio 协议使用）
-	Tier               string // "1K" | "1.5K" | "2K"
+	Resolution         string // 传给上游的精确 resolution（"1K"/"1.5K"/"2K"/"3K" 或 "WxH"，官方渠道 3K 映射为 "high" 且严禁另传 ratio）
+	RawResolutionInput string // 下游原始传入的 resolution/size 字符串，用于精确区分显式自定义 WxH 与档位选择
+	Ratio              string // 规范化后的画幅比例（如 "1:1"/"16:9"，供特价渠道与 Muse Image 2.0 等按比例协议使用）
+	Tier               string // "1K" | "1.5K" | "2K" | "3K"
 	ExpectedWidth      int
 	ExpectedHeight     int
 	N                  int
@@ -422,6 +423,7 @@ func BuildUnifiedImageJobSpec(
 
 	sizeOrRes := firstNonEmpty(stringFromParams(task.Params, "resolution"), stringFromParams(task.Params, "size"))
 	ratio := firstNonEmpty(stringFromParams(task.Params, "ratio"), stringFromParams(task.Params, "aspect_ratio"))
+	spec.RawResolutionInput = strings.TrimSpace(sizeOrRes)
 	if builtinSpec, ok := GetBuiltinImageModelSpec(task.Model); ok {
 		spec.LogicalModel = builtinSpec.ID
 		resolvedRes, tier, resolvedRatio, w, h, err := ResolveBuiltinImageResolution(builtinSpec, sizeOrRes, ratio, spec.Layer)

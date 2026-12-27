@@ -393,6 +393,7 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 				ResolutionPrices: map[string]float64{
 					"1K": 0.25,
 					"2K": 0.45,
+					"3K": 0.65,
 				},
 				RefImagePrice: &refPrice,
 				FreeRefImages: &freeRefs,
@@ -432,7 +433,7 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 				ResolutionPrices: map[string]float64{"1K": 0.30, "2K": 0.50, "4K": 0.90},
 			},
 			"*": {
-				ResolutionPrices: map[string]float64{"1K": 0.30, "2K": 0.50, "4K": 0.90, "8K": 1.80},
+				ResolutionPrices: map[string]float64{"1K": 0.30, "2K": 0.50, "3K": 0.70, "4K": 0.90, "8K": 1.80},
 			},
 		},
 		Videos: map[string]YingzoVideoModelPricing{
@@ -643,10 +644,11 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 		}
 		if tier == YingzoTierDefault {
 			for defModel, defImg := range defaults.Images {
-				if !IsBuiltinImageModel(defModel) {
+				if defModel != "*" && !IsBuiltinImageModel(defModel) {
 					continue
 				}
-				if _, exists := images[defModel]; !exists {
+				existing, exists := images[defModel]
+				if !exists {
 					cpRes := make(map[string]float64, len(defImg.ResolutionPrices))
 					for rk, rv := range defImg.ResolutionPrices {
 						cpRes[rk] = rv
@@ -661,7 +663,19 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 						entry.FreeRefImages = &v
 					}
 					images[defModel] = entry
+					continue
 				}
+				// 存量配置中该模型已存在但缺少新增分辨率（如 seedream-5.5 新增 3K）时，
+				// 自动补齐缺失分辨率默认单价，不覆盖管理员已自定义的既有分辨率价格。
+				if existing.ResolutionPrices == nil {
+					existing.ResolutionPrices = make(map[string]float64, len(defImg.ResolutionPrices))
+				}
+				for rk, rv := range defImg.ResolutionPrices {
+					if _, hasRes := existing.ResolutionPrices[rk]; !hasRes {
+						existing.ResolutionPrices[rk] = rv
+					}
+				}
+				images[defModel] = existing
 			}
 		}
 		videos := make(map[string]YingzoVideoModelPricing, len(rawTier.Videos))
@@ -805,6 +819,8 @@ func normalizeYingzoImageTierKey(raw string) string {
 		return "1K"
 	case "2K":
 		return "2K"
+	case "3K", "HIGH":
+		return "3K"
 	case "4K":
 		return "4K"
 	case "8K":
@@ -1265,10 +1281,11 @@ func lookupImageResolutionUnitPrice(pricing YingzoImageModelPricing, tierKey str
 	}
 	// 按就近分辨率兜底
 	fallbacks := map[string][]string{
-		"1K": {"2K", "4K", "8K"},
-		"2K": {"1K", "4K", "8K"},
-		"4K": {"2K", "1K", "8K"},
-		"8K": {"4K", "2K", "1K"},
+		"1K": {"2K", "3K", "4K", "8K"},
+		"2K": {"3K", "1K", "4K", "8K"},
+		"3K": {"2K", "4K", "1K", "8K"},
+		"4K": {"3K", "2K", "1K", "8K"},
+		"8K": {"4K", "3K", "2K", "1K"},
 	}
 	for _, fb := range fallbacks[k] {
 		if v, ok := pricing.ResolutionPrices[fb]; ok && v >= 0 {
@@ -1286,6 +1303,12 @@ func classifyImageTierByPixels(spec BuiltinImageModelSpec, pixels int) string {
 	}
 	if pixels <= 0 || pixels <= spec.Tier1KMaxPixels {
 		return "1K"
+	}
+	if spec.Tier2KMaxPixels > 0 {
+		if pixels <= spec.Tier2KMaxPixels {
+			return "2K"
+		}
+		return "3K"
 	}
 	if pixels <= spec.MaxPixels {
 		return "2K"
@@ -1375,10 +1398,13 @@ func (s *YingzoPricingService) QuoteImage(
 		rawCost := float64(estOutputs)*unitOutPrice + float64(billableRefs)*refPrice
 		estimated := QuantizeUsageBillingAmount(rawCost)
 
-		tier1KCount, tier2KCount := 0, 0
-		if resTier == "1K" {
+		tier1KCount, tier2KCount, tier3KCount := 0, 0, 0
+		switch resTier {
+		case "1K":
 			tier1KCount = estOutputs
-		} else {
+		case "3K":
+			tier3KCount = estOutputs
+		default:
 			tier2KCount = estOutputs
 		}
 
@@ -1411,6 +1437,7 @@ func (s *YingzoPricingService) QuoteImage(
 			RefImages:    refImageCount,
 			Tier1KCount:  tier1KCount,
 			Tier2KCount:  tier2KCount,
+			Tier3KCount:  tier3KCount,
 			Currency:     "CNY",
 		}
 		return &MediaQuoteResponse{
@@ -1497,7 +1524,7 @@ func (s *YingzoPricingService) SettleImageActualCost(
 		}
 
 		var outCost float64
-		var tier1KCount, tier2KCount int
+		var tier1KCount, tier2KCount, tier3KCount int
 		for _, out := range outputs {
 			w, h := out.Width, out.Height
 			if w <= 0 || h <= 0 {
@@ -1505,9 +1532,12 @@ func (s *YingzoPricingService) SettleImageActualCost(
 			}
 			resTier := classifyImageTierByPixels(spec, w*h)
 			outCost += lookupImageResolutionUnitPrice(pricing, resTier)
-			if resTier == "1K" {
+			switch resTier {
+			case "1K":
 				tier1KCount++
-			} else {
+			case "3K":
+				tier3KCount++
+			default:
 				tier2KCount++
 			}
 		}
@@ -1518,6 +1548,7 @@ func (s *YingzoPricingService) SettleImageActualCost(
 			RefImages:    refImageCount,
 			Tier1KCount:  tier1KCount,
 			Tier2KCount:  tier2KCount,
+			Tier3KCount:  tier3KCount,
 			Currency:     "CNY",
 		}
 	}
@@ -2066,7 +2097,7 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 		}
 		normRes := normalizeAdminImageResolutions(resolutions, supportsLayer)
 		if existing, dup := imageSeen[key]; dup {
-			existing.Resolutions = unionOrderedStrings(existing.Resolutions, normRes, []string{"1K", "2K", "4K", "8K"})
+			existing.Resolutions = unionOrderedStrings(existing.Resolutions, normRes, []string{"1K", "2K", "3K", "4K", "8K"})
 			if supportsRef {
 				existing.SupportsRefPricing = true
 			}
@@ -2425,11 +2456,11 @@ func normalizeAdminImageResolutions(raw []string, isSeedream bool) []string {
 	}
 	if len(out) == 0 {
 		if isSeedream {
-			return []string{"1K", "2K"}
+			return []string{"1K", "2K", "3K"}
 		}
 		return []string{"1K", "2K", "4K"}
 	}
-	return unionOrderedStrings(nil, out, []string{"1K", "2K", "4K", "8K"})
+	return unionOrderedStrings(nil, out, []string{"1K", "2K", "3K", "4K", "8K"})
 }
 
 func unionOrderedStrings(base, extra, order []string) []string {

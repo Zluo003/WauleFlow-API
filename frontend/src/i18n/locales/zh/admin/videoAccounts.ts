@@ -124,7 +124,12 @@ export default {
       maitoken: {
         name: 'MaiToken（Seedream 官方生图协议）',
         shortName: 'MaiToken 生图',
-        description: 'MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持文生图、最多 14 张参考图编辑与透明图层拆解',
+        description: 'MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持 1K/1.5K/2K/3K（3K 自动提交 high）、最多 14 张参考图编辑与透明图层拆解',
+      },
+      maitoken_seedream_eco: {
+        name: 'MaiToken（特价渠道）',
+        shortName: 'MaiToken 特价渠道',
+        description: 'MaiToken default 分组 Seedream 5.5 特价生图协议（/v1/images/generations · doubao-seedream-5.5），支持 1K/1.5K/2K/3K、8 种画幅与最多 10 张参考图（不支持透明图层拆解），可与官方渠道按优先级混跑与故障自动切换',
       },
       oairegbox: {
         name: 'Oairegbox（Muse 生图协议）',
@@ -194,6 +199,7 @@ export default {
       name: '例如：MaiToken-HappyWan 主力',
       nskevenName: '例如：NSKeven-Kling 4.5 特价主力',
       imageName: '例如：MaiToken-Seedream 5.5 主力',
+      seedreamEcoName: '例如：MaiToken-Seedream 特价主力',
       midjourneyName: '例如：MJ-Discord 主号 01',
       audioName: '例如：MaiToken-Seed Audio 1.5 主力',
       apiKey: '请输入上游 API Key',
@@ -225,6 +231,7 @@ export default {
       expandOptional: '展开（可选）',
       upstreamModelPlaceholder: '自定义上游模型名（留空同名透传）',
       nskevenMappingHint: 'NSKeven 映射说明：kling-4.5-preview-eco 留空或保持 kling-4.5-preview 时，480p 自动路由至 kling-4.5-preview、1080p 自动路由至 kling-4.5-preview-1080p（经 /v1/video/generations 创建、/v1/videos/:task_id/content 鉴权下载）；不支持 480p 样片转 1080p 正片。',
+      seedream3kRoutingHint: 'Seedream 5.5 3K 路由说明：官方渠道 3K 自动向上游提交 high（支持透明图层拆解与 14 种画幅），特价渠道 3K 自动向上游提交 3K（默认模型 doubao-seedream-5.5，支持 8 种画幅与最多 10 张参考图）；可搭配账号优先级实现默认优先特价、故障或不兼容时自动切换官方渠道。',
       sections: {
         adapter: '选择上游协议适配器',
         adapterHint: '新建时切换适配器将自动填充默认地址与推荐模型',

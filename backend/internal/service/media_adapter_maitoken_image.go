@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -69,22 +70,45 @@ func (a *MaiTokenImageAdapter) Submit(ctx context.Context, creds VideoAccountCre
 		}
 	}
 
-	// 严格遵守 Seedream 官方协议：绝不发送 ratio / aspect_ratio
-	// 图层拆解（layer:true）最后防线：resolution 严格仅允许 auto / 1K / 1.5K / 2K，绝不发送 WxH
+	// 严格遵守 Seedream 官方协议（/v1/images/tasks）：
+	// 1. 绝不发送 ratio / aspect_ratio；
+	// 2. 显式自定义 WxH 超出官方像素上限（4,624,220 px）时返回能力不兼容错误，不冷却账号并透明切换至特价渠道；
+	// 3. 用户选 3K（或 high）档位时固定提交 resolution: "high"（绝不传 "3K"，也绝不换算超限 WxH）；
+	// 4. 1K / 1.5K / 2K 保持原有逻辑不变；图层拆解（layer:true）严禁发送 WxH。
 	resolution := strings.TrimSpace(spec.Resolution)
-	if spec.Layer {
+	rawW, rawH, isExplicitWxH := ParseWxH(spec.RawResolutionInput)
+	if !spec.Layer && isExplicitWxH {
+		if rawW*rawH > SeedreamMaxTotalPixels {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "CAPABILITY_NOT_SUPPORTED",
+				Message:        fmt.Sprintf("custom resolution %dx%d exceeds official Seedream 5.5 limit (%d px)", rawW, rawH, SeedreamMaxTotalPixels),
+				ShouldFailover: true,
+				ShouldCooldown: false,
+			}
+		}
+		resolution = fmt.Sprintf("%dx%d", rawW, rawH)
+	} else if spec.Layer {
 		switch strings.ToUpper(resolution) {
 		case "AUTO":
 			resolution = "auto"
 		case "1K", "1.5K", "2K":
 			resolution = strings.ToUpper(resolution)
+		case "3K", "HIGH":
+			resolution = "high"
 		default:
 			fallbackTier := normalizeSeedreamTierLabel(firstNonEmpty(spec.Tier, "1K"))
-			if fallbackTier != "1K" && fallbackTier != "1.5K" && fallbackTier != "2K" {
-				fallbackTier = "1K"
+			switch fallbackTier {
+			case "3K":
+				resolution = "high"
+			case "1K", "1.5K", "2K":
+				resolution = fallbackTier
+			default:
+				resolution = "1K"
 			}
-			resolution = fallbackTier
 		}
+	} else if strings.EqualFold(normalizeSeedreamTierLabel(spec.Tier), "3K") || strings.EqualFold(resolution, "3K") || strings.EqualFold(resolution, "HIGH") {
+		resolution = "high"
 	}
 	body := map[string]any{
 		"model":      spec.UpstreamModel,
@@ -261,18 +285,43 @@ func parseMaiTokenImageOutputs(parsed map[string]any) []MediaProviderOutputBlob 
 				continue
 			}
 			imgURL := firstNonEmpty(videoAsString(item["url"]), videoAsString(item["image_url"]))
-			if imgURL == "" {
+			w, h, _ := ParseWxH(videoAsString(item["size"]))
+			if w <= 0 {
+				w = videoAsInt(item["width"])
+			}
+			if h <= 0 {
+				h = videoAsInt(item["height"])
+			}
+			if imgURL != "" {
+				out = append(out, MediaProviderOutputBlob{
+					Index:     i,
+					MimeType:  "image/png",
+					SourceURL: imgURL,
+					Width:     w,
+					Height:    h,
+					Layer:     parseImageLayerMeta(item["layer"]),
+				})
 				continue
 			}
-			w, h, _ := ParseWxH(videoAsString(item["size"]))
-			out = append(out, MediaProviderOutputBlob{
-				Index:     i,
-				MimeType:  "image/png",
-				SourceURL: imgURL,
-				Width:     w,
-				Height:    h,
-				Layer:     parseImageLayerMeta(item["layer"]),
-			})
+			if b64 := strings.TrimSpace(videoAsString(item["b64_json"])); b64 != "" {
+				if decoded, err := base64.StdEncoding.DecodeString(b64); err == nil && len(decoded) > 0 {
+					dw, dh, detectedFmt := decodeImageDimensions(decoded)
+					if w <= 0 {
+						w = dw
+					}
+					if h <= 0 {
+						h = dh
+					}
+					out = append(out, MediaProviderOutputBlob{
+						Index:    i,
+						MimeType: resolveImageMimeType("", detectedFmt, decoded),
+						Data:     decoded,
+						Width:    w,
+						Height:   h,
+						Layer:    parseImageLayerMeta(item["layer"]),
+					})
+				}
+			}
 		}
 		if len(out) > 0 {
 			return out

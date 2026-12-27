@@ -1289,6 +1289,9 @@ function adapterLabel(type: MediaAdapterType): string {
   if (activeModality.value === 'image' && type === 'maitoken') {
     return t('admin.videoAccounts.imageAdapters.maitoken.shortName')
   }
+  if (activeModality.value === 'image' && type === 'maitoken_seedream_eco') {
+    return t('admin.videoAccounts.imageAdapters.maitoken_seedream_eco.shortName')
+  }
   if (activeModality.value === 'image' && type === 'oairegbox') {
     return t('admin.videoAccounts.imageAdapters.oairegbox.shortName')
   }
@@ -1322,6 +1325,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   if (type === 'maitoken') {
     return 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:ring-emerald-800/60'
   }
+  if (type === 'maitoken_seedream_eco') {
+    return 'bg-orange-50 text-orange-700 ring-1 ring-inset ring-orange-200 dark:bg-orange-900/30 dark:text-orange-300 dark:ring-orange-800/60'
+  }
   if (type === 'oairegbox') {
     return 'bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-200 dark:bg-teal-900/30 dark:text-teal-300 dark:ring-teal-800/60'
   }
@@ -1340,6 +1346,7 @@ function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'maitoken_kling') return 'bg-violet-500'
   if (type === 'nskeven') return 'bg-cyan-500'
   if (type === 'maitoken') return 'bg-emerald-500'
+  if (type === 'maitoken_seedream_eco') return 'bg-orange-500'
   if (type === 'oairegbox') return 'bg-teal-500'
   if (type === 'midjourney_discord') return 'bg-purple-500'
   if (type === 'apimart') return 'bg-rose-500'

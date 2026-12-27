@@ -455,7 +455,7 @@
                   图片模型定价（{{ activeTierLabel }} · 元/张）
                 </h3>
                 <p class="text-xs text-gray-500 dark:text-gray-400">
-                  常规生图模型按分辨率档位（1K / 2K / 4K / 8K）以生成图片张数计费。Seedream 5.5 额外支持配置免费参考图数量与超额参考图单价；
+                  常规生图模型按分辨率档位（1K / 2K / 3K / 4K / 8K）以生成图片张数计费。Seedream 5.5 支持 1K / 1.5K / 2K / 3K（1K 与 1.5K 共用 1K 档位，3K 按像素超 600 万单独计费；下游收费统一按此处逻辑模型价目表核算，不随上游官方/特价渠道变化），额外支持配置免费参考图数量与超额参考图单价；
                   <strong class="text-gray-700 dark:text-gray-200">透明图层提取按实际生成图层张数计费（每层 = 1 张对应分辨率生成图）</strong>；
                   <strong class="text-gray-700 dark:text-gray-200">Midjourney V9 按次计费（1K = 四宫格生图/次，4K = 选图放大/次）</strong>。
                 </p>
@@ -611,7 +611,7 @@
                 </p>
               </div>
             </div>
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
               <div
                 v-for="res in allImageResolutions"
                 :key="`wildcard-${res}`"
@@ -989,7 +989,7 @@ const newImageModelId = ref('')
 const newVideoModelId = ref('')
 const newAudioModelId = ref('')
 
-const allImageResolutions = ['1K', '2K', '4K', '8K']
+const allImageResolutions = ['1K', '2K', '3K', '4K', '8K']
 
 const tierTabs: Array<{ value: YingzoTier; label: string; dotClass: string }> = [
   { value: 'yingzo', label: 'yingzo（默认）', dotClass: 'bg-emerald-500' },
@@ -1406,6 +1406,20 @@ function getImageResolutionPrice(modelId: string, res: string): number {
   if (typeof cur === 'number' && Number.isFinite(cur)) return cur
   const fallback = config.value.tiers.yingzo?.images?.[key]?.resolution_prices?.[res]
   if (typeof fallback === 'number' && Number.isFinite(fallback)) return fallback
+  if (key === 'seedream-5.5') {
+    const upper = res.trim().toUpperCase()
+    if (upper === '1K') return 0.25
+    if (upper === '2K') return 0.45
+    if (upper === '3K') return 0.65
+  }
+  if (key === '*') {
+    const upper = res.trim().toUpperCase()
+    if (upper === '1K') return 0.3
+    if (upper === '2K') return 0.5
+    if (upper === '3K') return 0.7
+    if (upper === '4K') return 0.9
+    if (upper === '8K') return 1.8
+  }
   return 0
 }
 
@@ -1591,20 +1605,27 @@ function handleAddImageModel() {
   const id = newImageModelId.value.trim().toLowerCase()
   if (!id) return
   const isMj = id === 'midjourney-v9'
+  const isSeedream55 = id === 'seedream-5.5'
   if (!imageModels.value.some((m) => m.id.toLowerCase() === id)) {
     imageModels.value.push({
       id,
-      label: isMj ? 'Midjourney V9' : id,
-      resolutions: isMj ? ['1K', '4K'] : ['1K', '2K', '4K', '8K'],
-      supports_ref_pricing: false,
-      supports_layer: false
+      label: isMj ? 'Midjourney V9' : isSeedream55 ? 'Seedream 5.5' : id,
+      resolutions: isMj ? ['1K', '4K'] : isSeedream55 ? ['1K', '2K', '3K'] : ['1K', '2K', '4K', '8K'],
+      supports_ref_pricing: isSeedream55,
+      supports_layer: isSeedream55
     })
   }
   const entry = ensureImageEntry(id)
   if (Object.keys(entry.resolution_prices).length === 0) {
     entry.resolution_prices = isMj
       ? { '1K': 0.3, '4K': 0.6 }
-      : { '1K': 0.3, '2K': 0.5, '4K': 0.9, '8K': 1.8 }
+      : isSeedream55
+        ? { '1K': 0.25, '2K': 0.45, '3K': 0.65 }
+        : { '1K': 0.3, '2K': 0.5, '4K': 0.9, '8K': 1.8 }
+  }
+  if (isSeedream55) {
+    if (entry.ref_image_price === undefined) entry.ref_image_price = 0.05
+    if (entry.free_ref_images === undefined) entry.free_ref_images = 0
   }
   newImageModelId.value = ''
   dirty.value = true
@@ -1686,6 +1707,12 @@ function applyDiscountFromDefault() {
     const resPrices: Record<string, number> = {}
     for (const [res, price] of Object.entries(img.resolution_prices || {})) {
       resPrices[res] = roundPrice(price * ratio, 2)
+    }
+    if (normalizeModelKey(modelKey) === 'seedream-5.5' && resPrices['3K'] === undefined) {
+      resPrices['3K'] = roundPrice(0.65 * ratio, 2)
+    }
+    if (normalizeModelKey(modelKey) === '*' && resPrices['3K'] === undefined) {
+      resPrices['3K'] = roundPrice(0.7 * ratio, 2)
     }
     target.images[modelKey] = {
       resolution_prices: resPrices,

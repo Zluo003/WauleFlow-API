@@ -741,6 +741,8 @@ func resolveImageBillingTierForQuote(params map[string]any) string {
 		return "8K"
 	case "4K":
 		return ImageBillingSize4K
+	case "3K", "HIGH":
+		return "3K"
 	case "2K":
 		return ImageBillingSize2K
 	case "1K":

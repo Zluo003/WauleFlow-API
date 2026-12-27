@@ -12,6 +12,7 @@ export type MediaAdapterType =
   | 'maitoken_kling'
   | 'nskeven'
   | 'maitoken'
+  | 'maitoken_seedream_eco'
   | 'oairegbox'
   | 'xingapi'
   | 'openai_images'
@@ -393,10 +394,32 @@ export const DEFAULT_IMAGE_ADAPTERS: MediaAdapterMeta[] = [
     modality: 'image',
     name: 'MaiToken（Seedream 官方生图协议）',
     description:
-      'MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持文生图、最多 14 张参考图编辑与透明图层拆解',
+      'MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持 1K/1.5K/2K/3K（3K 自动提交 high）、最多 14 张参考图编辑与透明图层拆解',
     default_base_url: 'https://api.mai-token.com',
     default_models: ['seedream-5.5'],
-    recommended_models: ['seedream-5.5']
+    recommended_models: ['seedream-5.5'],
+    default_upstream_models: {
+      'seedream-5.5': 'seedream-5.5'
+    },
+    default_model_resolutions: {
+      'seedream-5.5': ['1K', '1.5K', '2K', '3K']
+    }
+  },
+  {
+    type: 'maitoken_seedream_eco',
+    modality: 'image',
+    name: 'MaiToken（特价渠道）',
+    description:
+      'MaiToken default 分组 Seedream 5.5 特价生图协议（/v1/images/generations · doubao-seedream-5.5），支持 1K/1.5K/2K/3K、8 种画幅与最多 10 张免费参考图（不支持透明图层拆解），可与官方渠道按优先级混跑与故障自动切换',
+    default_base_url: 'https://api.mai-token.com',
+    default_models: ['seedream-5.5'],
+    recommended_models: ['seedream-5.5'],
+    default_upstream_models: {
+      'seedream-5.5': 'doubao-seedream-5.5'
+    },
+    default_model_resolutions: {
+      'seedream-5.5': ['1K', '1.5K', '2K', '3K']
+    }
   },
   {
     type: 'oairegbox',
@@ -654,14 +677,15 @@ export const DEFAULT_IMAGE_MODELS: ImageAdminModelCatalogItem[] = [
     family: 'seedream',
     billing_mode: 'per_image_pixel_tier',
     currency: 'CNY',
-    resolutions: ['1K', '1.5K', '2K'],
+    resolutions: ['1K', '1.5K', '2K', '3K'],
     ratios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'],
     max_ref_images: 14,
     supports_layer: true,
     layer_max_count_min: 2,
     layer_max_count_max: 30,
-    pricing_summary: '1K/1.5K(≤2.6M px): 0.25元/张 · 2K(≤4.62M px): 0.45元/张 · 参考图: 0.05元/张',
-    supported_adapters: ['maitoken']
+    pricing_summary:
+      '1K/1.5K(≤2.61M px): 0.25元/张 · 2K(≤6.00M px): 0.45元/张 · 3K(>6.00M px): 0.65元/张 · 参考图: 0.05元/张',
+    supported_adapters: ['maitoken', 'maitoken_seedream_eco']
   },
   {
     id: 'muse-image-2.0',

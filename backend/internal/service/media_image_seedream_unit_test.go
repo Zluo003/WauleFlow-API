@@ -73,7 +73,7 @@ func TestSeedreamResolutionAndRefTranslation(t *testing.T) {
 	require.Equal(t, 1152, h)
 
 	// 非法档位与越界像素必须被拒绝
-	for _, bad := range []string{"4K", "512x512", "4096x4096", "32x30000", "2560x64"} {
+	for _, bad := range []string{"4K", "512x512", "4097x4097", "32x30000", "2560x64"} {
 		_, _, _, _, err = ResolveSeedreamResolution(bad, "1:1")
 		require.Error(t, err, "expected invalid resolution %s to fail", bad)
 	}
@@ -453,17 +453,18 @@ func TestImageAccountPool_429Failover_CatalogAndConnectionProbe(t *testing.T) {
 	imgCatalog := GetMediaAccountAdminCatalogByModality(MediaModalityImage)
 	topAdapters, ok := imgCatalog.Adapters.([]ImageAdapterCatalogItem)
 	require.True(t, ok)
-	require.Len(t, topAdapters, 4)
+	require.Len(t, topAdapters, 5)
 	require.Equal(t, VideoAdapterMaiToken, topAdapters[0].Type)
 	require.Equal(t, ImageAdapterOpenAIImages, topAdapters[1].Type)
 	require.Equal(t, VideoAdapterOairegbox, topAdapters[2].Type)
 	require.Equal(t, ImageAdapterMidjourney, topAdapters[3].Type)
+	require.Equal(t, ImageAdapterMaiTokenSeedreamEco, topAdapters[4].Type)
 	topModels, ok := imgCatalog.Models.([]ImageAdminModelCatalogItem)
 	require.True(t, ok)
 	require.Len(t, topModels, 3)
 	require.Len(t, imgCatalog.VideoAdapters, 7)
 	require.Len(t, imgCatalog.VideoModels, 13)
-	require.Len(t, imgCatalog.ImageAdapters, 4)
+	require.Len(t, imgCatalog.ImageAdapters, 5)
 	require.Len(t, imgCatalog.ImageModels, 3)
 	require.Equal(t, ImageModelSeedream55, imgCatalog.ImageModels[0].ID)
 	require.True(t, imgCatalog.ImageModels[0].SupportsLayer)
@@ -667,7 +668,7 @@ func TestSeedreamLayerDecompositionResolutionAndMaiTokenPayload(t *testing.T) {
 	// 非法 4K 在 layer=true 时被明确拒绝
 	_, _, _, _, err = ResolveSeedreamEffectiveResolution("4K", "16:9", true)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "seedream layer decomposition resolution must be auto, 1K, 1.5K or 2K")
+	require.Contains(t, err.Error(), "seedream layer decomposition resolution must be auto, 1K, 1.5K, 2K or 3K")
 
 	// layer=false 时普通生图仍精确换算为 WxH
 	resNormal, _, _, _, err := ResolveSeedreamEffectiveResolution("2K", "16:9", false)

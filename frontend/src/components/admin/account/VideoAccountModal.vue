@@ -180,13 +180,15 @@
               :placeholder="
                 isMidjourneyDiscord
                   ? t('admin.videoAccounts.placeholders.midjourneyName')
-                  : isNSKeven
-                    ? t('admin.videoAccounts.placeholders.nskevenName')
-                    : form.modality === 'image'
-                      ? t('admin.videoAccounts.placeholders.imageName')
-                      : form.modality === 'audio'
-                        ? t('admin.videoAccounts.placeholders.audioName')
-                        : t('admin.videoAccounts.placeholders.name')
+                  : isSeedreamEco
+                    ? t('admin.videoAccounts.placeholders.seedreamEcoName')
+                    : isNSKeven
+                      ? t('admin.videoAccounts.placeholders.nskevenName')
+                      : form.modality === 'image'
+                        ? t('admin.videoAccounts.placeholders.imageName')
+                        : form.modality === 'audio'
+                          ? t('admin.videoAccounts.placeholders.audioName')
+                          : t('admin.videoAccounts.placeholders.name')
               "
               required
             />
@@ -458,6 +460,24 @@
           >
             <Icon name="infoCircle" size="xs" class="mt-0.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
             <span>{{ t('admin.videoAccounts.modal.nskevenMappingHint') }}</span>
+          </div>
+
+          <div
+            v-if="isSeedreamOfficialImage || isSeedreamEco"
+            class="mt-2.5 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs leading-relaxed"
+            :class="
+              isSeedreamEco
+                ? 'border-orange-200/80 bg-orange-50/60 text-orange-800 dark:border-orange-800/50 dark:bg-orange-950/30 dark:text-orange-200'
+                : 'border-emerald-200/80 bg-emerald-50/60 text-emerald-800 dark:border-emerald-800/50 dark:bg-emerald-950/30 dark:text-emerald-200'
+            "
+          >
+            <Icon
+              name="infoCircle"
+              size="xs"
+              class="mt-0.5 shrink-0"
+              :class="isSeedreamEco ? 'text-orange-600 dark:text-orange-400' : 'text-emerald-600 dark:text-emerald-400'"
+            />
+            <span>{{ t('admin.videoAccounts.modal.seedream3kRoutingHint') }}</span>
           </div>
         </div>
 
@@ -927,6 +947,12 @@ const form = reactive({
 
 const isMidjourneyDiscord = computed(() => form.adapter_type === 'midjourney_discord')
 const isNSKeven = computed(() => form.adapter_type === 'nskeven')
+const isSeedreamOfficialImage = computed(
+  () => form.modality === 'image' && form.adapter_type === 'maitoken'
+)
+const isSeedreamEco = computed(
+  () => form.modality === 'image' && form.adapter_type === 'maitoken_seedream_eco'
+)
 
 const allAvailableGroups = computed<AdminGroup[]>(() =>
   props.groups && props.groups.length > 0 ? props.groups : localGroups.value
@@ -1055,7 +1081,12 @@ const customizedAdvancedCount = computed(() => {
 
 function defaultUpstreamModelFor(modelId: string, adapter?: MediaAdapterMeta): string {
   const target = adapter ?? currentAdapter.value
-  return target?.default_upstream_models?.[modelId] || modelId
+  const mapped = target?.default_upstream_models?.[modelId]
+  if (mapped) return mapped
+  if (target?.type === 'maitoken_seedream_eco' && modelId === 'seedream-5.5') {
+    return 'doubao-seedream-5.5'
+  }
+  return modelId
 }
 
 function defaultResolutionsFor(spec: MediaAdminModelCatalogItem, adapter?: MediaAdapterMeta): string[] {
@@ -1381,15 +1412,23 @@ watch(
 )
 
 function buildSupportedModelsPayload(): MediaAccountSupportedModel[] {
-  return selectedModelRows.value.map(({ spec, binding }) => ({
-    logical_model: spec.id,
-    upstream_model: binding.upstream_model.trim(),
-    allowed_resolutions:
-      binding.allowed_resolutions.length > 0
-        ? [...binding.allowed_resolutions]
-        : defaultResolutionsFor(spec),
-    enabled: true
-  }))
+  return selectedModelRows.value.map(({ spec, binding }) => {
+    const customUpstream = binding.upstream_model.trim()
+    const mappedDefault =
+      currentAdapter.value?.default_upstream_models?.[spec.id] ||
+      (currentAdapter.value?.type === 'maitoken_seedream_eco' && spec.id === 'seedream-5.5'
+        ? 'doubao-seedream-5.5'
+        : '')
+    return {
+      logical_model: spec.id,
+      upstream_model: customUpstream || mappedDefault,
+      allowed_resolutions:
+        binding.allowed_resolutions.length > 0
+          ? [...binding.allowed_resolutions]
+          : defaultResolutionsFor(spec),
+      enabled: true
+    }
+  })
 }
 
 // 校验 Discord 代理地址格式：留空视为直连，非空须为 http/https/socks5/socks5h 且含有效主机名
@@ -1605,6 +1644,9 @@ function adapterDisplayName(adapter: MediaAdapterMeta): string {
   if (form.modality === 'image' && adapter.type === 'maitoken') {
     return t('admin.videoAccounts.imageAdapters.maitoken.name')
   }
+  if (form.modality === 'image' && adapter.type === 'maitoken_seedream_eco') {
+    return t('admin.videoAccounts.imageAdapters.maitoken_seedream_eco.name')
+  }
   if (form.modality === 'image' && adapter.type === 'oairegbox') {
     return t('admin.videoAccounts.imageAdapters.oairegbox.name')
   }
@@ -1624,6 +1666,9 @@ function adapterDisplayName(adapter: MediaAdapterMeta): string {
 function adapterDescription(adapter: MediaAdapterMeta): string {
   if (form.modality === 'image' && adapter.type === 'maitoken') {
     return t('admin.videoAccounts.imageAdapters.maitoken.description')
+  }
+  if (form.modality === 'image' && adapter.type === 'maitoken_seedream_eco') {
+    return t('admin.videoAccounts.imageAdapters.maitoken_seedream_eco.description')
   }
   if (form.modality === 'image' && adapter.type === 'oairegbox') {
     return t('admin.videoAccounts.imageAdapters.oairegbox.description')
@@ -1661,6 +1706,9 @@ function adapterCardClass(type: MediaAdapterType): string {
   if (type === 'maitoken') {
     return 'border-emerald-500 bg-emerald-50/50 ring-1 ring-emerald-500/30 dark:border-emerald-400 dark:bg-emerald-950/30'
   }
+  if (type === 'maitoken_seedream_eco') {
+    return 'border-orange-500 bg-orange-50/50 ring-1 ring-orange-500/30 dark:border-orange-400 dark:bg-orange-950/30'
+  }
   if (type === 'oairegbox') {
     return 'border-teal-500 bg-teal-50/50 ring-1 ring-teal-500/30 dark:border-teal-400 dark:bg-teal-950/30'
   }
@@ -1679,6 +1727,7 @@ function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'maitoken_kling') return 'bg-violet-500'
   if (type === 'nskeven') return 'bg-cyan-500'
   if (type === 'maitoken') return 'bg-emerald-500'
+  if (type === 'maitoken_seedream_eco') return 'bg-orange-500'
   if (type === 'oairegbox') return 'bg-teal-500'
   if (type === 'midjourney_discord') return 'bg-purple-500'
   if (type === 'apimart') return 'bg-rose-500'
@@ -1691,6 +1740,7 @@ function adapterCheckClass(type: MediaAdapterType): string {
   if (type === 'maitoken_kling') return 'bg-violet-600 text-white'
   if (type === 'nskeven') return 'bg-cyan-600 text-white'
   if (type === 'maitoken') return 'bg-emerald-600 text-white'
+  if (type === 'maitoken_seedream_eco') return 'bg-orange-600 text-white'
   if (type === 'oairegbox') return 'bg-teal-600 text-white'
   if (type === 'midjourney_discord') return 'bg-purple-600 text-white'
   if (type === 'apimart') return 'bg-rose-600 text-white'
@@ -1712,6 +1762,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   }
   if (type === 'maitoken') {
     return 'bg-emerald-100/80 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+  }
+  if (type === 'maitoken_seedream_eco') {
+    return 'bg-orange-100/80 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300'
   }
   if (type === 'oairegbox') {
     return 'bg-teal-100/80 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300'

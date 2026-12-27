@@ -20,8 +20,11 @@ const (
 
 	SeedreamMinEdgePixels     = 64
 	SeedreamMinTotalPixels    = 921_600
-	SeedreamTier1KMaxPixels   = 2_601_123
+	SeedreamTier1KMaxPixels   = 2_610_000
+	SeedreamTier2KMaxPixels   = 6_000_000
 	SeedreamMaxTotalPixels    = 4_624_220
+	SeedreamEcoMaxTotalPixels = 16_777_216
+	SeedreamEcoMaxEdgePixels  = 8192
 	SeedreamMaxAspectRatio    = 16.0
 	SeedreamDefaultLayerCount = 8
 	SeedreamMinLayerCount     = 2
@@ -30,13 +33,15 @@ const (
 
 // ImageAdapterCatalogItem 描述 Admin 端可选图片上游适配器元数据。
 type ImageAdapterCatalogItem struct {
-	Type              string   `json:"type"`
-	Modality          string   `json:"modality"`
-	Name              string   `json:"name"`
-	Description       string   `json:"description"`
-	DefaultBaseURL    string   `json:"default_base_url"`
-	DefaultModels     []string `json:"default_models"`
-	RecommendedModels []string `json:"recommended_models"`
+	Type                    string              `json:"type"`
+	Modality                string              `json:"modality"`
+	Name                    string              `json:"name"`
+	Description             string              `json:"description"`
+	DefaultBaseURL          string              `json:"default_base_url"`
+	DefaultModels           []string            `json:"default_models"`
+	RecommendedModels       []string            `json:"recommended_models"`
+	DefaultUpstreamModels   map[string]string   `json:"default_upstream_models,omitempty"`
+	DefaultModelResolutions map[string][]string `json:"default_model_resolutions,omitempty"`
 }
 
 // ImageAdminModelCatalogItem 描述 Admin 端展示的内置图片逻辑模型规格摘要。
@@ -75,10 +80,12 @@ type BuiltinImageModelSpec struct {
 	LayerMaxCountMax    int
 	MinPixels           int
 	Tier1KMaxPixels     int
+	Tier2KMaxPixels     int
 	MaxPixels           int
 	RefImagePrice       float64
 	Tier1KPrice         float64
 	Tier2KPrice         float64
+	Tier3KPrice         float64
 	PricingSummary      string
 	SupportedAdapters   []string
 }
@@ -100,6 +107,9 @@ var (
 	// Midjourney V9 支持的 8 种标准画幅比例（首轮默认 1K 四宫格，放大固定 4K）。
 	midjourneyImageRatios = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"}
 
+	// MaiToken（特价渠道）doubao-seedream-5.5 严格支持的 8 种标准画幅比例。
+	seedreamEcoImageRatios = []string{"1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"}
+
 	museImagePresetDimensions = map[string]imageDimensions{
 		"1:1":  {1600, 1600},
 		"16:9": {2048, 1152},
@@ -111,7 +121,7 @@ var (
 	}
 
 	// Seedream 5.5 精确 (档位 + 14 比例) -> WxH 像素映射表：
-	// 全表满足 921,600 <= W*H <= 4,624,220，1K 与 1.5K 全部 <= 2,601,123 px（1K/1.5K 档），2K 全部在 (2,601,123, 4,624,220]（2K 档）。
+	// 1K 与 1.5K 全部 <= 2,610,000 px（1K/1.5K 档），2K 全部在 (2,610,000, 4,624,220]（2K 档），3K 全部在 (6,000,000, 16,777,216]（3K 档）。
 	seedreamPresetResolutionMap = map[string]map[string]imageDimensions{
 		"1K": {
 			"1:1":  {1024, 1024},
@@ -161,6 +171,22 @@ var (
 			"3:1":  {3456, 1152},
 			"1:3":  {1152, 3456},
 		},
+		"3K": {
+			"1:1":  {3072, 3072},
+			"16:9": {3840, 2160},
+			"9:16": {2160, 3840},
+			"4:3":  {3456, 2592},
+			"3:4":  {2592, 3456},
+			"3:2":  {3600, 2400},
+			"2:3":  {2400, 3600},
+			"4:5":  {2688, 3360},
+			"5:4":  {3360, 2688},
+			"21:9": {4704, 2016},
+			"2:1":  {4096, 2048},
+			"1:2":  {2048, 4096},
+			"3:1":  {5184, 1728},
+			"1:3":  {1728, 5184},
+		},
 	}
 
 	builtinImageAdapters = []ImageAdapterCatalogItem{
@@ -168,10 +194,16 @@ var (
 			Type:              VideoAdapterMaiToken,
 			Modality:          MediaModalityImage,
 			Name:              "MaiToken（Seedream 官方生图协议）",
-			Description:       "MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持文生图、最多 14 张参考图编辑与透明图层拆解",
+			Description:       "MaiToken 官方 Seedream 生图与图层拆解协议（/v1/images/tasks），支持文生图、最多 14 张参考图编辑、透明图层拆解与 3K(high) 画质",
 			DefaultBaseURL:    "https://api.mai-token.com",
 			DefaultModels:     []string{ImageModelSeedream55},
 			RecommendedModels: []string{ImageModelSeedream55},
+			DefaultUpstreamModels: map[string]string{
+				ImageModelSeedream55: ImageModelSeedream55,
+			},
+			DefaultModelResolutions: map[string][]string{
+				ImageModelSeedream55: {"1K", "1.5K", "2K", "3K"},
+			},
 		},
 		{
 			Type:           ImageAdapterOpenAIImages,
@@ -214,6 +246,21 @@ var (
 			DefaultModels:     []string{ImageModelMidjourneyV9},
 			RecommendedModels: []string{ImageModelMidjourneyV9},
 		},
+		{
+			Type:              ImageAdapterMaiTokenSeedreamEco,
+			Modality:          MediaModalityImage,
+			Name:              "MaiToken（特价渠道）",
+			Description:       "MaiToken 特价渠道（/v1/images/generations · doubao-seedream-5.5），支持 1K/1.5K/2K/3K、8 种标准比例与最多 10 张参考图；遇到图层拆解或超范围参数自动切换官方渠道",
+			DefaultBaseURL:    "https://api.mai-token.com",
+			DefaultModels:     []string{ImageModelSeedream55},
+			RecommendedModels: []string{ImageModelSeedream55},
+			DefaultUpstreamModels: map[string]string{
+				ImageModelSeedream55: "doubao-seedream-5.5",
+			},
+			DefaultModelResolutions: map[string][]string{
+				ImageModelSeedream55: {"1K", "1.5K", "2K", "3K"},
+			},
+		},
 	}
 
 	builtinImageModelSpecs = []BuiltinImageModelSpec{
@@ -221,11 +268,11 @@ var (
 			ID:                ImageModelSeedream55,
 			Label:             "Seedream 5.5",
 			Family:            "seedream",
-			Description:       "新一代高质量文生图、多图参考编辑与原生透明图层拆解模型，支持 1K/1.5K/2K 及自定义像素",
+			Description:       "新一代高质量文生图、多图参考编辑与原生透明图层拆解模型，支持 1K/1.5K/2K/3K 及自定义像素",
 			BillingMode:       ImageBillingModePerImagePixelTier,
 			Currency:          "CNY",
 			DefaultSize:       "1K",
-			Resolutions:       []string{"1K", "1.5K", "2K"},
+			Resolutions:       []string{"1K", "1.5K", "2K", "3K"},
 			Ratios:            standardImageRatios,
 			MaxRefImages:      14,
 			SupportsLayer:     true,
@@ -233,12 +280,14 @@ var (
 			LayerMaxCountMax:  SeedreamMaxLayerCount,
 			MinPixels:         SeedreamMinTotalPixels,
 			Tier1KMaxPixels:   SeedreamTier1KMaxPixels,
-			MaxPixels:         SeedreamMaxTotalPixels,
+			Tier2KMaxPixels:   SeedreamTier2KMaxPixels,
+			MaxPixels:         SeedreamEcoMaxTotalPixels,
 			RefImagePrice:     0.05,
 			Tier1KPrice:       0.25,
 			Tier2KPrice:       0.45,
-			PricingSummary:    "1K/1.5K(≤2.6M px): 0.25元/张 · 2K(≤4.62M px): 0.45元/张 · 参考图: 0.05元/张",
-			SupportedAdapters: []string{VideoAdapterMaiToken, ImageAdapterOpenAIImages},
+			Tier3KPrice:       0.65,
+			PricingSummary:    "1K/1.5K(≤2.61M px): 0.25元/张 · 2K(≤6M px): 0.45元/张 · 3K(>6M px): 0.65元/张 · 参考图: 0.05元/张",
+			SupportedAdapters: []string{VideoAdapterMaiToken, ImageAdapterMaiTokenSeedreamEco, ImageAdapterOpenAIImages},
 		},
 		{
 			ID:                ImageModelMuseImage20,
@@ -342,8 +391,25 @@ func GetImageAdapterCatalogItem(adapterType string) (ImageAdapterCatalogItem, bo
 
 // GetImageAdminCatalogItems 返回 Admin 端图片适配器与模型列表。
 func GetImageAdminCatalogItems() ([]ImageAdapterCatalogItem, []ImageAdminModelCatalogItem) {
-	adapters := make([]ImageAdapterCatalogItem, len(builtinImageAdapters))
-	copy(adapters, builtinImageAdapters)
+	adapters := make([]ImageAdapterCatalogItem, 0, len(builtinImageAdapters))
+	for _, item := range builtinImageAdapters {
+		cp := item
+		cp.DefaultModels = copyVideoStrings(item.DefaultModels)
+		cp.RecommendedModels = copyVideoStrings(item.RecommendedModels)
+		if len(item.DefaultUpstreamModels) > 0 {
+			cp.DefaultUpstreamModels = make(map[string]string, len(item.DefaultUpstreamModels))
+			for k, v := range item.DefaultUpstreamModels {
+				cp.DefaultUpstreamModels[k] = v
+			}
+		}
+		if len(item.DefaultModelResolutions) > 0 {
+			cp.DefaultModelResolutions = make(map[string][]string, len(item.DefaultModelResolutions))
+			for k, v := range item.DefaultModelResolutions {
+				cp.DefaultModelResolutions[k] = copyVideoStrings(v)
+			}
+		}
+		adapters = append(adapters, cp)
+	}
 
 	models := make([]ImageAdminModelCatalogItem, 0, len(builtinImageModelSpecs))
 	for _, spec := range builtinImageModelSpecs {
@@ -439,7 +505,7 @@ func filterAllowedImageResolutions(modelResolutions, allowed []string) []string 
 	return out
 }
 
-// normalizeSeedreamTierLabel 将分辨率档位规范为大写（"1k" -> "1K", "1.5k" -> "1.5K", "2k" -> "2K"）。
+// normalizeSeedreamTierLabel 将分辨率档位规范为大写（"1k" -> "1K", "1.5k" -> "1.5K", "2k" -> "2K", "3k"/"high" -> "3K"）。
 func normalizeSeedreamTierLabel(raw string) string {
 	switch strings.ToUpper(strings.TrimSpace(raw)) {
 	case "1K":
@@ -448,6 +514,8 @@ func normalizeSeedreamTierLabel(raw string) string {
 		return "1.5K"
 	case "2K":
 		return "2K"
+	case "3K", "HIGH":
+		return "3K"
 	case "4K":
 		return "4K"
 	case "8K":
@@ -477,8 +545,8 @@ func ParseWxH(raw string) (int, int, bool) {
 }
 
 // ResolveSeedreamResolution 将下游 (size/resolution + ratio) 精确换算为上游 Seedream resolution 参数、档位与像素宽高。
-// - 若传 WxH：严格校验单边 >= 64、921,600 <= W*H <= 4,624,220 与宽高比 [1/16, 16]，原样返回 "WxH"；
-// - 若传 1K/1.5K/2K（缺省 1K）：未传 ratio 时返回档位与默认方图尺寸；传入 ratio 时按契约像素表精确换算为 "WxH"（严禁向上游传 ratio）。
+// - 若传 WxH：严格校验单边 64..8192、921,600 <= W*H <= 16,777,216 与宽高比 [1/16, 16]，原样返回 "WxH"；
+// - 若传 1K/1.5K/2K/3K/high（缺省 1K）：未传 ratio 时返回档位与默认方图尺寸；传入 ratio 时按契约像素表精确换算为 "WxH"（官方渠道 3K 在适配器内映射为 "high"）。
 func ResolveSeedreamResolution(rawSizeOrRes, rawRatio string) (upstreamRes string, tier string, width int, height int, err error) {
 	resInput := strings.TrimSpace(rawSizeOrRes)
 	ratioInput := strings.TrimSpace(rawRatio)
@@ -496,7 +564,7 @@ func ResolveSeedreamResolution(rawSizeOrRes, rawRatio string) (upstreamRes strin
 	tier = normalizeSeedreamTierLabel(resInput)
 	ratioMap, isPreset := seedreamPresetResolutionMap[tier]
 	if !isPreset {
-		return "", "", 0, 0, fmt.Errorf("resolution %q is not supported by seedream-5.5 (expected 1K, 1.5K, 2K, or WxH within 921600..4624220 px)", resInput)
+		return "", "", 0, 0, fmt.Errorf("resolution %q is not supported by seedream-5.5 (expected 1K, 1.5K, 2K, 3K, or WxH within %d..%d px)", resInput, SeedreamMinTotalPixels, SeedreamEcoMaxTotalPixels)
 	}
 
 	if ratioInput == "" || strings.EqualFold(ratioInput, "auto") {
@@ -523,6 +591,8 @@ func ResolveSeedreamResolution(rawSizeOrRes, rawRatio string) (upstreamRes strin
 		targetPixels = 1_048_576
 	case "1.5K":
 		targetPixels = 2_200_000
+	case "3K":
+		targetPixels = 9_000_000
 	default:
 		targetPixels = 3_900_000
 	}
@@ -542,7 +612,7 @@ func ResolveSeedreamResolution(rawSizeOrRes, rawRatio string) (upstreamRes strin
 
 // ResolveSeedreamEffectiveResolution 按是否启用透明图层拆解（layer）解析上游 Seedream resolution 参数：
 //   - 普通生图/图生图（layer=false）：完整保留 ResolveSeedreamResolution 的 WxH 换算行为；
-//   - 透明图层拆解（layer=true）：忽略 ratio，上游 resolution 严格仅输出 "auto" | "1K" | "1.5K" | "2K"（绝不换算为 "WxH"）。
+//   - 透明图层拆解（layer=true）：忽略 ratio，上游 resolution 严格仅输出 "auto" | "1K" | "1.5K" | "2K" | "3K"（绝不换算为 "WxH"；官方渠道在提交时将 "3K" 映射为 "high"）。
 func ResolveSeedreamEffectiveResolution(rawSizeOrRes, rawRatio string, layer bool) (upstreamRes string, tier string, width int, height int, err error) {
 	if !layer {
 		return ResolveSeedreamResolution(rawSizeOrRes, rawRatio)
@@ -566,7 +636,7 @@ func ResolveSeedreamEffectiveResolution(rawSizeOrRes, rawRatio string, layer boo
 		tier = classifySeedreamPixelTier(w * h)
 		return tier, tier, w, h, nil
 	}
-	return "", "", 0, 0, fmt.Errorf("seedream layer decomposition resolution must be auto, 1K, 1.5K or 2K (got %q)", resInput)
+	return "", "", 0, 0, fmt.Errorf("seedream layer decomposition resolution must be auto, 1K, 1.5K, 2K or 3K (got %q)", resInput)
 }
 
 // ResolveBuiltinImageResolution 按内置图片模型规格统一解析分辨率、计费档位、规范化画幅与预期宽高：
@@ -624,9 +694,12 @@ func validateSeedreamDimensions(w, h int) error {
 	if w < SeedreamMinEdgePixels || h < SeedreamMinEdgePixels {
 		return fmt.Errorf("resolution %dx%d edge must be >= %d px", w, h, SeedreamMinEdgePixels)
 	}
+	if w > SeedreamEcoMaxEdgePixels || h > SeedreamEcoMaxEdgePixels {
+		return fmt.Errorf("resolution %dx%d edge must be <= %d px", w, h, SeedreamEcoMaxEdgePixels)
+	}
 	pixels := w * h
-	if pixels < SeedreamMinTotalPixels || pixels > SeedreamMaxTotalPixels {
-		return fmt.Errorf("resolution %dx%d (%d px) is out of allowed range [%d, %d]", w, h, pixels, SeedreamMinTotalPixels, SeedreamMaxTotalPixels)
+	if pixels < SeedreamMinTotalPixels || pixels > SeedreamEcoMaxTotalPixels {
+		return fmt.Errorf("resolution %dx%d (%d px) is out of allowed range [%d, %d]", w, h, pixels, SeedreamMinTotalPixels, SeedreamEcoMaxTotalPixels)
 	}
 	aspect := float64(w) / float64(h)
 	if aspect < 1.0/SeedreamMaxAspectRatio || aspect > SeedreamMaxAspectRatio {
@@ -649,20 +722,40 @@ func parseAspectRatioPair(raw string) (float64, float64, bool) {
 }
 
 func classifySeedreamPixelTier(pixels int) string {
+	if pixels > SeedreamTier2KMaxPixels {
+		return "3K"
+	}
 	if pixels > SeedreamTier1KMaxPixels {
 		return "2K"
 	}
 	return "1K"
 }
 
-// resolveSeedreamTierPrices 解析账号 pricing_override 与模型基准价，返回 (refImagePrice, tier1KPrice, tier2KPrice)。
-func resolveSeedreamTierPrices(spec BuiltinImageModelSpec, pricingOverride map[string]any) (float64, float64, float64) {
+func classifyBuiltinImagePixelTier(spec BuiltinImageModelSpec, pixels int) string {
+	if len(spec.Resolutions) == 1 && strings.EqualFold(spec.Resolutions[0], "2K") {
+		return "2K"
+	}
+	if spec.Tier2KMaxPixels > 0 && pixels > spec.Tier2KMaxPixels {
+		return "3K"
+	}
+	if pixels > spec.Tier1KMaxPixels {
+		return "2K"
+	}
+	return "1K"
+}
+
+// resolveSeedreamTierPrices 解析账号 pricing_override 与模型基准价，返回 (refImagePrice, tier1KPrice, tier2KPrice, tier3KPrice)。
+func resolveSeedreamTierPrices(spec BuiltinImageModelSpec, pricingOverride map[string]any) (float64, float64, float64, float64) {
 	refPrice := spec.RefImagePrice
 	tier1K := spec.Tier1KPrice
 	tier2K := spec.Tier2KPrice
+	tier3K := spec.Tier3KPrice
+	if tier3K <= 0 {
+		tier3K = tier2K
+	}
 
 	if len(pricingOverride) == 0 {
-		return refPrice, tier1K, tier2K
+		return refPrice, tier1K, tier2K, tier3K
 	}
 	candidates := []map[string]any{pricingOverride}
 	if sub, ok := pricingOverride[spec.ID].(map[string]any); ok {
@@ -678,15 +771,18 @@ func resolveSeedreamTierPrices(spec BuiltinImageModelSpec, pricingOverride map[s
 		if v, ok := toFloat64(m["tier_2k_price"]); ok && v > 0 {
 			tier2K = v
 		}
+		if v, ok := toFloat64(m["tier_3k_price"]); ok && v > 0 {
+			tier3K = v
+		}
 		// 覆盖层级命中模型级时优先采用模型级不再继续向下覆盖
 		if len(candidates) > 1 {
 			break
 		}
 	}
-	return refPrice, tier1K, tier2K
+	return refPrice, tier1K, tier2K, tier3K
 }
 
-// CalculateBuiltinImageQuote 依据两段式像素分档计费公式计算预估费用与预冻结额度。
+// CalculateBuiltinImageQuote 依据像素分档计费公式计算预估费用与预冻结额度（统一按逻辑模型定价，不因上游渠道不同而变化）。
 func CalculateBuiltinImageQuote(
 	spec BuiltinImageModelSpec,
 	width, height int,
@@ -714,19 +810,22 @@ func CalculateBuiltinImageQuote(
 		estOutputs = 1
 	}
 
-	refPrice, tier1KPrice, tier2KPrice := resolveSeedreamTierPrices(spec, pricingOverride)
-	pixels := width * height
-	is2K := pixels > spec.Tier1KMaxPixels
-	if len(spec.Resolutions) == 1 && strings.EqualFold(spec.Resolutions[0], "2K") {
-		is2K = true
-	}
+	refPrice, tier1KPrice, tier2KPrice, tier3KPrice := resolveSeedreamTierPrices(spec, pricingOverride)
+	tierName := classifyBuiltinImagePixelTier(spec, width*height)
 
-	var tier1KCount, tier2KCount int
+	var tier1KCount, tier2KCount, tier3KCount int
 	var unitOutPrice float64
-	if is2K {
+	tierLabel := "1K/1.5K档"
+	switch tierName {
+	case "3K":
+		tier3KCount = estOutputs
+		unitOutPrice = tier3KPrice
+		tierLabel = "3K档"
+	case "2K":
 		tier2KCount = estOutputs
 		unitOutPrice = tier2KPrice
-	} else {
+		tierLabel = "2K档"
+	default:
 		tier1KCount = estOutputs
 		unitOutPrice = tier1KPrice
 	}
@@ -734,10 +833,6 @@ func CalculateBuiltinImageQuote(
 	rawCost := (float64(refImageCount)*refPrice + float64(estOutputs)*unitOutPrice) * rateMultiplier
 	estimated := QuantizeUsageBillingAmount(rawCost)
 
-	tierLabel := "1K/1.5K档"
-	if is2K {
-		tierLabel = "2K档"
-	}
 	var rule string
 	if layer {
 		rule = fmt.Sprintf("透明图层拆解按像素分档预扣 · %s（%.2f元/层）· 预估 %d 层 · 参考图 %d 张（完成后按实际层数与像素多退少补）",
@@ -756,6 +851,7 @@ func CalculateBuiltinImageQuote(
 		RefImages:    refImageCount,
 		Tier1KCount:  tier1KCount,
 		Tier2KCount:  tier2KCount,
+		Tier3KCount:  tier3KCount,
 		Currency:     spec.Currency,
 	}
 	return &MediaQuoteResponse{
@@ -766,7 +862,7 @@ func CalculateBuiltinImageQuote(
 	}, usage
 }
 
-// CalculateBuiltinImageActualCost 任务完成后按实际返回每张成品图的真实 width×height 逐张判定 1K/2K 档重新核算实付费用（自动多退少补）。
+// CalculateBuiltinImageActualCost 任务完成后按实际返回每张成品图的真实 width×height 逐张判定 1K/2K/3K 档重新核算实付费用（自动多退少补）。
 func CalculateBuiltinImageActualCost(
 	spec BuiltinImageModelSpec,
 	refImageCount int,
@@ -781,24 +877,26 @@ func CalculateBuiltinImageActualCost(
 	if refImageCount < 0 {
 		refImageCount = 0
 	}
-	refPrice, tier1KPrice, tier2KPrice := resolveSeedreamTierPrices(spec, pricingOverride)
+	refPrice, tier1KPrice, tier2KPrice, tier3KPrice := resolveSeedreamTierPrices(spec, pricingOverride)
 
-	single2K := len(spec.Resolutions) == 1 && strings.EqualFold(spec.Resolutions[0], "2K")
-	var tier1KCount, tier2KCount int
+	var tier1KCount, tier2KCount, tier3KCount int
 	for _, out := range outputs {
 		w, h := out.Width, out.Height
 		if w <= 0 || h <= 0 {
 			w, h = fallbackWidth, fallbackHeight
 		}
-		if single2K || w*h > spec.Tier1KMaxPixels {
+		switch classifyBuiltinImagePixelTier(spec, w*h) {
+		case "3K":
+			tier3KCount++
+		case "2K":
 			tier2KCount++
-		} else {
+		default:
 			tier1KCount++
 		}
 	}
 
-	totalOut := tier1KCount + tier2KCount
-	rawCost := (float64(refImageCount)*refPrice + float64(tier1KCount)*tier1KPrice + float64(tier2KCount)*tier2KPrice) * rateMultiplier
+	totalOut := tier1KCount + tier2KCount + tier3KCount
+	rawCost := (float64(refImageCount)*refPrice + float64(tier1KCount)*tier1KPrice + float64(tier2KCount)*tier2KPrice + float64(tier3KCount)*tier3KPrice) * rateMultiplier
 	actual := QuantizeUsageBillingAmount(rawCost)
 
 	return actual, MediaTaskUsage{
@@ -807,6 +905,7 @@ func CalculateBuiltinImageActualCost(
 		RefImages:    refImageCount,
 		Tier1KCount:  tier1KCount,
 		Tier2KCount:  tier2KCount,
+		Tier3KCount:  tier3KCount,
 		Currency:     spec.Currency,
 	}
 }
@@ -821,7 +920,7 @@ func CalculateMidjourneyQuote(
 	if rateMultiplier <= 0 {
 		rateMultiplier = 1.0
 	}
-	_, tier1KPrice, tier4KPrice := resolveSeedreamTierPrices(spec, pricingOverride)
+	_, tier1KPrice, tier4KPrice, _ := resolveSeedreamTierPrices(spec, pricingOverride)
 	if len(pricingOverride) > 0 {
 		if sub, ok := pricingOverride[spec.ID].(map[string]any); ok {
 			if v, ok := toFloat64(sub["tier_4k_price"]); ok && v > 0 {
@@ -854,18 +953,20 @@ func CalculateMidjourneyQuote(
 		}
 }
 
-// AggregateActiveImageCatalogModels 根据活跃可调度图片账号列表，动态计算对外脱敏的 ImageModels 与允许分辨率档位并集。
+// AggregateActiveImageCatalogModels 根据活跃可调度图片账号列表，动态计算对外脱敏的 ImageModels、允许分辨率档位并集及渠道能力交并集。
 func AggregateActiveImageCatalogModels(accounts []MediaAccountRecord) []CatalogMediaModel {
 	if len(accounts) == 0 {
 		return []CatalogMediaModel{}
 	}
 	resUnionByModel := make(map[string]map[string]struct{})
+	adaptersByModel := make(map[string]map[string]struct{})
 	customOrder := make([]string, 0)
 
 	for _, acc := range accounts {
 		if acc.Status != MediaAccountStatusActive || !acc.Schedulable {
 			continue
 		}
+		adapterType := strings.ToLower(strings.TrimSpace(acc.AdapterType))
 		for _, binding := range acc.SupportedModels {
 			if !binding.Enabled {
 				continue
@@ -886,6 +987,14 @@ func AggregateActiveImageCatalogModels(accounts []MediaAccountRecord) []CatalogM
 				if !isBuiltin {
 					customOrder = append(customOrder, logical)
 				}
+			}
+			if adapterType != "" {
+				aset, ok := adaptersByModel[key]
+				if !ok {
+					aset = make(map[string]struct{})
+					adaptersByModel[key] = aset
+				}
+				aset[adapterType] = struct{}{}
 			}
 			if len(binding.AllowedResolutions) == 0 {
 				if isBuiltin {
@@ -914,7 +1023,17 @@ func AggregateActiveImageCatalogModels(accounts []MediaAccountRecord) []CatalogM
 		for r := range resSet {
 			allowed = append(allowed, r)
 		}
-		out = append(out, spec.BuildCatalogMediaModel(allowed))
+		modelItem := spec.BuildCatalogMediaModel(allowed)
+		// 若 seedream-5.5 活跃可调度账号中仅有特价渠道（maitoken_seedream_eco），自动收敛画幅为 8 比例且隐藏图层拆解开关；
+		// 一旦存在官方 maitoken 或其他渠道账号，则按并集开放完整 14 比例与图层拆解能力。
+		if spec.ID == ImageModelSeedream55 {
+			aset := adaptersByModel[spec.ID]
+			if _, hasEco := aset[ImageAdapterMaiTokenSeedreamEco]; hasEco && len(aset) == 1 {
+				modelItem.ImageRatios = copyVideoStrings(seedreamEcoImageRatios)
+				modelItem.Rules = nil
+			}
+		}
+		out = append(out, modelItem)
 	}
 
 	sort.Strings(customOrder)

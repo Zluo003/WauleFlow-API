@@ -1081,6 +1081,9 @@ func ExtractUsageFromBillingMeta(meta map[string]any) *MediaTaskUsage {
 		if f, ok := toFloat64(u["tier_2k_count"]); ok {
 			out.Tier2KCount = int(f)
 		}
+		if f, ok := toFloat64(u["tier_3k_count"]); ok {
+			out.Tier3KCount = int(f)
+		}
 		return out
 	default:
 		return nil

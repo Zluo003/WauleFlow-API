@@ -10,16 +10,17 @@ import (
 )
 
 const (
-	VideoAdapterSeedanceOfficial = "seedance_official"
-	VideoAdapterMaiTokenSDJ      = "maitoken_sdj"
-	VideoAdapterMaiTokenKling    = "maitoken_kling"
-	VideoAdapterMaiToken         = "maitoken"
-	VideoAdapterOairegbox        = "oairegbox"
-	VideoAdapterXingAPI          = "xingapi"
-	VideoAdapterNSKeven          = "nskeven"
-	ImageAdapterOpenAIImages     = "openai_images"
-	ImageAdapterMidjourney       = "midjourney_discord"
-	AudioAdapterAPIMart          = "apimart"
+	VideoAdapterSeedanceOfficial    = "seedance_official"
+	VideoAdapterMaiTokenSDJ         = "maitoken_sdj"
+	VideoAdapterMaiTokenKling       = "maitoken_kling"
+	VideoAdapterMaiToken            = "maitoken"
+	VideoAdapterOairegbox           = "oairegbox"
+	VideoAdapterXingAPI             = "xingapi"
+	VideoAdapterNSKeven             = "nskeven"
+	ImageAdapterOpenAIImages        = "openai_images"
+	ImageAdapterMidjourney          = "midjourney_discord"
+	ImageAdapterMaiTokenSeedreamEco = "maitoken_seedream_eco"
+	AudioAdapterAPIMart             = "apimart"
 
 	MediaAccountStatusActive   = "active"
 	MediaAccountStatusDisabled = "disabled"

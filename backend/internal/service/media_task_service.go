@@ -2923,7 +2923,13 @@ func (s *MediaTaskService) fetchImageOutputsForPersistence(
 				// 成品图直链下载绝不附带供应商 Authorization 头，强校验 200 + image/* 或 octet-stream + 非文本错误页
 				data, mimeType, decodedW, decodedH, dlErr := downloadImageBinary(ctx, s.httpClient, blob.SourceURL, "")
 				if dlErr != nil {
-					return nil, dlErr
+					// 特价渠道直链下载失败时自动降级走 /v1/images/{task_id}/content
+					if acc != nil && acc.AdapterType == ImageAdapterMaiTokenSeedreamEco && len(poll.Outputs) == 1 && strings.TrimSpace(task.UpstreamTaskID) != "" {
+						data, mimeType, decodedW, decodedH, dlErr = adapter.DownloadContent(ctx, creds, task.UpstreamTaskID)
+					}
+					if dlErr != nil {
+						return nil, dlErr
+					}
 				}
 				blob.Data = data
 				blob.MimeType = mimeType
@@ -4545,6 +4551,8 @@ func normalizeUsageLogImageSize(raw string) string {
 		return "1.5K"
 	case "2K":
 		return "2K"
+	case "3K", "HIGH":
+		return "3K"
 	case "4K":
 		return "4K"
 	case "8K":

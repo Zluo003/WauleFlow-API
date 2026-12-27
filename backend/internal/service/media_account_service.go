@@ -83,7 +83,7 @@ func NewMediaAccountService(repo MediaAccountRepository, encryptor SecretEncrypt
 		encryptor:     encryptor,
 		httpClient:    client,
 		adapters:      make(map[string]VideoUpstreamAdapter, 7),
-		imageAdapters: make(map[string]ImageUpstreamAdapter, 4),
+		imageAdapters: make(map[string]ImageUpstreamAdapter, 5),
 		audioAdapters: make(map[string]AudioUpstreamAdapter, 2),
 	}
 	svc.registerDefaultAdapters(client)
@@ -101,6 +101,7 @@ func (s *MediaAccountService) registerDefaultAdapters(client *http.Client) {
 	s.adapters[VideoAdapterOairegbox] = NewOairegboxVideoAdapter(client)
 	s.adapters[VideoAdapterXingAPI] = NewXingAPIVideoAdapter(client)
 	s.imageAdapters[VideoAdapterMaiToken] = NewMaiTokenImageAdapter(client)
+	s.imageAdapters[ImageAdapterMaiTokenSeedreamEco] = NewMaiTokenSeedreamEcoImageAdapter(client)
 	s.imageAdapters[ImageAdapterOpenAIImages] = NewOpenAIImagesMediaAdapter(client)
 	s.imageAdapters[VideoAdapterOairegbox] = NewOairegboxImageAdapter(client)
 	if _, exists := s.imageAdapters[ImageAdapterMidjourney]; !exists {
@@ -840,7 +841,7 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 	if modality == MediaModalityImage {
 		imgAdapter := s.GetImageAdapter(adapterType)
 		if imgAdapter == nil {
-			return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken, openai_images, oairegbox, or midjourney_discord for image modality")
+			return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken, maitoken_seedream_eco, openai_images, oairegbox, or midjourney_discord for image modality")
 		}
 		if adapterType == ImageAdapterMidjourney {
 			serverID, channelID, proxyURL, extraErr := validateAndExtractMidjourneyExtra(mergedExtra)
@@ -1552,7 +1553,7 @@ func resolveAdapterDefaults(modality, adapterType string) (string, []string, err
 	case MediaModalityImage:
 		meta, ok := GetImageAdapterCatalogItem(adapterType)
 		if !ok {
-			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken, openai_images, oairegbox, or midjourney_discord for image modality")
+			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be maitoken, maitoken_seedream_eco, openai_images, oairegbox, or midjourney_discord for image modality")
 		}
 		return meta.DefaultBaseURL, meta.DefaultModels, nil
 	case MediaModalityAudio:
@@ -1571,7 +1572,17 @@ func resolveAdapterDefaults(modality, adapterType string) (string, []string, err
 }
 
 func resolveDefaultUpstreamModelForAdapter(modality, adapterType, logicalModel string) string {
-	if strings.EqualFold(strings.TrimSpace(modality), MediaModalityVideo) {
+	normModality := strings.ToLower(strings.TrimSpace(modality))
+	normLogical := strings.ToLower(strings.TrimSpace(logicalModel))
+	if normModality == MediaModalityImage {
+		if meta, ok := GetImageAdapterCatalogItem(adapterType); ok {
+			if mapped, ok := meta.DefaultUpstreamModels[normLogical]; ok && mapped != "" {
+				return mapped
+			}
+		}
+		return logicalModel
+	}
+	if normModality == MediaModalityVideo {
 		if strings.EqualFold(strings.TrimSpace(adapterType), VideoAdapterMaiTokenSDJ) {
 			if mapped, ok := DefaultSDJUpstreamModelForLogical(logicalModel); ok {
 				return mapped
@@ -1579,7 +1590,7 @@ func resolveDefaultUpstreamModelForAdapter(modality, adapterType, logicalModel s
 		}
 		if strings.EqualFold(strings.TrimSpace(adapterType), VideoAdapterNSKeven) {
 			if meta, ok := GetVideoAdapterCatalogItem(VideoAdapterNSKeven); ok {
-				if mapped, ok := meta.DefaultUpstreamModels[strings.ToLower(strings.TrimSpace(logicalModel))]; ok && mapped != "" {
+				if mapped, ok := meta.DefaultUpstreamModels[normLogical]; ok && mapped != "" {
 					return mapped
 				}
 			}
@@ -1590,7 +1601,13 @@ func resolveDefaultUpstreamModelForAdapter(modality, adapterType, logicalModel s
 
 func resolveDefaultResolutionsForAdapter(modality, adapterType, logicalModel string) []string {
 	normModality := strings.ToLower(strings.TrimSpace(modality))
+	normLogical := strings.ToLower(strings.TrimSpace(logicalModel))
 	if normModality == MediaModalityImage {
+		if meta, ok := GetImageAdapterCatalogItem(adapterType); ok {
+			if res, ok := meta.DefaultModelResolutions[normLogical]; ok && len(res) > 0 {
+				return copyVideoStrings(res)
+			}
+		}
 		if spec, ok := GetBuiltinImageModelSpec(logicalModel); ok {
 			return copyVideoStrings(spec.Resolutions)
 		}
