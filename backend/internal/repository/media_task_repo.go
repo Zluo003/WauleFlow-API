@@ -279,7 +279,7 @@ func (r *mediaTaskRepository) RecordMediaUsageLog(ctx context.Context, rec servi
 			SELECT id
 			FROM api_keys
 			WHERE user_id = $1 AND deleted_at IS NULL
-			ORDER BY CASE WHEN kind = 'yingzo_app' THEN 0 ELSE 1 END, id ASC
+			ORDER BY CASE WHEN kind IN ('app_managed', 'yingzo_app') THEN 0 ELSE 1 END, id ASC
 			LIMIT 1
 		`, rec.UserID).Scan(&fallbackKeyID); err == nil && fallbackKeyID > 0 {
 			apiKeyID = fallbackKeyID

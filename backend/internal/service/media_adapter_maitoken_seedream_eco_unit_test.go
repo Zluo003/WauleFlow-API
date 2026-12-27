@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/migrations"
 	"github.com/stretchr/testify/require"
 )
 
@@ -864,4 +866,208 @@ func TestSeedream55_OfficialBigWxHFailoverToEco_AndContentFallback(t *testing.T)
 	view := ToPublicVideoTaskView(doneTask)
 	require.NotNil(t, view.Usage)
 	require.Equal(t, 1, view.Usage.Tier3KCount)
+}
+
+type recordingMediaUsageRecorder struct {
+	mu      sync.Mutex
+	records []MediaUsageLogInput
+}
+
+func (r *recordingMediaUsageRecorder) RecordMediaUsageLog(_ context.Context, rec MediaUsageLogInput) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.records = append(r.records, rec)
+	return nil
+}
+
+func (r *recordingMediaUsageRecorder) snapshot() []MediaUsageLogInput {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]MediaUsageLogInput, len(r.records))
+	copy(out, r.records)
+	return out
+}
+
+func TestSeedream55_UsageLogImageSizeMatches267MigrationCheck(t *testing.T) {
+	content, err := migrations.FS.ReadFile("267_usage_logs_allow_3k_image_size.sql")
+	require.NoError(t, err)
+	normalizedSQL := strings.Join(strings.Fields(string(content)), " ")
+	re := regexp.MustCompile(`image_size IN \(([^)]+)\)`)
+	matches := re.FindStringSubmatch(normalizedSQL)
+	require.Len(t, matches, 2)
+
+	allowed := make(map[string]struct{})
+	for _, token := range strings.Split(matches[1], ",") {
+		allowed[strings.Trim(strings.TrimSpace(token), "'")] = struct{}{}
+	}
+
+	// 1. normalizeUsageLogImageSize 的全部返回值必须 100% 落入 267 迁移约束白名单
+	for _, raw := range []string{"", "1k", "1K", "1.5k", "1.5K", "2K", "3k", "3K", "high", "HIGH", "4K", "8K", "auto", "unknown"} {
+		got := normalizeUsageLogImageSize(raw)
+		_, ok := allowed[got]
+		require.True(t, ok, "normalizeUsageLogImageSize(%q) = %q must be allowed by 267 CHECK constraint", raw, got)
+	}
+
+	// 2. buildMediaTaskUsageLogInput 对 seedream-5.5 各类 1K/1.5K/2K/3K/自定义像素输出均准确且落入白名单
+	cases := []struct {
+		res      string
+		wantSize string
+	}{
+		{"1K", "1K"},
+		{"1.5K", "1.5K"},
+		{"2K", "2K"},
+		{"3K", "3K"},
+		{"high", "3K"},
+		{"3072x3072", "3K"},
+		{"2560x1440", "2K"},
+		{"2048x1152", "1K"},
+	}
+	for _, tc := range cases {
+		task := &MediaTaskRecord{
+			TaskID:        "med_check_size",
+			UserID:        1,
+			Modality:      MediaModalityImage,
+			Model:         ImageModelSeedream55,
+			UpstreamModel: "doubao-seedream-5.5",
+			Params:        map[string]any{"resolution": tc.res, "ratio": "16:9"},
+		}
+		in := buildMediaTaskUsageLogInput(task, 0.65, 0.65, nil, map[string]any{"billing_stage": "settled"})
+		require.NotNil(t, in.ImageSize, tc.res)
+		require.Equal(t, tc.wantSize, *in.ImageSize, tc.res)
+		_, ok := allowed[*in.ImageSize]
+		require.True(t, ok, "built image_size %q must be allowed by 267 CHECK constraint", *in.ImageSize)
+	}
+}
+
+func TestSeedream55_EcoSync200AndAsync202_BillingAndUsageLogRecorded(t *testing.T) {
+	png3K := encodeSolidTestPNG(t, 3840, 2160) // 8,294,400 px -> 3K 档 (0.65)
+	cdnSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(png3K)
+	}))
+	defer cdnSrv.Close()
+
+	var returnSync200 atomic.Bool
+	ecoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/images/generations":
+			w.Header().Set("Content-Type", "application/json")
+			if returnSync200.Load() {
+				w.Header().Set("X-Task-ID", "eco_sync_billing_1")
+				w.WriteHeader(http.StatusOK)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"created": 1700000000,
+					"data":    []map[string]any{{"url": cdnSrv.URL + "/sync3k.png", "size": "3840x2160"}},
+				})
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"task_id":"eco_async_billing_1","status":"queued"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/images/generations/eco_async_billing_1":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"task_id": "eco_async_billing_1",
+				"status":  "completed",
+				"data":    []map[string]any{{"url": cdnSrv.URL + "/async3k.png", "size": "3840x2160"}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ecoSrv.Close()
+
+	ossSvc, _ := newTestOSSServiceForVideo(t)
+	holdRepo := newMemBalanceHoldRepo()
+	holdRepo.userBalances[31] = 50.0
+	holdSvc := NewBalanceHoldService(holdRepo, nil, nil)
+	taskRepo := newMemMediaTaskRepo()
+	accRepo := newMemMediaAccountRepo(taskRepo)
+	accSvc := NewMediaAccountService(accRepo, stubEncryptor{})
+	accSvc.SetHTTPClient(ecoSrv.Client())
+	pricingSvc := NewYingzoPricingService(newTestOSSSettingRepo(), nil, nil, nil, nil, accSvc, nil, nil)
+	usageRec := &recordingMediaUsageRecorder{}
+
+	_, err := accSvc.Create(context.Background(), CreateMediaAccountInput{
+		Name:        "Eco-Billing-Check",
+		Modality:    MediaModalityImage,
+		AdapterType: ImageAdapterMaiTokenSeedreamEco,
+		BaseURL:     ecoSrv.URL,
+		APIKey:      "sk-eco-billing",
+		Priority:    1,
+		Weight:      100,
+	})
+	require.NoError(t, err)
+
+	svc := NewMediaTaskService(taskRepo, nil, usageRec, holdSvc, ossSvc, NewMediaProviderRegistry(), nil)
+	svc.SetMediaAccountService(accSvc)
+	svc.SetYingzoPricingService(pricingSvc)
+	svc.SetHTTPClient(ecoSrv.Client())
+
+	apiKeyID := int64(88)
+
+	// 1. 异步 202 路径：3K + 2 张参考图 = 0.65 + 0.10 = 0.75 CNY
+	returnSync200.Store(false)
+	asyncCreated, err := svc.CreateTask(context.Background(), 31, &apiKeyID, BillingLedgerContext{Scope: BillingLedgerScopePersonal}, "idem-eco-async-log", CreateMediaTaskRequest{
+		Modality: MediaModalityImage,
+		Model:    ImageModelSeedream55,
+		Input: MediaTaskInput{
+			Prompt:          "异步3K记账测试",
+			InputObjectKeys: []string{"transit/inputs/2026/12/27/31/r1.png", "transit/inputs/2026/12/27/31/r2.png"},
+		},
+		Params: map[string]any{"resolution": "3K", "ratio": "16:9"},
+	})
+	require.NoError(t, err)
+	require.InDelta(t, 0.75, asyncCreated.EstimatedCost, 1e-6)
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), asyncCreated.TaskID)) // Submit
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), asyncCreated.TaskID)) // Poll & Settle
+
+	// 2. 同步 200 直出路径：3K + 2 张参考图 = 0.75 CNY
+	returnSync200.Store(true)
+	syncCreated, err := svc.CreateTask(context.Background(), 31, &apiKeyID, BillingLedgerContext{Scope: BillingLedgerScopePersonal}, "idem-eco-sync-log", CreateMediaTaskRequest{
+		Modality: MediaModalityImage,
+		Model:    ImageModelSeedream55,
+		Input: MediaTaskInput{
+			Prompt:          "同步200直出3K记账测试",
+			InputObjectKeys: []string{"transit/inputs/2026/12/27/31/r1.png", "transit/inputs/2026/12/27/31/r2.png"},
+		},
+		Params: map[string]any{"resolution": "3K", "ratio": "16:9"},
+	})
+	require.NoError(t, err)
+	require.InDelta(t, 0.75, syncCreated.EstimatedCost, 1e-6)
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), syncCreated.TaskID)) // Submit 200 -> 一步结算落盘
+
+	// 核验真实余额两次准确扣款 0.75 * 2 = 1.50，冻结归 0
+	require.InDelta(t, 48.50, holdRepo.userBalances[31], 1e-6)
+	require.InDelta(t, 0.0, holdRepo.userFrozen[31], 1e-6)
+
+	// 核验 usage_logs 记录：两条任务均完整写入 precharged -> settled，且 image_size="3K", actual_cost=0.75, upstream_model="doubao-seedream-5.5"
+	recs := usageRec.snapshot()
+	byTask := make(map[string][]MediaUsageLogInput)
+	for _, r := range recs {
+		byTask[r.MediaTaskID] = append(byTask[r.MediaTaskID], r)
+	}
+	require.Len(t, byTask[asyncCreated.TaskID], 3) // precharged -> running -> settled
+	require.Len(t, byTask[syncCreated.TaskID], 2)  // precharged -> settled
+
+	for _, tid := range []string{asyncCreated.TaskID, syncCreated.TaskID} {
+		list := byTask[tid]
+		first := list[0]
+		last := list[len(list)-1]
+		require.Equal(t, apiKeyID, first.APIKeyID)
+		require.Equal(t, "precharged", first.BillingMetadata["billing_stage"])
+		require.NotNil(t, first.ImageSize)
+		require.Equal(t, "3K", *first.ImageSize)
+
+		require.Equal(t, apiKeyID, last.APIKeyID)
+		require.Equal(t, "settled", last.BillingMetadata["billing_stage"])
+		require.Equal(t, ImageAdapterMaiTokenSeedreamEco, last.BillingMetadata["adapter_type"])
+		require.NotNil(t, last.UpstreamModel)
+		require.Equal(t, "doubao-seedream-5.5", *last.UpstreamModel)
+		require.NotNil(t, last.ImageSize)
+		require.Equal(t, "3K", *last.ImageSize)
+		require.Equal(t, 1, last.ImageCount)
+		require.Equal(t, string(BillingModeImage), last.BillingMode)
+		require.InDelta(t, 0.75, last.ActualCost, 1e-6)
+	}
 }

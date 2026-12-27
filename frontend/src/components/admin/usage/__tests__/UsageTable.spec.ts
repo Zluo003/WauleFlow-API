@@ -673,6 +673,41 @@ describe('admin UsageTable tooltip', () => {
       expected: ['1K', 'Request input', '1024x1024', 'unknown'],
     },
     {
+      name: '3K Seedream eco row',
+      row: {
+        ...baseImageRow,
+        request_id: 'req-admin-3k-seedream-eco',
+        model: 'seedream-5.5',
+        upstream_model: 'doubao-seedream-5.5',
+        image_size: '3K',
+        image_input_size: '3K',
+        image_output_size: '3072x3072',
+        image_size_source: 'output',
+        image_size_breakdown: { '3K': 1 },
+        billing_metadata: {
+          billing_stage: 'settled',
+          precharged_cost: 0.65,
+          adapter_type: 'maitoken_seedream_eco',
+        },
+      },
+      expected: ['seedream-5.5', 'doubao-seedream-5.5', '(3K)', 'Upstream output', '3072x3072', '3K x 1'],
+      unexpected: ['legacy unstandardized'],
+    },
+    {
+      name: '1.5K and 8K standard rows',
+      row: {
+        ...baseImageRow,
+        request_id: 'req-admin-1_5k-8k-image',
+        image_size: '1.5K',
+        image_input_size: '1.5K',
+        image_output_size: '1536x1536',
+        image_size_source: 'output',
+        image_size_breakdown: { '1.5K': 1, '8K': 2 },
+      },
+      expected: ['(1.5K)', '1.5K x 1, 8K x 2'],
+      unexpected: ['legacy unstandardized'],
+    },
+    {
       name: 'legacy unstandardized row',
       row: {
         ...baseImageRow,
@@ -683,8 +718,9 @@ describe('admin UsageTable tooltip', () => {
         image_size_source: null,
       },
       expected: ['legacy unstandardized: 512x512', 'Legacy record', 'unknown'],
+      unexpected: [],
     },
-  ])('shows image usage metadata for $name', async ({ row, expected }) => {
+  ])('shows image usage metadata for $name', async ({ row, expected, unexpected = [] }) => {
     const wrapper = mount(UsageTable, {
       props: {
         data: [row],
@@ -714,6 +750,9 @@ describe('admin UsageTable tooltip', () => {
     expect(text).toContain('Image total price')
     for (const value of expected) {
       expect(text).toContain(value)
+    }
+    for (const value of unexpected) {
+      expect(text).not.toContain(value)
     }
   })
 

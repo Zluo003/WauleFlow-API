@@ -4488,7 +4488,19 @@ func buildMediaTaskUsageLogInput(
 					imageCount = 1
 				}
 			}
-			if tier := normalizeUsageLogImageSize(resolveImageBillingTierForQuote(task.Params)); tier != "" {
+			rawTier := ""
+			if builtinSpec, ok := GetBuiltinImageModelSpec(task.Model); ok {
+				sizeOrRes := firstNonEmpty(stringFromParams(task.Params, "resolution"), stringFromParams(task.Params, "size"))
+				ratio := firstNonEmpty(stringFromParams(task.Params, "ratio"), stringFromParams(task.Params, "aspect_ratio"))
+				layer, _, _ := ExtractImageLayerOptions(task.Params)
+				if _, resolvedTier, _, _, _, resErr := ResolveBuiltinImageResolution(builtinSpec, sizeOrRes, ratio, layer); resErr == nil && resolvedTier != "" {
+					rawTier = resolvedTier
+				}
+			}
+			if rawTier == "" {
+				rawTier = resolveImageBillingTierForQuote(task.Params)
+			}
+			if tier := normalizeUsageLogImageSize(rawTier); tier != "" {
 				imageSize = &tier
 			}
 		}
