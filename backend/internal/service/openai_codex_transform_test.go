@@ -1999,6 +1999,103 @@ func TestIsInstructionsEmpty(t *testing.T) {
 	}
 }
 
+func TestApplyCodexOAuthTransform_PromotesLeadingDeveloperForNonCodexCLI(t *testing.T) {
+	t.Run("non-codex-cli omits promoted text-only developer and avoids codex template", func(t *testing.T) {
+		reqBody := map[string]any{
+			"model": "gpt-6.2-sol",
+			"input": []any{
+				map[string]any{"role": "developer", "content": "You are WauleFlow Canvas Agent."},
+				map[string]any{"role": "user", "content": "读取画布节点"},
+			},
+		}
+
+		result := applyCodexOAuthTransformWithOptions(reqBody, codexOAuthTransformOptions{
+			IsCodexCLI:                          false,
+			OmitPromotedSystemMessagesFromInput: true,
+		})
+
+		require.True(t, result.Modified)
+		require.Equal(t, "You are WauleFlow Canvas Agent.", reqBody["instructions"])
+		input, ok := reqBody["input"].([]any)
+		require.True(t, ok)
+		require.Len(t, input, 1)
+		user, ok := input[0].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "user", user["role"])
+	})
+
+	t.Run("non-codex-cli keeps developer in input when omitPromoted is false", func(t *testing.T) {
+		reqBody := map[string]any{
+			"model": "gpt-6.2-sol",
+			"input": []any{
+				map[string]any{"role": "developer", "content": "Return strict JSON."},
+				map[string]any{"role": "user", "content": "ok"},
+			},
+		}
+
+		result := applyCodexOAuthTransformWithOptions(reqBody, codexOAuthTransformOptions{
+			IsCodexCLI:                          false,
+			OmitPromotedSystemMessagesFromInput: false,
+		})
+
+		require.True(t, result.Modified)
+		require.Equal(t, "Return strict JSON.", reqBody["instructions"])
+		input, ok := reqBody["input"].([]any)
+		require.True(t, ok)
+		require.Len(t, input, 2)
+		dev, ok := input[0].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "developer", dev["role"])
+	})
+
+	t.Run("additional_tools item with developer role is never promoted", func(t *testing.T) {
+		reqBody := map[string]any{
+			"model": "gpt-6.2-sol",
+			"input": []any{
+				map[string]any{"type": "additional_tools", "role": "developer", "tools": []any{}},
+				map[string]any{"role": "user", "content": "hi"},
+			},
+		}
+
+		applyCodexOAuthTransformWithOptions(reqBody, codexOAuthTransformOptions{
+			IsCodexCLI:                          false,
+			OmitPromotedSystemMessagesFromInput: true,
+		})
+
+		input, ok := reqBody["input"].([]any)
+		require.True(t, ok)
+		require.Len(t, input, 2)
+		first, ok := input[0].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "additional_tools", first["type"])
+		require.NotEmpty(t, reqBody["instructions"])
+	})
+
+	t.Run("codex-cli preserves existing contract and falls back to codex template", func(t *testing.T) {
+		reqBody := map[string]any{
+			"model": "gpt-6.2-sol",
+			"input": []any{
+				map[string]any{"role": "developer", "content": "workspace agents guidance"},
+				map[string]any{"role": "user", "content": "hi"},
+			},
+		}
+
+		applyCodexOAuthTransformWithOptions(reqBody, codexOAuthTransformOptions{
+			IsCodexCLI:                          true,
+			OmitPromotedSystemMessagesFromInput: true,
+		})
+
+		instructions, _ := reqBody["instructions"].(string)
+		require.Contains(t, instructions, "You are Codex")
+		input, ok := reqBody["input"].([]any)
+		require.True(t, ok)
+		require.Len(t, input, 2)
+		first, ok := input[0].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "developer", first["role"])
+	})
+}
+
 // TestFilterCodexInput_PreservesReasoningStripsID covers the core OAuth-path
 // reasoning contract (replaces the earlier "drops reasoning" test, whose
 // premise was wrong). A reasoning item carrying encrypted_content is the

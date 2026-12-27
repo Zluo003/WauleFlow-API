@@ -225,3 +225,108 @@ func TestOpenAIGatewayService_OAuthResponses_InjectedInstructionsEchoRestored(t 
 		require.Equal(t, "client rule", sseResponseInstructions(t, rec.Body.String(), "response.completed").String())
 	})
 }
+
+func TestOpenAIGatewayService_OAuthResponses_NonCodexCLISystemAndDeveloperPromptNotPollutedWithCodexTemplate(t *testing.T) {
+	const clientPrompt = "You are WauleFlow Canvas Agent. Never fabricate pagination cursors."
+
+	for _, role := range []string{"system", "developer"} {
+		t.Run("gpt-6.2-sol_"+role+"_prompt", func(t *testing.T) {
+			upstream := instructionsEchoUpstream(`"` + instructionsEchoMarker + `"`)
+			body := `{"model":"gpt-6.2-sol","stream":true,"input":[{"type":"message","role":"` + role + `","content":"` + clientPrompt + `"},{"type":"message","role":"user","content":"读取当前画布节点"}]}`
+
+			result, rec, err := instructionsEchoForward(t, instructionsEchoOAuthAccount(false), upstream, body)
+
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Equal(t, http.StatusOK, rec.Code)
+
+			sentInstructions := gjson.GetBytes(upstream.lastBody, "instructions").String()
+			require.Equal(t, clientPrompt, sentInstructions)
+			require.NotContains(t, sentInstructions, "You are Codex")
+			require.Equal(t, int64(1), gjson.GetBytes(upstream.lastBody, "input.#").Int())
+			require.Equal(t, "user", gjson.GetBytes(upstream.lastBody, "input.0.role").String())
+
+			// Client omitted top-level instructions, so response echo must still restore null.
+			require.Equal(t, gjson.Null, sseResponseInstructions(t, rec.Body.String(), "response.created").Type)
+			require.Equal(t, gjson.Null, sseResponseInstructions(t, rec.Body.String(), "response.completed").Type)
+		})
+	}
+}
+
+func TestOpenAIGatewayService_Forward_DefaultStrictFalseForNonStrictTools(t *testing.T) {
+	body := `{
+		"model": "gpt-6.2-sol",
+		"stream": true,
+		"instructions": "You are WauleFlow Canvas Agent.",
+		"input": [{"type": "message", "role": "user", "content": "读取当前画布节点"}],
+		"tools": [
+			{
+				"type": "function",
+				"name": "getCanvasNodes",
+				"description": "Read canvas nodes.",
+				"parameters": {
+					"type": "object",
+					"properties": {
+						"canvasId": {"type": "string"},
+						"cursor": {"type": "string", "minLength": 1}
+					}
+				}
+			},
+			{
+				"type": "function",
+				"name": "explicitStrictTrue",
+				"strict": true,
+				"parameters": {
+					"type": "object",
+					"properties": {"cursor": {"type": "string"}}
+				}
+			},
+			{
+				"type": "function",
+				"name": "alreadyStrictCompatible",
+				"parameters": {
+					"type": "object",
+					"properties": {"id": {"type": "string"}},
+					"required": ["id"],
+					"additionalProperties": false
+				}
+			}
+		]
+	}`
+
+	apiKeyAccount := &Account{
+		ID: 502, Name: "apikey", Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1,
+		Credentials: map[string]any{"api_key": "sk-test", "base_url": "https://api.openai.com"},
+		Status:      StatusActive, Schedulable: true, RateMultiplier: f64p(1),
+	}
+
+	cases := []struct {
+		name    string
+		account *Account
+	}{
+		{name: "oauth_non_passthrough", account: instructionsEchoOAuthAccount(false)},
+		{name: "oauth_passthrough", account: instructionsEchoOAuthAccount(true)},
+		{name: "apikey_native", account: apiKeyAccount},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := instructionsEchoUpstream(`"You are WauleFlow Canvas Agent."`)
+			result, rec, err := instructionsEchoForward(t, tc.account, upstream, body)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Equal(t, http.StatusOK, rec.Code)
+
+			t0Strict := gjson.GetBytes(upstream.lastBody, "tools.0.strict")
+			require.True(t, t0Strict.Exists(), "getCanvasNodes must get strict:false")
+			require.Equal(t, gjson.False, t0Strict.Type)
+
+			t1Strict := gjson.GetBytes(upstream.lastBody, "tools.1.strict")
+			require.True(t, t1Strict.Exists())
+			require.Equal(t, gjson.True, t1Strict.Type, "explicit strict:true must be preserved")
+
+			t2Strict := gjson.GetBytes(upstream.lastBody, "tools.2.strict")
+			require.False(t, t2Strict.Exists(), "strict-compatible tool without strict must remain untouched")
+		})
+	}
+}

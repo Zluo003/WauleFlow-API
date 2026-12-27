@@ -310,6 +310,15 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 		result.Modified = true
 	}
 
+	// 非 Codex CLI 客户端（如使用 OpenAI Responses SDK 将系统提示词放入 input[0]
+	// role:"developer" 而省略顶层 instructions 的客户端）在提取 system 后若顶层
+	// instructions 仍为空，优先提升首条 developer 系统提示词，避免被兜底注入
+	// Codex CLI 模板指令污染上下文。
+	if !opts.SkipDefaultInstructions && !opts.IsCodexCLI && isInstructionsEmpty(reqBody) &&
+		promoteLeadingDeveloperMessageToInstructions(reqBody, opts.OmitPromotedSystemMessagesFromInput) {
+		result.Modified = true
+	}
+
 	// instructions 处理逻辑：根据是否是 Codex CLI 分别调用不同方法
 	if !opts.SkipDefaultInstructions && applyInstructions(reqBody, opts.IsCodexCLI) {
 		result.Modified = true
@@ -1373,6 +1382,37 @@ func extractSystemMessagesFromInput(reqBody map[string]any, omitPromoted bool) b
 	} else {
 		reqBody["instructions"] = extracted
 	}
+	return true
+}
+
+// promoteLeadingDeveloperMessageToInstructions promotes a leading developer
+// message from input[0] into top-level instructions when a non-Codex-CLI client
+// omitted instructions and placed its system prompt in role:"developer".
+// Non-message items (such as type:"additional_tools") are never promoted.
+func promoteLeadingDeveloperMessageToInstructions(reqBody map[string]any, omitPromoted bool) bool {
+	input, ok := reqBody["input"].([]any)
+	if !ok || len(input) == 0 {
+		return false
+	}
+	first, ok := input[0].(map[string]any)
+	if !ok || first["role"] != "developer" {
+		return false
+	}
+	if itemType, _ := first["type"].(string); itemType != "" && itemType != "message" {
+		return false
+	}
+	if omitPromoted {
+		if losslessText, lossless := extractLosslessTextFromContent(first["content"]); lossless && strings.TrimSpace(losslessText) != "" {
+			reqBody["instructions"] = losslessText
+			reqBody["input"] = input[1:]
+			return true
+		}
+	}
+	text := extractTextFromContent(first["content"])
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	reqBody["instructions"] = text
 	return true
 }
 

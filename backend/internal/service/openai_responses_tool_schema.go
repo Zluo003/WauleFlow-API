@@ -40,6 +40,13 @@ func shouldSanitizeOpenAIResponsesToolSchemaPatterns(platform string) bool {
 	return platform == PlatformOpenAI
 }
 
+// shouldSanitizeOpenAIResponsesDefaultStrictTools reports whether omitted or
+// null strict flags on Responses function tools should default to false when
+// their JSON Schema is incompatible with OpenAI strict mode.
+func shouldSanitizeOpenAIResponsesDefaultStrictTools(platform string) bool {
+	return platform == PlatformOpenAI
+}
+
 func sanitizeOpenAIResponsesToolSchemasForPlatform(body []byte, platform string) ([]byte, bool, error) {
 	normalized := body
 	changed := false
@@ -59,6 +66,16 @@ func sanitizeOpenAIResponsesToolSchemasForPlatform(body []byte, platform string)
 			return body, false, fmt.Errorf("sanitize OpenAI Responses tool schema patterns: %w", err)
 		}
 		if sanitized {
+			normalized = next
+			changed = true
+		}
+	}
+	if shouldSanitizeOpenAIResponsesDefaultStrictTools(platform) {
+		next, defaulted, err := sanitizeOpenAIResponsesDefaultStrictTools(normalized)
+		if err != nil {
+			return body, false, fmt.Errorf("sanitize OpenAI Responses default strict tools: %w", err)
+		}
+		if defaulted {
 			normalized = next
 			changed = true
 		}
@@ -97,6 +114,22 @@ func sanitizeOpenAIResponsesToolParameterTypes(body []byte) ([]byte, bool, error
 	})
 }
 
+// sanitizeOpenAIResponsesDefaultStrictTools explicitly sets strict:false on
+// Responses function tools whose strict field is omitted or null when their
+// parameters schema is not compatible with OpenAI strict mode. OpenAI's
+// Responses API defaults function tool strictness to true (unlike Chat
+// Completions), so omitting strict on non-strict schemas causes models or
+// upstreams to enforce strict validation or fabricate values for optional keys.
+// Explicit strict:true and strict:false values are preserved verbatim.
+func sanitizeOpenAIResponsesDefaultStrictTools(body []byte) ([]byte, bool, error) {
+	if len(body) == 0 || !openAIResponsesBodyMayNeedDefaultStrictFalse(body) {
+		return body, false, nil
+	}
+	return sanitizeOpenAIResponsesToolSchemas(body, openAIResponsesToolSchemaOptions{
+		defaultNonStrictFunctionTools: true,
+	})
+}
+
 var (
 	openAIResponsesNullLiteral = []byte("null")
 	// Short needles on purpose: bytes.Contains switches to a much slower
@@ -110,7 +143,17 @@ var (
 	// for a union keyword written that way.
 	openAIResponsesUnicodeLetterEscape = []byte(`\u00`)
 	openAIResponsesJSONBackslashPair   = []byte(`\\`)
+	openAIResponsesParametersHint      = []byte("parameters")
+	openAIResponsesFunctionHint        = []byte("function")
 )
+
+func openAIResponsesBodyMayNeedDefaultStrictFalse(body []byte) bool {
+	if bytes.Contains(body, openAIResponsesUnicodeLetterEscape) {
+		return true
+	}
+	return bytes.Contains(body, openAIResponsesParametersHint) &&
+		bytes.Contains(body, openAIResponsesFunctionHint)
+}
 
 // openAIResponsesBodyMayNeedToolParameterRepair is a necessary condition for
 // sanitizeOpenAIResponsesToolParameterTypes to change anything.
@@ -227,6 +270,7 @@ type openAIResponsesToolSchemaOptions struct {
 	replaceNullParameterTypes       bool
 	injectObjectUnionRootObjectType bool
 	dropNullRequired                bool
+	defaultNonStrictFunctionTools   bool
 }
 
 type openAIResponsesToolSchemaContext uint8
@@ -368,6 +412,13 @@ func (p *openAIResponsesToolSchemaParser) parseObject(
 	parameterCount := 0
 	parameterValueStart := -1
 	parameterValueEnd := -1
+	toolTypeCount := 0
+	toolTypeIsFunction := false
+	hasFunctionWrapper := false
+	strictCount := 0
+	nullStrictStart := -1
+	nullStrictEnd := -1
+	lastMemberValueEnd := -1
 	droppedPatternPropertyKeys := 0
 	lostPatternProperty := false
 	var additionalPropertiesEdits []openAIResponsesToolSchemaEdit
@@ -391,12 +442,33 @@ func (p *openAIResponsesToolSchemaParser) parseObject(
 			return err
 		}
 		valueEnd := p.pos
+		lastMemberValueEnd = valueEnd
 		p.skipWhitespace()
 
 		deleteMember := false
 		if context == openAIResponsesToolSchemaTypeProbe && key.is("type") {
 			if value, ok := decodeOpenAIResponsesJSONStringValue(p.body[valueStart:valueEnd]); ok {
 				p.probeType = strings.TrimSpace(value)
+			}
+		}
+		if p.options.defaultNonStrictFunctionTools {
+			if context == openAIResponsesToolSchemaTool {
+				if key.is("type") {
+					toolTypeCount++
+					if openAIResponsesJSONStringEquals(p.body[valueStart:valueEnd], "function") {
+						toolTypeIsFunction = true
+					}
+				} else if key.is("function") {
+					hasFunctionWrapper = true
+				}
+			}
+			if (context == openAIResponsesToolSchemaTool || context == openAIResponsesToolSchemaFunction) &&
+				key.is("strict") {
+				strictCount++
+				if bytes.Equal(p.body[valueStart:valueEnd], openAIResponsesNullLiteral) {
+					nullStrictStart = valueStart
+					nullStrictEnd = valueEnd
+				}
 			}
 		}
 		if (context == openAIResponsesToolSchemaTool || context == openAIResponsesToolSchemaFunction) &&
@@ -506,6 +578,24 @@ func (p *openAIResponsesToolSchemaParser) parseObject(
 				}
 			}
 		}
+		if p.options.defaultNonStrictFunctionTools &&
+			parameterCount == 1 && parameterValueStart >= 0 &&
+			(strictCount == 0 || (strictCount == 1 && nullStrictStart >= 0)) &&
+			((context == openAIResponsesToolSchemaTool && !hasFunctionWrapper && toolTypeCount == 1 && toolTypeIsFunction) ||
+				context == openAIResponsesToolSchemaFunction) {
+			rawParams := p.body[parameterValueStart:parameterValueEnd]
+			if len(rawParams) > 0 && rawParams[0] == '{' && !isOpenAIResponsesStrictCompatibleParameters(rawParams) {
+				if strictCount == 0 && lastMemberValueEnd >= 0 {
+					if err := p.addEdit(lastMemberValueEnd, lastMemberValueEnd, `,"strict":false`); err != nil {
+						return err
+					}
+				} else if strictCount == 1 && nullStrictStart >= 0 {
+					if err := p.addEdit(nullStrictStart, nullStrictEnd, "false"); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if droppedPatternPropertyKeys > 0 {
 			if p.patternPropertiesDrops == nil {
 				p.patternPropertiesDrops = make(map[int]int)
@@ -594,6 +684,183 @@ func openAIResponsesSchemaIsObjectOnly(raw json.RawMessage, depth int) bool {
 		return json.Unmarshal(rawType, &schemaType) == nil && schemaType == "object"
 	}
 	return openAIResponsesSchemaHasObjectOnlyUnion(schema, depth+1)
+}
+
+var openAIStrictModeUnsupportedKeywords = [...]string{
+	"oneOf",
+	"not",
+	"if",
+	"then",
+	"else",
+	"patternProperties",
+	"propertyNames",
+	"unevaluatedProperties",
+	"unevaluatedItems",
+	"dependentRequired",
+	"dependentSchemas",
+	"dependencies",
+	"contains",
+	"minProperties",
+	"maxProperties",
+	"prefixItems",
+}
+
+// isOpenAIResponsesStrictCompatibleParameters reports whether a function tool's
+// parameters JSON Schema satisfies OpenAI strict mode requirements.
+// Non-object or oversized schemas conservatively return true so callers leave
+// malformed or bounded payloads untouched.
+func isOpenAIResponsesStrictCompatibleParameters(raw []byte) bool {
+	if len(raw) < 2 || raw[0] != '{' || len(raw) > openAIResponsesObjectUnionMaxSize {
+		return true
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return true
+	}
+	rawType, hasType := root["type"]
+	if !hasType {
+		return false
+	}
+	var rootType string
+	if json.Unmarshal(rawType, &rootType) != nil || rootType != "object" {
+		return false
+	}
+	return isOpenAIResponsesStrictCompatibleSchemaNode(root, 0)
+}
+
+func isOpenAIResponsesStrictCompatibleSchemaNode(schema map[string]json.RawMessage, depth int) bool {
+	if depth > openAIResponsesObjectUnionMaxDepth {
+		return false
+	}
+	for _, kw := range openAIStrictModeUnsupportedKeywords {
+		if _, exists := schema[kw]; exists {
+			return false
+		}
+	}
+	if rawAllOf, exists := schema["allOf"]; exists {
+		var branches []json.RawMessage
+		if json.Unmarshal(rawAllOf, &branches) != nil || len(branches) != 1 {
+			return false
+		}
+		var branch map[string]json.RawMessage
+		if json.Unmarshal(branches[0], &branch) != nil {
+			return false
+		}
+		if _, hasRef := branch["$ref"]; !hasRef || len(branch) != 1 {
+			return false
+		}
+	}
+
+	isObject := false
+	if _, hasProps := schema["properties"]; hasProps {
+		isObject = true
+	}
+	if rawType, hasType := schema["type"]; hasType {
+		var typeName string
+		if json.Unmarshal(rawType, &typeName) == nil {
+			if typeName == "object" {
+				isObject = true
+			}
+		} else {
+			var typeList []string
+			if json.Unmarshal(rawType, &typeList) != nil {
+				return false
+			}
+			for _, candidate := range typeList {
+				if candidate == "object" {
+					isObject = true
+					break
+				}
+			}
+		}
+	}
+
+	if isObject {
+		rawAdditional, hasAdditional := schema["additionalProperties"]
+		if !hasAdditional {
+			return false
+		}
+		var additionalBool bool
+		if json.Unmarshal(rawAdditional, &additionalBool) != nil || additionalBool {
+			return false
+		}
+		if rawProps, hasProps := schema["properties"]; hasProps {
+			var props map[string]json.RawMessage
+			if json.Unmarshal(rawProps, &props) != nil {
+				return false
+			}
+			if len(props) > 0 {
+				rawRequired, hasRequired := schema["required"]
+				if !hasRequired {
+					return false
+				}
+				var required []string
+				if json.Unmarshal(rawRequired, &required) != nil {
+					return false
+				}
+				requiredSet := make(map[string]struct{}, len(required))
+				for _, name := range required {
+					requiredSet[name] = struct{}{}
+				}
+				for name := range props {
+					if _, ok := requiredSet[name]; !ok {
+						return false
+					}
+				}
+			}
+			for _, childRaw := range props {
+				if !isOpenAIResponsesStrictCompatibleRawChild(childRaw, depth+1) {
+					return false
+				}
+			}
+		}
+	}
+
+	if rawItems, hasItems := schema["items"]; hasItems {
+		if !isOpenAIResponsesStrictCompatibleRawChild(rawItems, depth+1) {
+			return false
+		}
+	}
+	if rawAnyOf, hasAnyOf := schema["anyOf"]; hasAnyOf {
+		var branches []json.RawMessage
+		if json.Unmarshal(rawAnyOf, &branches) != nil || len(branches) == 0 {
+			return false
+		}
+		for _, branch := range branches {
+			if !isOpenAIResponsesStrictCompatibleRawChild(branch, depth+1) {
+				return false
+			}
+		}
+	}
+	for _, defsKey := range []string{"$defs", "definitions"} {
+		rawDefs, hasDefs := schema[defsKey]
+		if !hasDefs {
+			continue
+		}
+		var defs map[string]json.RawMessage
+		if json.Unmarshal(rawDefs, &defs) != nil {
+			return false
+		}
+		for _, defRaw := range defs {
+			if !isOpenAIResponsesStrictCompatibleRawChild(defRaw, depth+1) {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+func isOpenAIResponsesStrictCompatibleRawChild(raw json.RawMessage, depth int) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) < 2 || trimmed[0] != '{' {
+		return false
+	}
+	var child map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &child) != nil {
+		return false
+	}
+	return isOpenAIResponsesStrictCompatibleSchemaNode(child, depth)
 }
 
 func (p *openAIResponsesToolSchemaParser) parseArray(
@@ -912,6 +1179,18 @@ func decodeOpenAIResponsesJSONStringValue(raw []byte) (string, bool) {
 	}
 	decoded, err := decodeOpenAIResponsesJSONString(raw)
 	return decoded, err == nil
+}
+
+func openAIResponsesJSONStringEquals(raw []byte, want string) bool {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return false
+	}
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		return string(bytes.TrimSpace(inner)) == want
+	}
+	decoded, err := decodeOpenAIResponsesJSONString(raw)
+	return err == nil && strings.TrimSpace(decoded) == want
 }
 
 func applyOpenAIResponsesToolSchemaEdits(

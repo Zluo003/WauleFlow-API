@@ -1054,3 +1054,210 @@ func TestSanitizeOpenAIResponsesToolParameterTypes_PreservesInstanceData(t *test
 	require.True(t, gjson.GetBytes(sanitized, base+".const.required").Exists())
 	require.True(t, gjson.GetBytes(sanitized, base+".enum.0.required").Exists())
 }
+
+func TestSanitizeOpenAIResponsesDefaultStrictTools_OptionalParamsAddsStrictFalse(t *testing.T) {
+	body := []byte(`{
+		"model": "gpt-6.2-sol",
+		"input": [{"role": "user", "content": "读取当前画布节点"}],
+		"tools": [
+			{
+				"type": "function",
+				"name": "getCanvasNodes",
+				"description": "Read canvas nodes with pagination.",
+				"parameters": {
+					"type": "object",
+					"properties": {
+						"canvasId": {"type": "string"},
+						"nodeIds": {"type": "array", "items": {"type": "string"}},
+						"cursor": {"type": "string", "minLength": 1}
+					}
+				}
+			}
+		]
+	}`)
+
+	sanitized, changed, err := sanitizeOpenAIResponsesToolSchemasForPlatform(body, PlatformOpenAI)
+
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.True(t, json.Valid(sanitized))
+	strict := gjson.GetBytes(sanitized, "tools.0.strict")
+	require.True(t, strict.Exists())
+	require.Equal(t, gjson.False, strict.Type)
+	require.Equal(t, "getCanvasNodes", gjson.GetBytes(sanitized, "tools.0.name").String())
+	require.Equal(t, "string", gjson.GetBytes(sanitized, "tools.0.parameters.properties.cursor.type").String())
+	// Idempotent on second pass.
+	again, changedAgain, err := sanitizeOpenAIResponsesToolSchemasForPlatform(sanitized, PlatformOpenAI)
+	require.NoError(t, err)
+	require.False(t, changedAgain)
+	require.Equal(t, string(sanitized), string(again))
+}
+
+func TestSanitizeOpenAIResponsesDefaultStrictTools_NullStrictReplacedWithFalse(t *testing.T) {
+	body := []byte(`{"tools":[{"type":"function","name":"getCanvasNodes","strict":null,"parameters":{"type":"object","properties":{"cursor":{"type":"string"}}}}]}`)
+
+	sanitized, changed, err := sanitizeOpenAIResponsesDefaultStrictTools(body)
+
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.True(t, json.Valid(sanitized))
+	strict := gjson.GetBytes(sanitized, "tools.0.strict")
+	require.True(t, strict.Exists())
+	require.Equal(t, gjson.False, strict.Type)
+}
+
+func TestSanitizeOpenAIResponsesDefaultStrictTools_ExplicitStrictPreserved(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "explicit strict true on non-strict schema",
+			body: `{"tools":[{"type":"function","name":"getCanvasNodes","strict":true,"parameters":{"type":"object","properties":{"cursor":{"type":"string"}}}}]}`,
+		},
+		{
+			name: "explicit strict false on non-strict schema",
+			body: `{"tools":[{"type":"function","name":"getCanvasNodes","strict":false,"parameters":{"type":"object","properties":{"cursor":{"type":"string"}}}}]}`,
+		},
+		{
+			name: "explicit strict true on strict schema",
+			body: `{"tools":[{"type":"function","name":"ok","strict":true,"parameters":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}}]}`,
+		},
+		{
+			name: "explicit strict false on strict schema",
+			body: `{"tools":[{"type":"function","name":"ok","strict":false,"parameters":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}}]}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sanitized, changed, err := sanitizeOpenAIResponsesDefaultStrictTools([]byte(tc.body))
+			require.NoError(t, err)
+			require.False(t, changed)
+			require.Equal(t, tc.body, string(sanitized))
+		})
+	}
+}
+
+func TestSanitizeOpenAIResponsesDefaultStrictTools_StrictCompatibleUntouched(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "all properties required with additionalProperties false",
+			body: `{"tools":[{"type":"function","name":"strict_ok","parameters":{"type":"object","properties":{"id":{"type":"string"},"cursor":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["id","cursor"],"additionalProperties":false}}]}`,
+		},
+		{
+			name: "empty closed object",
+			body: `{"tools":[{"type":"function","name":"noop","parameters":{"type":"object","properties":{},"additionalProperties":false}}]}`,
+		},
+		{
+			name: "tool without parameters",
+			body: `{"tools":[{"type":"function","name":"shell"}]}`,
+		},
+		{
+			name: "non-function built-in tool",
+			body: `{"tools":[{"type":"web_search"}]}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sanitized, changed, err := sanitizeOpenAIResponsesDefaultStrictTools([]byte(tc.body))
+			require.NoError(t, err)
+			require.False(t, changed)
+			require.Equal(t, tc.body, string(sanitized))
+		})
+	}
+}
+
+func TestSanitizeOpenAIResponsesDefaultStrictTools_NonStrictVariants(t *testing.T) {
+	cases := []struct {
+		name       string
+		body       string
+		strictPath string
+	}{
+		{
+			name:       "missing additionalProperties false",
+			body:       `{"tools":[{"type":"function","name":"t","parameters":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}}]}`,
+			strictPath: "tools.0.strict",
+		},
+		{
+			name:       "optional property despite additionalProperties false",
+			body:       `{"tools":[{"type":"function","name":"t","parameters":{"type":"object","properties":{"id":{"type":"string"},"cursor":{"type":"string"}},"required":["id"],"additionalProperties":false}}]}`,
+			strictPath: "tools.0.strict",
+		},
+		{
+			name:       "propertyNames unsupported in strict mode",
+			body:       `{"tools":[{"type":"function","name":"t","parameters":{"type":"object","properties":{"meta":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":false}},"required":["meta"],"additionalProperties":false}}]}`,
+			strictPath: "tools.0.strict",
+		},
+		{
+			name:       "oneOf unsupported in strict mode",
+			body:       `{"tools":[{"type":"function","name":"t","parameters":{"type":"object","properties":{"v":{"oneOf":[{"type":"string"},{"type":"number"}]}},"required":["v"],"additionalProperties":false}}]}`,
+			strictPath: "tools.0.strict",
+		},
+		{
+			name:       "nested object missing required property",
+			body:       `{"tools":[{"type":"function","name":"t","parameters":{"type":"object","properties":{"filter":{"type":"object","properties":{"q":{"type":"string"},"cursor":{"type":"string"}},"required":["q"],"additionalProperties":false}},"required":["filter"],"additionalProperties":false}}]}`,
+			strictPath: "tools.0.strict",
+		},
+		{
+			name:       "defs object missing additionalProperties false",
+			body:       `{"tools":[{"type":"function","name":"t","parameters":{"type":"object","properties":{"item":{"$ref":"#/$defs/Item"}},"required":["item"],"additionalProperties":false,"$defs":{"Item":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}}}}]}`,
+			strictPath: "tools.0.strict",
+		},
+		{
+			name:       "nested additional_tools and namespace tool",
+			body:       `{"input":[{"type":"additional_tools","role":"developer","tools":[{"type":"namespace","name":"canvas","tools":[{"type":"function","name":"getCanvasNodes","parameters":{"type":"object","properties":{"cursor":{"type":"string"}}}}]}]}]}`,
+			strictPath: "input.0.tools.0.tools.0.strict",
+		},
+		{
+			name:       "chat completions nested function shape",
+			body:       `{"tools":[{"type":"function","function":{"name":"getCanvasNodes","parameters":{"type":"object","properties":{"cursor":{"type":"string"}}}}}]}`,
+			strictPath: "tools.0.function.strict",
+		},
+		{
+			name:       "escaped parameters key",
+			body:       `{"tools":[{"type":"function","name":"getCanvasNodes","par\u0061meters":{"type":"object","properties":{"cursor":{"type":"string"}}}}]}`,
+			strictPath: "tools.0.strict",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sanitized, changed, err := sanitizeOpenAIResponsesDefaultStrictTools([]byte(tc.body))
+			require.NoError(t, err)
+			require.True(t, changed)
+			require.True(t, json.Valid(sanitized))
+			strict := gjson.GetBytes(sanitized, tc.strictPath)
+			require.True(t, strict.Exists(), "expected strict at %s in %s", tc.strictPath, string(sanitized))
+			require.Equal(t, gjson.False, strict.Type)
+		})
+	}
+}
+
+func TestSanitizeOpenAIResponsesDefaultStrictTools_PlatformAndAnthropicBoundary(t *testing.T) {
+	openAIBody := []byte(`{"tools":[{"type":"function","name":"getCanvasNodes","parameters":{"type":"object","properties":{"cursor":{"type":"string"}}}}]}`)
+	for _, platform := range []string{PlatformGrok, PlatformAnthropic, PlatformKimi, PlatformGemini} {
+		t.Run("non_openai_"+platform, func(t *testing.T) {
+			sanitized, changed, err := sanitizeOpenAIResponsesToolSchemasForPlatform(openAIBody, platform)
+			require.NoError(t, err)
+			require.False(t, changed)
+			require.False(t, gjson.GetBytes(sanitized, "tools.0.strict").Exists())
+		})
+	}
+
+	anthropicBody := []byte(`{"tools":[{"name":"getCanvasNodes","input_schema":{"type":"object","properties":{"cursor":{"type":"string"}}}}]}`)
+	sanitized, changed, err := sanitizeOpenAIResponsesToolSchemasForPlatform(anthropicBody, PlatformOpenAI)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.False(t, gjson.GetBytes(sanitized, "tools.0.strict").Exists())
+	require.Equal(t, string(anthropicBody), string(sanitized))
+}
+
+func TestOpenAIResponsesDefaultStrictGateSkipsNoToolTraffic(t *testing.T) {
+	noTools := []byte(`{"model":"gpt-6.2-sol","input":[{"role":"user","content":"hello world"}]}`)
+	require.False(t, openAIResponsesBodyMayNeedDefaultStrictFalse(noTools))
+}
