@@ -33,6 +33,24 @@ export interface OfficialSkillDetail extends OfficialSkillItem {
   files: OfficialSkillFileEntry[]
 }
 
+export interface OfficialSkillParsedPreview {
+  slug: string
+  display_name: string
+  description: string
+  category: string
+  version: string
+  changelog: string
+  recommended: boolean
+  sort_order: number
+  package_size: number
+  content_sha256: string
+  file_count: number
+  skill_md: string
+  files: OfficialSkillFileEntry[]
+  existing_id?: number
+  existing_version?: string
+}
+
 export interface ListOfficialSkillsParams {
   search?: string
   category?: string
@@ -109,6 +127,40 @@ function normalizeOfficialSkillDetail(raw: Partial<OfficialSkillDetail> | null |
     ...base,
     skill_md: typeof raw?.skill_md === 'string' ? raw.skill_md : '',
     files
+  }
+}
+
+function normalizeOfficialSkillParsedPreview(
+  raw: Partial<OfficialSkillParsedPreview> | null | undefined
+): OfficialSkillParsedPreview {
+  const src = raw ?? {}
+  const files = Array.isArray(src.files)
+    ? src.files.map((item) => ({
+        path: String(item?.path ?? ''),
+        size: Number(item?.size ?? 0)
+      }))
+    : []
+  const existingIdNum = Number(src.existing_id ?? 0)
+  const existingVersion =
+    typeof src.existing_version === 'string' && src.existing_version.trim()
+      ? src.existing_version.trim()
+      : undefined
+  return {
+    slug: String(src.slug ?? ''),
+    display_name: String(src.display_name ?? src.slug ?? ''),
+    description: String(src.description ?? ''),
+    category: String(src.category ?? ''),
+    version: String(src.version ?? '1.0.0'),
+    changelog: String(src.changelog ?? ''),
+    recommended: Boolean(src.recommended),
+    sort_order: Number(src.sort_order ?? 0),
+    package_size: Number(src.package_size ?? 0),
+    content_sha256: String(src.content_sha256 ?? ''),
+    file_count: Number(src.file_count ?? files.length),
+    skill_md: typeof src.skill_md === 'string' ? src.skill_md : '',
+    files,
+    ...(Number.isFinite(existingIdNum) && existingIdNum > 0 ? { existing_id: existingIdNum } : {}),
+    ...(existingVersion ? { existing_version: existingVersion } : {})
   }
 }
 
@@ -191,6 +243,20 @@ export async function getById(id: number): Promise<OfficialSkillDetail> {
   return normalizeOfficialSkillDetail(data)
 }
 
+export async function parsePackage(file: File): Promise<OfficialSkillParsedPreview> {
+  const form = new FormData()
+  form.append('file', file)
+  const { data } = await apiClient.post<OfficialSkillParsedPreview>(
+    '/admin/official-skills/parse',
+    form,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000
+    }
+  )
+  return normalizeOfficialSkillParsedPreview(data)
+}
+
 export async function create(payload: CreateOfficialSkillPayload): Promise<OfficialSkillDetail> {
   const form = buildOfficialSkillFormData(payload)
   const { data } = await apiClient.post<OfficialSkillDetail>('/admin/official-skills', form, {
@@ -260,6 +326,7 @@ export async function download(id: number): Promise<DownloadOfficialSkillResult>
 export const officialSkillsAPI = {
   list,
   getById,
+  parsePackage,
   create,
   update,
   setEnabled,

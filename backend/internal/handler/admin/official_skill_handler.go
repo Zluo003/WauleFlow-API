@@ -172,6 +172,49 @@ func derefString(p *string) string {
 	return *p
 }
 
+// Parse POST /api/v1/admin/official-skills/parse
+// 只读解析上传的 .zip / .md / skill_md，返回规范化元数据与同名官方技能检测结果，供前端自动填表和批量导入。
+func (h *OfficialSkillAdminHandler) Parse(c *gin.Context) {
+	if h == nil || h.service == nil {
+		response.NotFound(c, "Official skill service unavailable")
+		return
+	}
+	var (
+		fileName  string
+		fileBytes []byte
+		skillMD   string
+	)
+	if isMultipartRequest(c) {
+		payload, fn, fb, err := parseOfficialSkillMultipart(c)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		fileName = fn
+		fileBytes = fb
+		skillMD = derefString(payload.SkillMD)
+	} else {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxOfficialSkillUploadBytes)
+		var body officialSkillJSONPayload
+		if err := c.ShouldBindJSON(&body); err != nil {
+			response.BadRequest(c, "Invalid request: "+err.Error())
+			return
+		}
+		skillMD = derefString(body.SkillMD)
+	}
+
+	preview, err := h.service.ParseUpload(c.Request.Context(), service.ParseOfficialSkillUploadInput{
+		FileName:  fileName,
+		FileBytes: fileBytes,
+		SkillMD:   skillMD,
+	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, preview)
+}
+
 // Create POST /api/v1/admin/official-skills
 func (h *OfficialSkillAdminHandler) Create(c *gin.Context) {
 	if h == nil || h.service == nil {

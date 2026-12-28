@@ -366,3 +366,144 @@ func TestOfficialSkillRoutes_PublicAndAdminFlow(t *testing.T) {
 	router.ServeHTTP(w, reqGet)
 	require.Equal(t, http.StatusNotFound, w.Code)
 }
+
+func TestOfficialSkillRoutes_ParseEndpoint(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	repo := newRouteTestOfficialSkillRepo()
+	svc := service.NewOfficialSkillService(repo)
+	h := &handler.Handlers{
+		OfficialSkill: handler.NewOfficialSkillPublicHandler(svc),
+		Admin: &handler.AdminHandlers{
+			OfficialSkill: admin.NewOfficialSkillAdminHandler(svc),
+		},
+	}
+
+	router := gin.New()
+	v1 := router.Group("/api/v1")
+	RegisterOfficialSkillRoutes(v1, h)
+	adminAuth := middleware.AdminAuthMiddleware(func(c *gin.Context) {
+		if c.GetHeader("X-Test-Admin") != "ok" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "unauthorized"})
+			return
+		}
+		c.Next()
+	})
+	auditLog := middleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() })
+	stepUp := middleware.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() })
+	RegisterAdminRoutes(v1, h, adminAuth, auditLog, stepUp, nil, nil)
+
+	// 1. 未鉴权访问 POST /api/v1/admin/official-skills/parse 必须返回 401
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/admin/official-skills/parse", strings.NewReader(`{}`)))
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+
+	// 2. multipart 预解析全新 .zip（含完整 metadata frontmatter）
+	zipBytes := makeRouteTestSkillZip(t, map[string]string{
+		"batch-skill/SKILL.md": strings.Join([]string{
+			"---",
+			"name: batch-skill",
+			"description: 一键批量导入测试技能",
+			"metadata:",
+			"  displayName: 批量导入示例",
+			"  version: 2.0",
+			"  category: production",
+			"  changelog: 自动化识别元数据",
+			"  recommended: true",
+			"  sortOrder: 42",
+			"---",
+			"",
+			"# Batch Skill",
+		}, "\n"),
+		"batch-skill/assets/preset.json": `{"ok":true}`,
+	})
+
+	postMultipart := func(url, filename string, data []byte) *httptest.ResponseRecorder {
+		var mp bytes.Buffer
+		mw := multipart.NewWriter(&mp)
+		part, err := mw.CreateFormFile("file", filename)
+		require.NoError(t, err)
+		_, err = part.Write(data)
+		require.NoError(t, err)
+		require.NoError(t, mw.Close())
+
+		req := httptest.NewRequest(http.MethodPost, url, &mp)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set("X-Test-Admin", "ok")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	w = postMultipart("/api/v1/admin/official-skills/parse", "batch-skill.zip", zipBytes)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var parseResp struct {
+		Code int                                `json:"code"`
+		Data service.OfficialSkillParsedPreview `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &parseResp))
+	require.Equal(t, 0, parseResp.Code)
+	require.Equal(t, "batch-skill", parseResp.Data.Slug)
+	require.Equal(t, "批量导入示例", parseResp.Data.DisplayName)
+	require.Equal(t, "一键批量导入测试技能", parseResp.Data.Description)
+	require.Equal(t, "production", parseResp.Data.Category)
+	require.Equal(t, "2.0", parseResp.Data.Version)
+	require.Equal(t, "自动化识别元数据", parseResp.Data.Changelog)
+	require.True(t, parseResp.Data.Recommended)
+	require.Equal(t, 42, parseResp.Data.SortOrder)
+	require.Equal(t, 2, parseResp.Data.FileCount)
+	require.Len(t, parseResp.Data.Files, 2)
+	require.Nil(t, parseResp.Data.ExistingID)
+	require.Empty(t, parseResp.Data.ExistingVersion)
+	require.NotContains(t, w.Body.String(), `"existing_id"`)
+
+	// 3. 零手填字段直接创建该技能，验证全自动兜底
+	w = postMultipart("/api/v1/admin/official-skills", "batch-skill.zip", zipBytes)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var createdResp struct {
+		Code int                              `json:"code"`
+		Data service.OfficialSkillAdminDetail `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &createdResp))
+	require.Equal(t, "batch-skill", createdResp.Data.Slug)
+	require.Equal(t, "批量导入示例", createdResp.Data.DisplayName)
+	require.Equal(t, "2.0", createdResp.Data.Version)
+	require.Equal(t, "production", createdResp.Data.Category)
+	require.True(t, createdResp.Data.Recommended)
+	require.Equal(t, 42, createdResp.Data.SortOrder)
+
+	// 4. 已存在同 slug 时再次调用 parse（支持 JSON skill_md），返回 existing_id 与 existing_version
+	jsonBody, err := json.Marshal(map[string]string{
+		"skill_md": "---\nname: batch-skill\ndescription: 更新版本\nversion: 2.1.0\n---\n\n# v2.1",
+	})
+	require.NoError(t, err)
+	reqJSON := httptest.NewRequest(http.MethodPost, "/api/v1/admin/official-skills/parse", bytes.NewReader(jsonBody))
+	reqJSON.Header.Set("Content-Type", "application/json")
+	reqJSON.Header.Set("X-Test-Admin", "ok")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, reqJSON)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var parseExistingResp struct {
+		Code int                                `json:"code"`
+		Data service.OfficialSkillParsedPreview `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &parseExistingResp))
+	require.NotNil(t, parseExistingResp.Data.ExistingID)
+	require.Equal(t, createdResp.Data.ID, *parseExistingResp.Data.ExistingID)
+	require.Equal(t, "2.0", parseExistingResp.Data.ExistingVersion)
+	require.Equal(t, "2.1.0", parseExistingResp.Data.Version)
+
+	// 5. 非法技能包调用 parse 返回 400
+	badZip := makeRouteTestSkillZip(t, map[string]string{
+		"README.md": "missing skill md",
+	})
+	w = postMultipart("/api/v1/admin/official-skills/parse", "bad.zip", badZip)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+
+	reqEmpty := httptest.NewRequest(http.MethodPost, "/api/v1/admin/official-skills/parse", strings.NewReader(`{}`))
+	reqEmpty.Header.Set("Content-Type", "application/json")
+	reqEmpty.Header.Set("X-Test-Admin", "ok")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, reqEmpty)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+}

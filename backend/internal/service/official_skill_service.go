@@ -78,6 +78,32 @@ type OfficialSkillAdminDetail struct {
 	Files   []OfficialSkillFileItem `json:"files"`
 }
 
+// ParseOfficialSkillUploadInput 描述管理端只读预解析上传包的入参。
+type ParseOfficialSkillUploadInput struct {
+	FileName  string
+	FileBytes []byte
+	SkillMD   string
+}
+
+// OfficialSkillParsedPreview 描述管理端上传预解析结果（只读，不写库，附带同名冲突检测信息）。
+type OfficialSkillParsedPreview struct {
+	Slug            string                  `json:"slug"`
+	DisplayName     string                  `json:"display_name"`
+	Description     string                  `json:"description"`
+	Category        string                  `json:"category"`
+	Version         string                  `json:"version"`
+	Changelog       string                  `json:"changelog"`
+	Recommended     bool                    `json:"recommended"`
+	SortOrder       int                     `json:"sort_order"`
+	PackageSize     int64                   `json:"package_size"`
+	ContentSHA256   string                  `json:"content_sha256"`
+	FileCount       int                     `json:"file_count"`
+	SkillMD         string                  `json:"skill_md"`
+	Files           []OfficialSkillFileItem `json:"files"`
+	ExistingID      *int64                  `json:"existing_id,omitempty"`
+	ExistingVersion string                  `json:"existing_version,omitempty"`
+}
+
 // OfficialSkillDownload 描述下载官方技能 zip 包时的元数据与字节流。
 type OfficialSkillDownload struct {
 	Slug          string
@@ -316,24 +342,125 @@ func normalizeUploadedSkillSource(fileName string, fileBytes []byte) (*Normalize
 	return NormalizeOfficialSkillMarkdown(string(fileBytes))
 }
 
+func normalizeOfficialSkillInput(fileName string, fileBytes []byte, skillMD string) (*NormalizedOfficialSkillPackage, error) {
+	switch {
+	case len(fileBytes) > 0:
+		return normalizeUploadedSkillSource(fileName, fileBytes)
+	case strings.TrimSpace(skillMD) != "":
+		return NormalizeOfficialSkillMarkdown(skillMD)
+	default:
+		return nil, infraerrors.BadRequest("SKILL_CONTENT_REQUIRED", "either a .zip/.md file or skill_md content is required")
+	}
+}
+
+func resolveOfficialSkillDefaults(
+	slug string,
+	fm OfficialSkillFrontmatter,
+	inDisplayName, inDescription, inCategory, inVersion, inChangelog string,
+	inRecommended *bool,
+	inSortOrder *int,
+) (displayName, description, category, version, changelog string, recommended bool, sortOrder int, err error) {
+	displayName = strings.TrimSpace(inDisplayName)
+	if displayName == "" {
+		displayName = fm.DisplayName
+	}
+	if displayName == "" {
+		displayName = slug
+	}
+
+	description = strings.TrimSpace(inDescription)
+	if description == "" {
+		description = fm.Description
+	}
+
+	category = strings.TrimSpace(inCategory)
+	if category == "" {
+		category = fm.Category
+	}
+
+	version = strings.TrimSpace(inVersion)
+	if version == "" {
+		version = fm.Version
+	}
+
+	changelog = strings.TrimSpace(inChangelog)
+	if changelog == "" {
+		changelog = fm.Changelog
+	}
+
+	if inRecommended != nil {
+		recommended = *inRecommended
+	} else if fm.Recommended != nil {
+		recommended = *fm.Recommended
+	}
+
+	if inSortOrder != nil {
+		sortOrder = *inSortOrder
+	} else if fm.SortOrder != nil {
+		sortOrder = *fm.SortOrder
+	}
+
+	displayName, description, category, version, err = validateOfficialSkillMetadata(displayName, description, category, version)
+	if err != nil {
+		return "", "", "", "", "", false, 0, err
+	}
+	return displayName, description, category, version, changelog, recommended, sortOrder, nil
+}
+
+// ParseUpload 只读解析并校验上传的 .zip / .md / skill_md，返回规范化元数据与同名官方技能冲突信息（绝不写库）。
+func (s *OfficialSkillService) ParseUpload(ctx context.Context, input ParseOfficialSkillUploadInput) (*OfficialSkillParsedPreview, error) {
+	pkg, err := normalizeOfficialSkillInput(input.FileName, input.FileBytes, input.SkillMD)
+	if err != nil {
+		return nil, err
+	}
+	slug := pkg.Frontmatter.Name
+	displayName, description, category, version, changelog, recommended, sortOrder, err := resolveOfficialSkillDefaults(
+		slug,
+		pkg.Frontmatter,
+		"", "", "", "", "",
+		nil, nil,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	preview := &OfficialSkillParsedPreview{
+		Slug:          slug,
+		DisplayName:   displayName,
+		Description:   description,
+		Category:      category,
+		Version:       version,
+		Changelog:     changelog,
+		Recommended:   recommended,
+		SortOrder:     sortOrder,
+		PackageSize:   pkg.PackageSize,
+		ContentSHA256: pkg.ContentSHA256,
+		FileCount:     pkg.FileCount,
+		SkillMD:       pkg.SkillMD,
+		Files:         pkg.Files,
+	}
+
+	if s != nil && s.repo != nil {
+		existing, lookupErr := s.repo.GetBySlug(ctx, slug)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		if existing != nil {
+			existingID := existing.ID
+			preview.ExistingID = &existingID
+			preview.ExistingVersion = existing.Version
+		}
+	}
+	return preview, nil
+}
+
 // Create 校验并创建一个新的官方技能包。
 func (s *OfficialSkillService) Create(ctx context.Context, input CreateOfficialSkillInput) (*OfficialSkillAdminDetail, error) {
 	if s == nil || s.repo == nil {
 		return nil, infraerrors.InternalServer("SERVICE_UNAVAILABLE", "official skill service unavailable")
 	}
 
-	var (
-		pkg *NormalizedOfficialSkillPackage
-		err error
-	)
-	switch {
-	case len(input.FileBytes) > 0:
-		pkg, err = normalizeUploadedSkillSource(input.FileName, input.FileBytes)
-	case strings.TrimSpace(input.SkillMD) != "":
-		pkg, err = NormalizeOfficialSkillMarkdown(input.SkillMD)
-	default:
-		return nil, infraerrors.BadRequest("SKILL_CONTENT_REQUIRED", "either a .zip/.md file or skill_md content is required")
-	}
+	pkg, err := normalizeOfficialSkillInput(input.FileName, input.FileBytes, input.SkillMD)
 	if err != nil {
 		return nil, err
 	}
@@ -350,15 +477,17 @@ func (s *OfficialSkillService) Create(ctx context.Context, input CreateOfficialS
 		slug = validatedSlug
 	}
 
-	displayName := strings.TrimSpace(input.DisplayName)
-	if displayName == "" {
-		displayName = slug
-	}
-	description := strings.TrimSpace(input.Description)
-	if description == "" {
-		description = pkg.Frontmatter.Description
-	}
-	displayName, description, category, version, err := validateOfficialSkillMetadata(displayName, description, input.Category, input.Version)
+	displayName, description, category, version, changelog, recommended, sortOrder, err := resolveOfficialSkillDefaults(
+		slug,
+		pkg.Frontmatter,
+		input.DisplayName,
+		input.Description,
+		input.Category,
+		input.Version,
+		input.Changelog,
+		input.Recommended,
+		input.SortOrder,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -367,14 +496,6 @@ func (s *OfficialSkillService) Create(ctx context.Context, input CreateOfficialS
 	if input.Enabled != nil {
 		enabled = *input.Enabled
 	}
-	recommended := false
-	if input.Recommended != nil {
-		recommended = *input.Recommended
-	}
-	sortOrder := 0
-	if input.SortOrder != nil {
-		sortOrder = *input.SortOrder
-	}
 
 	rec := &OfficialSkillRecord{
 		Slug:          slug,
@@ -382,7 +503,7 @@ func (s *OfficialSkillService) Create(ctx context.Context, input CreateOfficialS
 		Description:   description,
 		Category:      category,
 		Version:       version,
-		Changelog:     strings.TrimSpace(input.Changelog),
+		Changelog:     changelog,
 		Enabled:       enabled,
 		Recommended:   recommended,
 		SortOrder:     sortOrder,

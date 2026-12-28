@@ -63,6 +63,50 @@ describe('admin officialSkills API client', () => {
     expect(res.items[0].slug).toBe('film-directing')
   })
 
+  it('parses an uploaded skill package via multipart FormData', async () => {
+    postMock.mockResolvedValue({
+      data: {
+        slug: 'film-directing',
+        display_name: '电影导演调度',
+        description: '院线级导演调度专家技能',
+        category: '导演调度',
+        version: '2.1.0',
+        changelog: '新增景别控制',
+        recommended: true,
+        sort_order: 80,
+        package_size: 4096,
+        content_sha256: 'deadbeef0123456789',
+        file_count: 2,
+        skill_md: '---\nname: film-directing\n---',
+        files: [
+          { path: 'SKILL.md', size: 1024 },
+          { path: 'references/blocking.md', size: 3072 }
+        ],
+        existing_id: 9,
+        existing_version: '2.0.0'
+      }
+    })
+
+    const zipFile = new File(['PK'], 'film-directing.zip', { type: 'application/zip' })
+    const parsed = await officialSkillsAPI.parsePackage(zipFile)
+
+    expect(postMock).toHaveBeenCalledTimes(1)
+    const [url, body, config] = postMock.mock.calls[0]
+    expect(url).toBe('/admin/official-skills/parse')
+    expect(body).toBeInstanceOf(FormData)
+    expect((body as FormData).get('file')).toBe(zipFile)
+    expect(config).toEqual(
+      expect.objectContaining({
+        headers: { 'Content-Type': 'multipart/form-data' }
+      })
+    )
+    expect(parsed.slug).toBe('film-directing')
+    expect(parsed.version).toBe('2.1.0')
+    expect(parsed.existing_id).toBe(9)
+    expect(parsed.existing_version).toBe('2.0.0')
+    expect(parsed.files).toHaveLength(2)
+  })
+
   it('creates an official skill via multipart FormData with file upload', async () => {
     postMock.mockResolvedValue({
       data: {

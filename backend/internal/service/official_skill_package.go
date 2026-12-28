@@ -63,10 +63,16 @@ var (
 	deterministicZipModTime = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
-// OfficialSkillFrontmatter 描述 SKILL.md 顶部的必需 YAML frontmatter 字段。
+// OfficialSkillFrontmatter 描述 SKILL.md 顶部的 YAML frontmatter 字段（name 与 description 必填，其余可选）。
 type OfficialSkillFrontmatter struct {
 	Name        string
 	Description string
+	DisplayName string
+	Version     string
+	Category    string
+	Changelog   string
+	Recommended *bool
+	SortOrder   *int
 }
 
 // OfficialSkillFileItem 描述技能包内的单个文件元数据。
@@ -155,10 +161,202 @@ func ParseOfficialSkillFrontmatter(rawContent string) (OfficialSkillFrontmatter,
 		return OfficialSkillFrontmatter{}, infraerrors.BadRequest("INVALID_SKILL_FRONTMATTER", fmt.Sprintf("SKILL.md frontmatter 'description' must be <= %d characters", MaxOfficialSkillDescriptionRunes))
 	}
 
+	var docNode yaml.Node
+	_ = yaml.Unmarshal([]byte(yamlBlock), &docNode)
+	topNode, metaNode := extractFrontmatterYAMLNodes(&docNode)
+	metaMap := extractFrontmatterMetadataMap(parsed["metadata"])
+
+	displayName := truncateRunes(pickFrontmatterString(metaMap, parsed, "displayName", "display_name"), 255)
+	version := truncateRunes(pickFrontmatterVersion(metaNode, topNode, metaMap, parsed), 64)
+	category := truncateRunes(pickFrontmatterString(metaMap, parsed, "category"), 64)
+	changelog := pickFrontmatterString(metaMap, parsed, "changelog")
+	recommended := pickFrontmatterBool(metaMap, parsed, "recommended")
+	sortOrder := pickFrontmatterInt(metaMap, parsed, "sortOrder", "sort_order")
+
 	return OfficialSkillFrontmatter{
 		Name:        validName,
 		Description: desc,
+		DisplayName: displayName,
+		Version:     version,
+		Category:    category,
+		Changelog:   changelog,
+		Recommended: recommended,
+		SortOrder:   sortOrder,
 	}, nil
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes])
+}
+
+func extractFrontmatterMetadataMap(raw any) map[string]any {
+	switch m := raw.(type) {
+	case map[string]any:
+		return m
+	case map[any]any:
+		out := make(map[string]any, len(m))
+		for k, v := range m {
+			if ks, ok := k.(string); ok {
+				out[ks] = v
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func extractFrontmatterYAMLNodes(doc *yaml.Node) (topMap *yaml.Node, metaMap *yaml.Node) {
+	if doc == nil {
+		return nil, nil
+	}
+	root := doc
+	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
+		root = root.Content[0]
+	}
+	if root.Kind == yaml.AliasNode && root.Alias != nil {
+		root = root.Alias
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	topMap = root
+	if candidate := lookupYAMLMappingNode(topMap, "metadata"); candidate != nil && candidate.Kind == yaml.MappingNode {
+		metaMap = candidate
+	}
+	return topMap, metaMap
+}
+
+func lookupYAMLMappingNode(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			val := mapping.Content[i+1]
+			if val.Kind == yaml.AliasNode && val.Alias != nil {
+				val = val.Alias
+			}
+			return val
+		}
+	}
+	return nil
+}
+
+func scalarVersionFromYAMLNode(node *yaml.Node) string {
+	if node == nil || node.Kind != yaml.ScalarNode {
+		return ""
+	}
+	switch node.Tag {
+	case "!!str", "!!int", "!!float":
+		return strings.TrimSpace(node.Value)
+	default:
+		return ""
+	}
+}
+
+func scalarVersionFromAny(v any) string {
+	switch val := v.(type) {
+	case string:
+		return strings.TrimSpace(val)
+	case int:
+		return strconv.Itoa(val)
+	case int64:
+		return strconv.FormatInt(val, 10)
+	case uint64:
+		return strconv.FormatUint(val, 10)
+	case float64:
+		return strconv.FormatFloat(val, 'f', -1, 64)
+	default:
+		return ""
+	}
+}
+
+func pickFrontmatterVersion(metaNode, topNode *yaml.Node, metaMap, topMap map[string]any) string {
+	if s := scalarVersionFromYAMLNode(lookupYAMLMappingNode(metaNode, "version")); s != "" {
+		return s
+	}
+	if metaMap != nil {
+		if s := scalarVersionFromAny(metaMap["version"]); s != "" {
+			return s
+		}
+	}
+	if s := scalarVersionFromYAMLNode(lookupYAMLMappingNode(topNode, "version")); s != "" {
+		return s
+	}
+	if topMap != nil {
+		if s := scalarVersionFromAny(topMap["version"]); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func pickFrontmatterString(meta, top map[string]any, keys ...string) string {
+	for _, src := range []map[string]any{meta, top} {
+		if src == nil {
+			continue
+		}
+		for _, k := range keys {
+			if raw, ok := src[k].(string); ok {
+				if trimmed := strings.TrimSpace(raw); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func pickFrontmatterBool(meta, top map[string]any, keys ...string) *bool {
+	for _, src := range []map[string]any{meta, top} {
+		if src == nil {
+			continue
+		}
+		for _, k := range keys {
+			if raw, ok := src[k].(bool); ok {
+				v := raw
+				return &v
+			}
+		}
+	}
+	return nil
+}
+
+func pickFrontmatterInt(meta, top map[string]any, keys ...string) *int {
+	const maxInt = int(^uint(0) >> 1)
+	const minInt = -maxInt - 1
+	for _, src := range []map[string]any{meta, top} {
+		if src == nil {
+			continue
+		}
+		for _, k := range keys {
+			raw, exists := src[k]
+			if !exists {
+				continue
+			}
+			switch n := raw.(type) {
+			case int:
+				v := n
+				return &v
+			case int64:
+				if n >= int64(minInt) && n <= int64(maxInt) {
+					v := int(n)
+					return &v
+				}
+			case uint64:
+				if n <= uint64(maxInt) {
+					v := int(n)
+					return &v
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // ComputeOfficialSkillContentSHA256 计算跨端 100% 确定性的技能内容指纹。
@@ -479,7 +677,7 @@ func ReplaceSkillMDInExistingZip(existingZip []byte, newSkillMD string) (*Normal
 		return nil, err
 	}
 	newBytes := []byte(newSkillMD)
-	var totalBytes int64 = int64(len(newBytes))
+	totalBytes := int64(len(newBytes))
 	for p, b := range files {
 		if p == officialSkillMainFileName {
 			continue
@@ -536,9 +734,9 @@ func sanitizeDownloadFilenamePart(raw string) string {
 	b.Grow(len(trimmed))
 	for _, r := range trimmed {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
-			b.WriteRune(r)
+			_, _ = b.WriteRune(r)
 		} else {
-			b.WriteByte('_')
+			_ = b.WriteByte('_')
 		}
 	}
 	out := strings.Trim(b.String(), "._-")

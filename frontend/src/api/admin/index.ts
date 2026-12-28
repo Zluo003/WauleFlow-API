@@ -206,6 +206,7 @@ export type {
   OfficialSkillItem,
   OfficialSkillFileEntry,
   OfficialSkillDetail,
+  OfficialSkillParsedPreview,
   ListOfficialSkillsParams,
   ListOfficialSkillsResponse,
   CreateOfficialSkillPayload,

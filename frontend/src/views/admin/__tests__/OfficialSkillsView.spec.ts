@@ -5,12 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
-import type { OfficialSkillDetail, OfficialSkillItem } from '@/api/admin/officialSkills'
+import type {
+  OfficialSkillDetail,
+  OfficialSkillItem,
+  OfficialSkillParsedPreview
+} from '@/api/admin/officialSkills'
 import OfficialSkillsView from '@/views/admin/OfficialSkillsView.vue'
 
 const {
   listMock,
   getByIdMock,
+  parsePackageMock,
   createMock,
   updateMock,
   setEnabledMock,
@@ -21,6 +26,7 @@ const {
 } = vi.hoisted(() => ({
   listMock: vi.fn(),
   getByIdMock: vi.fn(),
+  parsePackageMock: vi.fn(),
   createMock: vi.fn(),
   updateMock: vi.fn(),
   setEnabledMock: vi.fn(),
@@ -43,6 +49,7 @@ vi.mock('@/api/admin', () => ({
     officialSkills: {
       list: listMock,
       getById: getByIdMock,
+      parsePackage: parsePackageMock,
       create: createMock,
       update: updateMock,
       setEnabled: setEnabledMock,
@@ -110,6 +117,24 @@ describe('OfficialSkillsView admin integration', () => {
     vi.clearAllMocks()
     listMock.mockResolvedValue({ items: [sampleSkill] })
     getByIdMock.mockResolvedValue(sampleSkillDetail)
+    parsePackageMock.mockResolvedValue({
+      slug: 'film-directing',
+      display_name: '电影导演调度',
+      description: '自动解析出的导演调度描述',
+      category: '导演调度',
+      version: '1.5.0',
+      changelog: '自动解析出的更新日志',
+      recommended: true,
+      sort_order: 60,
+      package_size: 4096,
+      content_sha256: 'feedface1234567890abcdef',
+      file_count: 2,
+      skill_md: '---\nname: film-directing\ndescription: 自动解析\n---\n',
+      files: [
+        { path: 'SKILL.md', size: 1024 },
+        { path: 'references/guide.md', size: 3072 }
+      ]
+    } satisfies OfficialSkillParsedPreview)
     createMock.mockResolvedValue(sampleSkillDetail)
     updateMock.mockResolvedValue({ ...sampleSkillDetail, version: '1.2.1' })
     setEnabledMock.mockImplementation(async (id: number, enabled: boolean) => ({
@@ -365,6 +390,211 @@ describe('OfficialSkillsView admin integration', () => {
     await flushPromises()
 
     expect(removeMock).toHaveBeenCalledWith(11)
+    expect(showErrorMock).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('auto-parses uploaded zip in create modal, populates fields, and switches to update when slug exists', async () => {
+    parsePackageMock.mockResolvedValueOnce({
+      slug: 'film-cinematography',
+      display_name: '电影摄影指导 Pro',
+      description: '新版自动解析简介',
+      category: '摄影运镜',
+      version: '1.3.0',
+      changelog: '优化暗面布光指南',
+      recommended: true,
+      sort_order: 120,
+      package_size: 9200,
+      content_sha256: '11223344556677889900aabb',
+      file_count: 3,
+      skill_md: '---\nname: film-cinematography\ndescription: 新版\n---\n',
+      files: [
+        { path: 'SKILL.md', size: 2200 },
+        { path: 'references/lighting.md', size: 4000 },
+        { path: 'references/lenses.md', size: 3000 }
+      ],
+      existing_id: 11,
+      existing_version: '1.2.0'
+    } satisfies OfficialSkillParsedPreview)
+
+    const i18n = createRealI18n('zh')
+    const wrapper = mount(OfficialSkillsView, {
+      attachTo: document.body,
+      global: {
+        plugins: [i18n],
+        stubs: {
+          AppLayout: AppLayoutStub,
+          Transition: TransitionPassthrough
+        }
+      }
+    })
+    await flushPromises()
+
+    const createBtn = wrapper
+      .findAll('button')
+      .find((btn) => btn.text().includes(zh.admin.officialSkills.actions.create))
+    await createBtn!.trigger('click')
+    await flushPromises()
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const fileInput = dialog.querySelector('input[type="file"]') as HTMLInputElement
+    const zipFile = new File(['PK'], 'film-cinematography.zip', { type: 'application/zip' })
+    Object.defineProperty(fileInput, 'files', { value: [zipFile], configurable: true })
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+
+    expect(parsePackageMock).toHaveBeenCalledWith(zipFile)
+
+    // 校验已自动填入表单且弹出同名冲突切换按钮
+    const textInputs = dialog.querySelectorAll('input[type="text"]')
+    expect((textInputs[0] as HTMLInputElement).value).toBe('电影摄影指导 Pro')
+    expect((textInputs[1] as HTMLInputElement).value).toBe('film-cinematography')
+    expect((textInputs[2] as HTMLInputElement).value).toBe('摄影运镜')
+    expect((textInputs[3] as HTMLInputElement).value).toBe('1.3.0')
+    expect(dialog.textContent).toContain('112233445566')
+    expect(dialog.textContent).toContain('当前版本 v1.2.0')
+
+    const switchBtn = Array.from(dialog.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes(zh.admin.officialSkills.actions.switchToUpdateExisting)
+    )
+    expect(switchBtn).toBeTruthy()
+    switchBtn!.click()
+    await flushPromises()
+
+    expect(getByIdMock).toHaveBeenCalledWith(11)
+
+    const form = dialog.querySelector('#official-skill-form') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flushPromises()
+
+    expect(updateMock).toHaveBeenCalledWith(
+      11,
+      expect.objectContaining({
+        slug: 'film-cinematography',
+        display_name: '电影摄影指导 Pro',
+        version: '1.3.0',
+        file: zipFile
+      })
+    )
+    expect(createMock).not.toHaveBeenCalled()
+    expect(showErrorMock).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('batch-imports multiple packages with auto-parse, inline edits, create + update flows', async () => {
+    const newZip = new File(['PK-new'], 'film-art-direction.zip', { type: 'application/zip' })
+    const existingZip = new File(['PK-upd'], 'film-cinematography.zip', {
+      type: 'application/zip'
+    })
+    const brokenZip = new File(['bad'], 'broken.zip', { type: 'application/zip' })
+
+    parsePackageMock.mockImplementation(async (file: File) => {
+      if (file.name === 'film-art-direction.zip') {
+        return {
+          slug: 'film-art-direction',
+          display_name: '美术指导',
+          description: '院线美术概念设计',
+          category: '美术概念',
+          version: '1.0.0',
+          changelog: '首发版本',
+          recommended: false,
+          sort_order: 20,
+          package_size: 2048,
+          content_sha256: 'aaaa1111bbbb2222',
+          file_count: 1,
+          skill_md: '---\nname: film-art-direction\n---\n',
+          files: [{ path: 'SKILL.md', size: 2048 }]
+        } satisfies OfficialSkillParsedPreview
+      }
+      if (file.name === 'film-cinematography.zip') {
+        return {
+          slug: 'film-cinematography',
+          display_name: '电影摄影指导',
+          description: '升级版摄影指南',
+          category: '摄影运镜',
+          version: '1.4.0',
+          changelog: '新增低光布光',
+          recommended: true,
+          sort_order: 100,
+          package_size: 8800,
+          content_sha256: 'cccc3333dddd4444',
+          file_count: 3,
+          skill_md: '---\nname: film-cinematography\n---\n',
+          files: [{ path: 'SKILL.md', size: 2200 }],
+          existing_id: 11,
+          existing_version: '1.2.0'
+        } satisfies OfficialSkillParsedPreview
+      }
+      throw { message: '缺少必填 SKILL.md frontmatter name' }
+    })
+
+    const i18n = createRealI18n('zh')
+    const wrapper = mount(OfficialSkillsView, {
+      attachTo: document.body,
+      global: {
+        plugins: [i18n],
+        stubs: {
+          AppLayout: AppLayoutStub,
+          Transition: TransitionPassthrough
+        }
+      }
+    })
+    await flushPromises()
+
+    const batchBtn = wrapper
+      .findAll('button')
+      .find((btn) => btn.text().includes(zh.admin.officialSkills.actions.batchImport))
+    expect(batchBtn).toBeTruthy()
+    await batchBtn!.trigger('click')
+    await flushPromises()
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog).not.toBeNull()
+
+    const fileInput = dialog.querySelector('input[type="file"][multiple]') as HTMLInputElement
+    expect(fileInput).not.toBeNull()
+    Object.defineProperty(fileInput, 'files', {
+      value: [newZip, existingZip, brokenZip],
+      configurable: true
+    })
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+
+    expect(parsePackageMock).toHaveBeenCalledTimes(3)
+    expect(dialog.textContent).toContain('film-art-direction')
+    expect(dialog.textContent).toContain('更新已有 v1.2.0')
+    expect(dialog.textContent).toContain('缺少必填 SKILL.md frontmatter name')
+
+    const importBtn = Array.from(dialog.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('一键导入（2 项）')
+    )
+    expect(importBtn).toBeTruthy()
+    importBtn!.click()
+    await flushPromises()
+
+    expect(createMock).toHaveBeenCalledTimes(1)
+    expect(createMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        slug: 'film-art-direction',
+        display_name: '美术指导',
+        category: '美术概念',
+        version: '1.0.0',
+        enabled: true,
+        file: newZip
+      })
+    )
+    expect(updateMock).toHaveBeenCalledTimes(1)
+    expect(updateMock).toHaveBeenCalledWith(
+      11,
+      expect.objectContaining({
+        slug: 'film-cinematography',
+        version: '1.4.0',
+        file: existingZip
+      })
+    )
+    expect(showSuccessMock).toHaveBeenCalledWith('批量导入完成：已成功导入 2 个官方技能')
     expect(showErrorMock).not.toHaveBeenCalled()
 
     wrapper.unmount()

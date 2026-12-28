@@ -160,6 +160,7 @@ func registerAdminOfficialSkillRoutes(admin *gin.RouterGroup, h *handler.Handler
 	os := admin.Group("/official-skills")
 	{
 		os.GET("", h.Admin.OfficialSkill.List)
+		os.POST("/parse", h.Admin.OfficialSkill.Parse)
 		os.POST("", h.Admin.OfficialSkill.Create)
 		os.GET("/:id", h.Admin.OfficialSkill.Get)
 		os.PUT("/:id", h.Admin.OfficialSkill.Update)

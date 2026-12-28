@@ -506,3 +506,212 @@ func TestOfficialSkillService_CRUD_ReplaceSkillMD_AndPublicVisibility(t *testing
 	require.NoError(t, svc.Delete(ctx, second.ID))
 	require.ErrorIs(t, svc.Delete(ctx, second.ID), ErrOfficialSkillNotFound)
 }
+
+func TestOfficialSkillPackage_FrontmatterOptionalMetadata(t *testing.T) {
+	// 1. metadata.<camelCase> 优先于 metadata.<snake_case> 与顶层字段，且保留 YAML 浮点版本号原始文本（如 1.0）
+	mdMetaPriority := strings.Join([]string{
+		"---",
+		"name: film-director",
+		"description: 电影导演总控技能",
+		"display_name: 顶层显示名",
+		"version: 0.9",
+		"category: top-cat",
+		"changelog: 顶层日志",
+		"recommended: false",
+		"sort_order: 5",
+		"metadata:",
+		"  displayName: 院线导演",
+		"  display_name: 蛇形次选",
+		"  version: 1.0",
+		"  category: directing",
+		"  changelog: 首版发布说明",
+		"  recommended: true",
+		"  sortOrder: 88",
+		"  sort_order: 12",
+		"---",
+		"",
+		"# Body",
+	}, "\n")
+	fm, err := ParseOfficialSkillFrontmatter(mdMetaPriority)
+	require.NoError(t, err)
+	require.Equal(t, "film-director", fm.Name)
+	require.Equal(t, "电影导演总控技能", fm.Description)
+	require.Equal(t, "院线导演", fm.DisplayName)
+	require.Equal(t, "1.0", fm.Version)
+	require.Equal(t, "directing", fm.Category)
+	require.Equal(t, "首版发布说明", fm.Changelog)
+	require.NotNil(t, fm.Recommended)
+	require.True(t, *fm.Recommended)
+	require.NotNil(t, fm.SortOrder)
+	require.Equal(t, 88, *fm.SortOrder)
+
+	// 2. 顶层回退（无 metadata 对象）
+	mdTopLevel := strings.Join([]string{
+		"---",
+		"name: color-grade",
+		"description: 调色技能",
+		"display_name: 达芬奇调色",
+		"version: 2.3.1",
+		"category: post",
+		"changelog: 调色预设更新",
+		"recommended: false",
+		"sort_order: -10",
+		"---",
+		"",
+		"# Body",
+	}, "\n")
+	fmTop, err := ParseOfficialSkillFrontmatter(mdTopLevel)
+	require.NoError(t, err)
+	require.Equal(t, "达芬奇调色", fmTop.DisplayName)
+	require.Equal(t, "2.3.1", fmTop.Version)
+	require.Equal(t, "post", fmTop.Category)
+	require.Equal(t, "调色预设更新", fmTop.Changelog)
+	require.NotNil(t, fmTop.Recommended)
+	require.False(t, *fmTop.Recommended)
+	require.NotNil(t, fmTop.SortOrder)
+	require.Equal(t, -10, *fmTop.SortOrder)
+
+	// 3. 非法可选字段不阻断解析，超长可选字段安全裁剪
+	longCat := strings.Repeat("类", 80)
+	longVer := strings.Repeat("9", 80)
+	longDisplay := strings.Repeat("名", 300)
+	mdResilient := strings.Join([]string{
+		"---",
+		"name: resilient-skill",
+		"description: 容错校验技能",
+		"metadata:",
+		"  display_name: " + longDisplay,
+		"  category: " + longCat,
+		"  version: " + longVer,
+		"  recommended: \"true\"",
+		"  sort_order: 3.14",
+		"---",
+		"",
+		"# Body",
+	}, "\n")
+	fmRes, err := ParseOfficialSkillFrontmatter(mdResilient)
+	require.NoError(t, err)
+	require.Equal(t, 255, len([]rune(fmRes.DisplayName)))
+	require.Equal(t, 64, len([]rune(fmRes.Category)))
+	require.Equal(t, 64, len([]rune(fmRes.Version)))
+	require.Nil(t, fmRes.Recommended, "non-boolean recommended must be ignored")
+	require.Nil(t, fmRes.SortOrder, "non-integer sort_order must be ignored")
+}
+
+func TestOfficialSkillService_CreateAutoFallbackAndParseUpload(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemOfficialSkillRepo()
+	svc := NewOfficialSkillService(repo)
+
+	v1SkillMD := strings.Join([]string{
+		"---",
+		"name: auto-meta-skill",
+		"description: 自动提取元数据技能",
+		"metadata:",
+		"  displayName: 自动填表技能",
+		"  version: 1.5",
+		"  category: workflow",
+		"  changelog: 来自 frontmatter 的日志",
+		"  recommended: true",
+		"  sortOrder: 66",
+		"---",
+		"",
+		"# Auto Meta Skill",
+	}, "\n")
+	v1Zip := buildTestZipBytes(t, []testZipEntry{
+		{name: "auto-meta-skill/SKILL.md", data: []byte(v1SkillMD)},
+		{name: "auto-meta-skill/refs/notes.md", data: []byte("notes")},
+	})
+
+	// 1. 只读预解析：未存在时 ExistingID/ExistingVersion 为空，且绝不写库
+	preview1, err := svc.ParseUpload(ctx, ParseOfficialSkillUploadInput{
+		FileName:  "auto-meta-skill.zip",
+		FileBytes: v1Zip,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "auto-meta-skill", preview1.Slug)
+	require.Equal(t, "自动填表技能", preview1.DisplayName)
+	require.Equal(t, "自动提取元数据技能", preview1.Description)
+	require.Equal(t, "workflow", preview1.Category)
+	require.Equal(t, "1.5", preview1.Version)
+	require.Equal(t, "来自 frontmatter 的日志", preview1.Changelog)
+	require.True(t, preview1.Recommended)
+	require.Equal(t, 66, preview1.SortOrder)
+	require.Equal(t, 2, preview1.FileCount)
+	require.Len(t, preview1.Files, 2)
+	require.Nil(t, preview1.ExistingID)
+	require.Empty(t, preview1.ExistingVersion)
+
+	items, err := svc.ListAdmin(ctx, OfficialSkillAdminListFilter{})
+	require.NoError(t, err)
+	require.Empty(t, items, "ParseUpload must be strictly read-only")
+
+	// 2. Create 零手填表单字段：全自动回退 frontmatter 元数据
+	created, err := svc.Create(ctx, CreateOfficialSkillInput{
+		FileName:  "auto-meta-skill.zip",
+		FileBytes: v1Zip,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "auto-meta-skill", created.Slug)
+	require.Equal(t, "自动填表技能", created.DisplayName)
+	require.Equal(t, "自动提取元数据技能", created.Description)
+	require.Equal(t, "workflow", created.Category)
+	require.Equal(t, "1.5", created.Version)
+	require.Equal(t, "来自 frontmatter 的日志", created.Changelog)
+	require.True(t, created.Recommended)
+	require.Equal(t, 66, created.SortOrder)
+
+	// 3. 再次预解析同 slug 新版包：返回 ExistingID 与 ExistingVersion
+	v2SkillMD := strings.Join([]string{
+		"---",
+		"name: auto-meta-skill",
+		"description: 新版描述",
+		"version: 2.0.0",
+		"---",
+		"",
+		"# v2",
+	}, "\n")
+	preview2, err := svc.ParseUpload(ctx, ParseOfficialSkillUploadInput{
+		SkillMD: v2SkillMD,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, preview2.ExistingID)
+	require.Equal(t, created.ID, *preview2.ExistingID)
+	require.Equal(t, "1.5", preview2.ExistingVersion)
+	require.Equal(t, "2.0.0", preview2.Version)
+	require.Equal(t, "auto-meta-skill", preview2.DisplayName)
+
+	// 4. Create 显式传入表单值（含 false / 0）优先于 frontmatter
+	explicitRec := false
+	explicitSort := 0
+	overrideSkillMD := strings.Join([]string{
+		"---",
+		"name: explicit-override",
+		"description: frontmatter desc",
+		"display_name: frontmatter name",
+		"category: fm-cat",
+		"version: 3.0.0",
+		"changelog: fm log",
+		"recommended: true",
+		"sort_order: 99",
+		"---",
+		"",
+		"# Body",
+	}, "\n")
+	overridden, err := svc.Create(ctx, CreateOfficialSkillInput{
+		DisplayName: "显式名称",
+		Category:    "explicit-cat",
+		Version:     "3.1.0",
+		Changelog:   "显式日志",
+		Recommended: &explicitRec,
+		SortOrder:   &explicitSort,
+		SkillMD:     overrideSkillMD,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "显式名称", overridden.DisplayName)
+	require.Equal(t, "explicit-cat", overridden.Category)
+	require.Equal(t, "3.1.0", overridden.Version)
+	require.Equal(t, "显式日志", overridden.Changelog)
+	require.False(t, overridden.Recommended)
+	require.Equal(t, 0, overridden.SortOrder)
+}
