@@ -222,6 +222,7 @@ export default {
     auditLogs: 'Audit Logs',
     ossStorage: 'OSS Storage',
     clientReleases: 'Client Releases',
+    officialSkills: 'Official Skills',
   },
 
   // Auth

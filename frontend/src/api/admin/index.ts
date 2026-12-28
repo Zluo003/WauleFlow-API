@@ -40,6 +40,7 @@ import teamsAPI from './teams'
 import storageAPI from './storage'
 import clientReleasesAPI from './clientReleases'
 import mediaAccountsAPI from './mediaAccounts'
+import officialSkillsAPI from './officialSkills'
 import yingzoPricingAPI from './yingzoPricing'
 
 /**
@@ -83,6 +84,7 @@ export const adminAPI = {
   storage: storageAPI,
   clientReleases: clientReleasesAPI,
   mediaAccounts: mediaAccountsAPI,
+  officialSkills: officialSkillsAPI,
   yingzoPricing: yingzoPricingAPI
 }
 
@@ -124,6 +126,7 @@ export {
   storageAPI,
   clientReleasesAPI,
   mediaAccountsAPI,
+  officialSkillsAPI,
   yingzoPricingAPI
 }
 
@@ -199,6 +202,16 @@ export type {
   TestMediaAccountDraftRequest,
   TestMediaAccountResponse
 } from './mediaAccounts'
+export type {
+  OfficialSkillItem,
+  OfficialSkillFileEntry,
+  OfficialSkillDetail,
+  ListOfficialSkillsParams,
+  ListOfficialSkillsResponse,
+  CreateOfficialSkillPayload,
+  UpdateOfficialSkillPayload,
+  DownloadOfficialSkillResult
+} from './officialSkills'
 export type {
   YingzoTier,
   YingzoLLMPricingConfig,

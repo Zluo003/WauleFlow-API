@@ -563,6 +563,18 @@ const routes: RouteRecordRaw[] = [
       titleKey: 'nav.clientReleases'
     }
   },
+  {
+    path: '/admin/official-skills',
+    name: 'AdminOfficialSkills',
+    component: () => import('@/views/admin/OfficialSkillsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Official Skills',
+      titleKey: 'nav.officialSkills',
+      descriptionKey: 'admin.officialSkills.description'
+    }
+  },
 
   // ==================== 404 Not Found ====================
   {

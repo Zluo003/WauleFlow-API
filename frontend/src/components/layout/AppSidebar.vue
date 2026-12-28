@@ -440,6 +440,10 @@ const ClientReleaseIcon = {
     )
 }
 
+const OfficialSkillsIcon = {
+  render: () => h(Icon, { name: 'sparkles' })
+}
+
 const TeamManageIcon = {
   render: () =>
     h(
@@ -729,6 +733,7 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/usage', label: t('nav.usage'), icon: ChartIcon },
     { path: '/admin/storage/oss', label: t('nav.ossStorage'), icon: CloudStorageIcon },
     { path: '/admin/client-releases', label: t('nav.clientReleases'), icon: ClientReleaseIcon },
+    { path: '/admin/official-skills', label: t('nav.officialSkills'), icon: OfficialSkillsIcon },
     { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true }
   ]
 

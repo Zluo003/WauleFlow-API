@@ -10,6 +10,7 @@ import plugins from './plugins'
 import teams from './teams'
 import storage from './storage'
 import videoAccounts from './videoAccounts'
+import officialSkills from './officialSkills'
 
 export default {
   ...overview,
@@ -24,4 +25,5 @@ export default {
   ...teams,
   ...storage,
   ...videoAccounts,
+  ...officialSkills,
 }

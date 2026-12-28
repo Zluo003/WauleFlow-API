@@ -46,6 +46,7 @@ type AdminHandlers struct {
 	Team                   *admin.TeamHandler
 	OSSStorage             *admin.OSSStorageHandler
 	ClientRelease          *admin.ClientReleaseAdminHandler
+	OfficialSkill          *admin.OfficialSkillAdminHandler
 	MediaAccount           *admin.MediaAccountHandler
 	YingzoPricing          *admin.YingzoPricingHandler
 }
@@ -79,6 +80,7 @@ type Handlers struct {
 	MediaGateway     *MediaGatewayHandler
 	Collab           *CollabHandler
 	ClientRelease    *ClientReleasePublicHandler
+	OfficialSkill    *OfficialSkillPublicHandler
 }
 
 // BuildInfo contains build-time information

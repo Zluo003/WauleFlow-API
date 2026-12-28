@@ -1067,6 +1067,7 @@ var ProviderSet = wire.NewSet(
 	ProvideTeamService,
 	NewOSSStorageService,
 	NewClientReleaseService,
+	NewOfficialSkillService,
 	NewBalanceHoldService,
 	NewMediaAccountService,
 	ProvideYingzoPricingService,

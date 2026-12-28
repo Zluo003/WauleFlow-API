@@ -50,6 +50,7 @@ func ProvideAdminHandlers(
 	teamHandler *admin.TeamHandler,
 	ossStorageHandler *admin.OSSStorageHandler,
 	clientReleaseHandler *admin.ClientReleaseAdminHandler,
+	officialSkillHandler *admin.OfficialSkillAdminHandler,
 	mediaAccountHandler *admin.MediaAccountHandler,
 	yingzoPricingHandler *admin.YingzoPricingHandler,
 	yingzoPricingSvc *service.YingzoPricingService,
@@ -103,6 +104,7 @@ func ProvideAdminHandlers(
 		Team:                   teamHandler,
 		OSSStorage:             ossStorageHandler,
 		ClientRelease:          clientReleaseHandler,
+		OfficialSkill:          officialSkillHandler,
 		MediaAccount:           mediaAccountHandler,
 		YingzoPricing:          yingzoPricingHandler,
 	}
@@ -228,6 +230,7 @@ func ProvideHandlers(
 	mediaGatewayHandler *MediaGatewayHandler,
 	collabHandler *CollabHandler,
 	clientReleasePublicHandler *ClientReleasePublicHandler,
+	officialSkillPublicHandler *OfficialSkillPublicHandler,
 	teamService *service.TeamService,
 	apiKeyService *service.APIKeyService,
 	yingzoPricingSvc *service.YingzoPricingService,
@@ -271,6 +274,7 @@ func ProvideHandlers(
 		MediaGateway:     mediaGatewayHandler,
 		Collab:           collabHandler,
 		ClientRelease:    clientReleasePublicHandler,
+		OfficialSkill:    officialSkillPublicHandler,
 	}
 }
 
@@ -303,6 +307,7 @@ var ProviderSet = wire.NewSet(
 	NewMediaGatewayHandler,
 	NewCollabHandler,
 	NewClientReleasePublicHandler,
+	NewOfficialSkillPublicHandler,
 
 	// Admin handlers
 	admin.NewDashboardHandler,
@@ -343,6 +348,7 @@ var ProviderSet = wire.NewSet(
 	admin.NewTeamHandler,
 	admin.NewOSSStorageHandler,
 	admin.NewClientReleaseAdminHandler,
+	admin.NewOfficialSkillAdminHandler,
 	admin.NewMediaAccountHandler,
 	admin.NewYingzoPricingHandler,
 

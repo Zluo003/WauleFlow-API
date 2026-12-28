@@ -222,6 +222,7 @@ export default {
     auditLogs: '操作日志',
     ossStorage: 'OSS 加速存储',
     clientReleases: '客户端下载与升级',
+    officialSkills: '官方技能库',
   },
 
   // Auth

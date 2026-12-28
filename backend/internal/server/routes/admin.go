@@ -147,6 +147,26 @@ func RegisterAdminRoutes(
 
 		// 客户端下载与升级服务（独立 OSS Bucket）
 		registerAdminClientReleaseRoutes(admin, h, stepUpAuth)
+
+		// 官方技能库托管与热更新分发
+		registerAdminOfficialSkillRoutes(admin, h)
+	}
+}
+
+func registerAdminOfficialSkillRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	if h == nil || h.Admin == nil || h.Admin.OfficialSkill == nil {
+		return
+	}
+	os := admin.Group("/official-skills")
+	{
+		os.GET("", h.Admin.OfficialSkill.List)
+		os.POST("", h.Admin.OfficialSkill.Create)
+		os.GET("/:id", h.Admin.OfficialSkill.Get)
+		os.PUT("/:id", h.Admin.OfficialSkill.Update)
+		os.PATCH("/:id/enabled", h.Admin.OfficialSkill.SetEnabled)
+		os.DELETE("/:id", h.Admin.OfficialSkill.Delete)
+		os.GET("/:id/download", h.Admin.OfficialSkill.Download)
+		os.HEAD("/:id/download", h.Admin.OfficialSkill.Download)
 	}
 }
 

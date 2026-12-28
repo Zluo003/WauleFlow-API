@@ -117,6 +117,7 @@ var ProviderSet = wire.NewSet(
 	NewMediaTaskQueue,
 	NewCollabRepository,
 	NewCollabSignalBroker,
+	NewOfficialSkillRepository,
 	NewUserPlatformQuotaRepository,     // T14: user × platform quota
 	NewUserPlatformQuotaServiceAdapter, // T14: adapter → service.UserPlatformQuotaRepository
 
