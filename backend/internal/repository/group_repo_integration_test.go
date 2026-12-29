@@ -580,6 +580,16 @@ func (s *GroupRepoSuite) TestListWithFilters_Platform() {
 }
 
 func (s *GroupRepoSuite) TestListWithFilters_Status() {
+	baseGroups, _, err := s.repo.ListWithFilters(
+		s.ctx,
+		pagination.PaginationParams{Page: 1, PageSize: 100},
+		"",
+		service.StatusDisabled,
+		"",
+		nil,
+	)
+	s.Require().NoError(err, "ListWithFilters base")
+
 	s.Require().NoError(s.repo.Create(s.ctx, &service.Group{
 		Name:             "g1",
 		Platform:         service.PlatformAnthropic,
@@ -597,10 +607,17 @@ func (s *GroupRepoSuite) TestListWithFilters_Status() {
 		SubscriptionType: service.SubscriptionTypeStandard,
 	}))
 
-	groups, _, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, "", service.StatusDisabled, "", nil)
+	groups, _, err := s.repo.ListWithFilters(s.ctx, pagination.PaginationParams{Page: 1, PageSize: 100}, "", service.StatusDisabled, "", nil)
 	s.Require().NoError(err)
-	s.Require().Len(groups, 1)
-	s.Require().Equal(service.StatusDisabled, groups[0].Status)
+	s.Require().Len(groups, len(baseGroups)+1)
+	foundG2 := false
+	for _, g := range groups {
+		s.Require().Equal(service.StatusDisabled, g.Status)
+		if g.Name == "g2" {
+			foundG2 = true
+		}
+	}
+	s.Require().True(foundG2)
 }
 
 func (s *GroupRepoSuite) TestListWithFilters_IsExclusive() {
