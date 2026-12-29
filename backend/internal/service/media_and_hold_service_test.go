@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const balanceHoldExtendMinDelta = 5 * time.Minute
+
 type memBalanceHoldRepo struct {
 	mu           sync.Mutex
 	holds        map[string]*BalanceHoldRecord

@@ -965,17 +965,19 @@ func CalculateMidjourneyQuote(
 	}
 	estimated := QuantizeUsageBillingAmount(unitPrice * rateMultiplier)
 	rule := fmt.Sprintf("按次计费 · %s（¥%.2f/次）", tierLabel, estimated)
-	return &MediaQuoteResponse{
-			Currency:      spec.Currency,
-			EstimatedCost: estimated,
-			HoldAmount:    estimated,
-			PricingRule:   rule,
-		}, MediaTaskUsage{
-			BillingMode:  ImageBillingModePerRequest,
-			OutputImages: 1,
-			Tier1KCount:  tier1KCount,
-			Currency:     spec.Currency,
-		}
+	resp := &MediaQuoteResponse{
+		Currency:      spec.Currency,
+		EstimatedCost: estimated,
+		HoldAmount:    estimated,
+		PricingRule:   rule,
+	}
+	usage := MediaTaskUsage{
+		BillingMode:  ImageBillingModePerRequest,
+		OutputImages: 1,
+		Tier1KCount:  tier1KCount,
+		Currency:     spec.Currency,
+	}
+	return resp, usage
 }
 
 // AggregateActiveImageCatalogModels 根据活跃可调度图片账号列表，动态计算对外脱敏的 ImageModels、允许分辨率档位并集及渠道能力交并集。

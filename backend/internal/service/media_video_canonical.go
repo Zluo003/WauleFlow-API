@@ -786,7 +786,7 @@ func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 				return infraerrors.BadRequest("INVALID_RESOLUTION", fmt.Sprintf("resolution %q is not supported by model %s", res, spec.ID))
 			}
 		}
-		if len(spec.Ratios) > 0 && !(spec.FrameModeOmitsRatio && (hasFirst || hasLast)) {
+		if len(spec.Ratios) > 0 && (!spec.FrameModeOmitsRatio || (!hasFirst && !hasLast)) {
 			if ratio := strings.ToLower(strings.TrimSpace(firstNonEmpty(stringFromParams(req.Params, "ratio"), stringFromParams(req.Params, "aspect_ratio")))); ratio != "" {
 				allowed := videoStringsContainsIgnoreCase(spec.Ratios, ratio) ||
 					(ratio == "auto" && videoStringsContainsIgnoreCase(spec.Ratios, "adaptive"))

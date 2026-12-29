@@ -82,7 +82,9 @@ func TestDeepSeekProvider_TruncatesLongQueryAndCapsCount(t *testing.T) {
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(seenBody, &body))
 	require.Equal(t, float64(50), body["count"])
-	require.Equal(t, 128, len([]rune(body["query"].(string))))
+	query, ok := body["query"].(string)
+	require.True(t, ok)
+	require.Equal(t, 128, len([]rune(query)))
 }
 
 func TestDeepSeekProvider_SearchHTTPError(t *testing.T) {

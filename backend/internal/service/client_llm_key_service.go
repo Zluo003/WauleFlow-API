@@ -31,18 +31,18 @@ type cachedRechargeEntry struct {
 
 // ClientLLMAPIKeyItem 返回给客户端展示和复制的单个平台 API 密钥信息。
 type ClientLLMAPIKeyItem struct {
-	Platform           string     `json:"platform"`
-	Label              string     `json:"label"`
-	GroupID            int64      `json:"group_id"`
-	GroupName          string     `json:"group_name"`
-	Key                string     `json:"key"`
-	MaskedKey          string     `json:"masked_key"`
-	BaseURL            string     `json:"base_url"`
-	NativeBaseURL      string     `json:"native_base_url"`
-	BillingTier        string     `json:"billing_tier"`
-	AvailableModels    []string   `json:"available_models"`
-	CreatedAt          time.Time  `json:"created_at"`
-	LastUsedAt         *time.Time `json:"last_used_at,omitempty"`
+	Platform        string     `json:"platform"`
+	Label           string     `json:"label"`
+	GroupID         int64      `json:"group_id"`
+	GroupName       string     `json:"group_name"`
+	Key             string     `json:"key"`
+	MaskedKey       string     `json:"masked_key"`
+	BaseURL         string     `json:"base_url"`
+	NativeBaseURL   string     `json:"native_base_url"`
+	BillingTier     string     `json:"billing_tier"`
+	AvailableModels []string   `json:"available_models"`
+	CreatedAt       time.Time  `json:"created_at"`
+	LastUsedAt      *time.Time `json:"last_used_at,omitempty"`
 }
 
 // ClientLLMAPIKeysResult 返回给客户端的外部 LLM API 密钥聚合响应。

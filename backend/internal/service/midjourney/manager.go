@@ -27,14 +27,6 @@ func withClientOptions(opts clientOptions) ManagerOption {
 	}
 }
 
-func withTaskRetentionTTL(ttl time.Duration) ManagerOption {
-	return func(cfg *managerConfig) {
-		if ttl > 0 {
-			cfg.taskTTL = ttl
-		}
-	}
-}
-
 type managedTask struct {
 	mu       sync.RWMutex
 	snapshot BridgeTaskSnapshot

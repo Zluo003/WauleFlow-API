@@ -203,7 +203,11 @@ func TestOpenAIGatewayService_OAuthAdditionalToolsDeclarationID(t *testing.T) {
 					wantID := "at_00112233445546778899aabbccddeeff"
 					require.Equal(t, wantID, gjson.GetBytes(upstream.lastBody, "input.0.id").String())
 					require.Equal(t, "at_00112233-4455-4677-8899-aabbccddeeff", gjson.GetBytes(body, "input.0.id").String())
-					require.JSONEq(t, gjson.GetBytes(body, "input.0.tools").Raw, gjson.GetBytes(upstream.lastBody, "input.0.tools").Raw)
+					// 网关对 additional_tools/namespace 下的非 strict 兼容函数工具自动补全 strict:false，其余结构保持不变。
+					require.JSONEq(t, `[
+						{"type":"tool_search","execution":"client"},
+						{"type":"namespace","name":"multi_agent_v1","tools":[{"type":"function","name":"spawn_agent","parameters":{"type":"object"},"defer_loading":true,"strict":false}]}
+					]`, gjson.GetBytes(upstream.lastBody, "input.0.tools").Raw)
 					require.Equal(t, passthrough, gjson.GetBytes(upstream.lastBody, "input.1.id").Exists())
 					require.Equal(t, passthrough, gjson.GetBytes(upstream.lastBody, "input.2.id").Exists())
 					require.Equal(t, "sealed", gjson.GetBytes(upstream.lastBody, "input.2.encrypted_content").String())

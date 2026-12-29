@@ -1823,11 +1823,12 @@ func (s *MediaTaskService) CancelTask(ctx context.Context, userID int64, taskID 
 
 	if task.UpstreamTaskID != "" {
 		if task.MediaAccountID != nil && *task.MediaAccountID > 0 && s.mediaAccountSvc != nil {
-			if task.Modality == MediaModalityVideo {
+			switch task.Modality {
+			case MediaModalityVideo:
 				if _, creds, adapter, credErr := s.mediaAccountSvc.GetCredentialsByAccountID(ctx, *task.MediaAccountID); credErr == nil && adapter != nil {
 					_ = adapter.Cancel(ctx, creds, task.UpstreamTaskID)
 				}
-			} else if task.Modality == MediaModalityImage {
+			case MediaModalityImage:
 				if _, creds, adapter, credErr := s.mediaAccountSvc.GetImageCredentialsByAccountID(ctx, *task.MediaAccountID); credErr == nil && adapter != nil {
 					if cancelable, ok := adapter.(imageCancelableAdapter); ok {
 						_ = cancelable.Cancel(ctx, creds, task.UpstreamTaskID)

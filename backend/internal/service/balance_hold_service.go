@@ -17,8 +17,6 @@ const (
 
 	DefaultBalanceHoldTTL = 30 * time.Minute
 	VideoBalanceHoldTTL   = 2 * time.Hour
-
-	balanceHoldExtendMinDelta = 5 * time.Minute
 )
 
 var (

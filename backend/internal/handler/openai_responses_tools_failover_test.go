@@ -49,7 +49,9 @@ func TestResponsesSolToolsSwitchAccount(t *testing.T) {
 			require.Equal(t, []string{"https://upstream.example/v1/responses"}, urls)
 			require.Len(t, bodies, 1)
 			require.Equal(t, "gpt-6.1-sol", gjson.GetBytes(bodies[0], "model").String())
-			require.JSONEq(t, gjson.Get(body, "tools").Raw, gjson.GetBytes(bodies[0], "tools").Raw)
+			// OpenAI Responses API 默认把缺省 strict 的函数工具按 strict:true 校验，
+			// 网关对非 strict 兼容 schema 自动补全 strict:false 保护上游不报 400。
+			require.JSONEq(t, `[{"type":"function","name":"lookup","parameters":{"type":"object"},"strict":false}]`, gjson.GetBytes(bodies[0], "tools").Raw)
 			require.Equal(t, http.StatusOK, rec.Code)
 			require.Contains(t, rec.Body.String(), "function_call")
 			require.NotContains(t, rec.Body.String(), "response.failed")

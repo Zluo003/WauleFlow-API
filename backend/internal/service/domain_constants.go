@@ -243,32 +243,32 @@ const (
 	SettingKeyRegistrationEmailDomainQuotaEnabled = "registration_email_domain_quota_enabled"
 	SettingKeyRegistrationEmailBlacklist          = "registration_email_blacklist" // 注册邮箱精确黑名单（JSON 数组，按收件箱身份匹配；不进 SystemSettings，由专用接口读写）
 	// 客户端准入与设备级注册风控设置
-	SettingKeyClientAuthRequireForRegister            = "client_auth_require_for_register"             // 注册接口强制官方客户端动态签名（默认 true）
-	SettingKeyClientAuthRequireForLoginReset          = "client_auth_require_for_login_reset"          // 普通登录与忘记密码强制官方客户端签名（默认 false 过渡兼容存量旧客户端）
-	SettingKeyClientAuthMinVersion                    = "client_auth_min_version"                      // 最低允许客户端版本（空表示不限版本仅验签）
-	SettingKeyRegistrationDeviceDailyLimit            = "registration_device_daily_limit"              // 单设备 24 小时最大注册账号数（默认 4，0=不限）
-	SettingKeyRegistrationDeviceVerifyCodeDailyLimit  = "registration_device_verify_code_daily_limit"  // 单设备 24 小时最大注册验证码次数（默认 10，0=不限）
-	SettingKeyRegistrationDeviceFirstGrantOnly        = "registration_device_first_grant_only"         // 同设备仅首个注册账号发放注册赠金（默认 true）
-	SettingKeyRegistrationDeviceBlacklist             = "registration_device_blacklist"                // 注册设备黑名单（JSON 数组，64 位小写 hex 设备指纹）
-	SettingKeyPromoCodeEnabled                    = "promo_code_enabled"               // 是否启用优惠码功能
-	SettingKeyPasswordResetEnabled                = "password_reset_enabled"           // 是否启用忘记密码功能（需要先开启邮件验证）
-	SettingKeyFrontendURL                         = "frontend_url"                     // 前端基础URL，用于生成邮件中的重置密码链接
-	SettingKeyInvitationCodeEnabled               = "invitation_code_enabled"          // 是否启用邀请码注册
-	SettingKeyAffiliateEnabled                    = "affiliate_enabled"                // 邀请返利功能总开关
-	SettingKeyAffiliateRebateRate                 = "affiliate_rebate_rate"            // 邀请返利比例（百分比，0-100）
-	SettingKeyAffiliateRebateFreezeHours          = "affiliate_rebate_freeze_hours"    // 返利冻结期（小时，0=不冻结）
-	SettingKeyAffiliateRebateDurationDays         = "affiliate_rebate_duration_days"   // 返利有效期（天，0=永久）
-	SettingKeyAffiliateRebatePerInviteeCap        = "affiliate_rebate_per_invitee_cap" // 单人返利上限（0=无上限）
-	SettingKeyAffiliateAdminRechargeEnabled       = "affiliate_admin_recharge_enabled" // 管理员充值是否产生返利
-	SettingKeyRiskControlEnabled                  = "risk_control_enabled"             // 是否启用风控中心入口与审计链路
-	SettingKeyContentModerationConfig             = "content_moderation_config"        // 内容审计配置（JSON）
-	SettingKeyCyberSessionBlockEnabled            = "cyber_session_block_enabled"      // cyber 命中后会话级自动屏蔽总开关(默认关)
-	SettingKeyCyberPolicyUserAllowlist            = "cyber_policy_user_allowlist"      // Platform user IDs with log-only cyber handling
-	SettingKeyCyberSessionBlockTTLSeconds         = "cyber_session_block_ttl_seconds"  // 会话屏蔽 TTL 秒数(默认 3600)
-	SettingKeyLoginAgreementEnabled               = "login_agreement_enabled"          // 登录前是否要求同意条款
-	SettingKeyLoginAgreementMode                  = "login_agreement_mode"             // 条款确认展示模式：modal / checkbox
-	SettingKeyLoginAgreementUpdatedAt             = "login_agreement_updated_at"       // 条款更新日期（展示用）
-	SettingKeyLoginAgreementDocuments             = "login_agreement_documents"        // 条款文档列表（JSON，Markdown 内容）
+	SettingKeyClientAuthRequireForRegister           = "client_auth_require_for_register"            // 注册接口强制官方客户端动态签名（默认 true）
+	SettingKeyClientAuthRequireForLoginReset         = "client_auth_require_for_login_reset"         // 普通登录与忘记密码强制官方客户端签名（默认 false 过渡兼容存量旧客户端）
+	SettingKeyClientAuthMinVersion                   = "client_auth_min_version"                     // 最低允许客户端版本（空表示不限版本仅验签）
+	SettingKeyRegistrationDeviceDailyLimit           = "registration_device_daily_limit"             // 单设备 24 小时最大注册账号数（默认 4，0=不限）
+	SettingKeyRegistrationDeviceVerifyCodeDailyLimit = "registration_device_verify_code_daily_limit" // 单设备 24 小时最大注册验证码次数（默认 10，0=不限）
+	SettingKeyRegistrationDeviceFirstGrantOnly       = "registration_device_first_grant_only"        // 同设备仅首个注册账号发放注册赠金（默认 true）
+	SettingKeyRegistrationDeviceBlacklist            = "registration_device_blacklist"               // 注册设备黑名单（JSON 数组，64 位小写 hex 设备指纹）
+	SettingKeyPromoCodeEnabled                       = "promo_code_enabled"                          // 是否启用优惠码功能
+	SettingKeyPasswordResetEnabled                   = "password_reset_enabled"                      // 是否启用忘记密码功能（需要先开启邮件验证）
+	SettingKeyFrontendURL                            = "frontend_url"                                // 前端基础URL，用于生成邮件中的重置密码链接
+	SettingKeyInvitationCodeEnabled                  = "invitation_code_enabled"                     // 是否启用邀请码注册
+	SettingKeyAffiliateEnabled                       = "affiliate_enabled"                           // 邀请返利功能总开关
+	SettingKeyAffiliateRebateRate                    = "affiliate_rebate_rate"                       // 邀请返利比例（百分比，0-100）
+	SettingKeyAffiliateRebateFreezeHours             = "affiliate_rebate_freeze_hours"               // 返利冻结期（小时，0=不冻结）
+	SettingKeyAffiliateRebateDurationDays            = "affiliate_rebate_duration_days"              // 返利有效期（天，0=永久）
+	SettingKeyAffiliateRebatePerInviteeCap           = "affiliate_rebate_per_invitee_cap"            // 单人返利上限（0=无上限）
+	SettingKeyAffiliateAdminRechargeEnabled          = "affiliate_admin_recharge_enabled"            // 管理员充值是否产生返利
+	SettingKeyRiskControlEnabled                     = "risk_control_enabled"                        // 是否启用风控中心入口与审计链路
+	SettingKeyContentModerationConfig                = "content_moderation_config"                   // 内容审计配置（JSON）
+	SettingKeyCyberSessionBlockEnabled               = "cyber_session_block_enabled"                 // cyber 命中后会话级自动屏蔽总开关(默认关)
+	SettingKeyCyberPolicyUserAllowlist               = "cyber_policy_user_allowlist"                 // Platform user IDs with log-only cyber handling
+	SettingKeyCyberSessionBlockTTLSeconds            = "cyber_session_block_ttl_seconds"             // 会话屏蔽 TTL 秒数(默认 3600)
+	SettingKeyLoginAgreementEnabled                  = "login_agreement_enabled"                     // 登录前是否要求同意条款
+	SettingKeyLoginAgreementMode                     = "login_agreement_mode"                        // 条款确认展示模式：modal / checkbox
+	SettingKeyLoginAgreementUpdatedAt                = "login_agreement_updated_at"                  // 条款更新日期（展示用）
+	SettingKeyLoginAgreementDocuments                = "login_agreement_documents"                   // 条款文档列表（JSON，Markdown 内容）
 
 	// 邮件服务设置
 	SettingKeySMTPHost     = "smtp_host"      // SMTP服务器地址

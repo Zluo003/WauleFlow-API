@@ -418,7 +418,7 @@ func (p *openAIResponsesToolSchemaParser) parseObject(
 	strictCount := 0
 	nullStrictStart := -1
 	nullStrictEnd := -1
-	lastMemberValueEnd := -1
+	var lastMemberValueEnd int
 	droppedPatternPropertyKeys := 0
 	lostPatternProperty := false
 	var additionalPropertiesEdits []openAIResponsesToolSchemaEdit
@@ -585,7 +585,7 @@ func (p *openAIResponsesToolSchemaParser) parseObject(
 				context == openAIResponsesToolSchemaFunction) {
 			rawParams := p.body[parameterValueStart:parameterValueEnd]
 			if len(rawParams) > 0 && rawParams[0] == '{' && !isOpenAIResponsesStrictCompatibleParameters(rawParams) {
-				if strictCount == 0 && lastMemberValueEnd >= 0 {
+				if strictCount == 0 && lastMemberValueEnd > 0 {
 					if err := p.addEdit(lastMemberValueEnd, lastMemberValueEnd, `,"strict":false`); err != nil {
 						return err
 					}
