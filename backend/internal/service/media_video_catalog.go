@@ -180,7 +180,7 @@ var (
 		{
 			Type:           VideoAdapterMaiTokenKling,
 			Name:           "MaiToken Kling",
-			Description:    "MaiToken kling4.5官方分组协议（/v1/videos），原生支持 Kling 4.5 Preview 1080p 直出、4-45 秒长时长、首尾帧及 480p 样片→1080p 一键转正",
+			Description:    "MaiToken kling4.5官方分组协议（/v1/videos），原生支持 Kling 4.5 Preview 1080p 直出、4-45 秒长时长、首尾帧、多图参考（1-9 张）及 480p 样片→1080p 一键转正",
 			DefaultBaseURL: "https://api.mai-token.com",
 			DefaultModels: []string{
 				VideoModelKling45Preview,
@@ -556,7 +556,7 @@ var (
 			ID:                     VideoModelKling45Preview,
 			Label:                  "Kling 4.5 Preview",
 			Family:                 "kling",
-			Description:            "可灵 4.5 Preview 官方异步视频模型，原生 1080p 高清画质、4-45 秒长视频直出，支持文生、首帧/首尾帧过渡及 480p 样片预演→1080p 一键转正",
+			Description:            "可灵 4.5 Preview 官方异步视频模型，原生 1080p 高清画质、4-45 秒长视频直出，支持文生、首帧/首尾帧过渡、多图参考（1-9 张）及 480p 样片预演→1080p 一键转正",
 			BillingMode:            VideoBillingModePerSecond,
 			Currency:               "CNY",
 			MinDuration:            4,
@@ -567,9 +567,9 @@ var (
 			Ratios:                 klingVideoRatios,
 			SupportsRetake:         false,
 			SupportsAudio:          true,
-			SupportsReferenceOrder: false,
+			SupportsReferenceOrder: true,
 			SupportsDraftMode:      true,
-			MaxRefImages:           0,
+			MaxRefImages:           9,
 			MaxRefVideos:           0,
 			MaxRefAudios:           0,
 			PricePerSecond: map[string]float64{
@@ -796,21 +796,27 @@ func (spec BuiltinVideoModelSpec) BuildCatalogMediaModel(allowedResolutions []st
 
 	var mode []any
 	if spec.MaxRefImages == 0 && spec.MaxRefVideos == 0 && spec.MaxRefAudios == 0 {
-		// 仅支持文生、单首帧及首尾帧过渡（严禁多图/音视频全能参考，如 Kling 4.5 Preview）
+		// 仅支持文生、单首帧及首尾帧过渡（严禁多图/音视频全能参考，如 Kling 4.5 Preview 特价）
 		mode = []any{
 			"text",
 			"endFrameOptional",
 		}
 	} else {
+		refCaps := make([]string, 0, 3)
+		if spec.MaxRefImages > 0 {
+			refCaps = append(refCaps, fmt.Sprintf("imageReference:%d", spec.MaxRefImages))
+		}
+		if spec.MaxRefVideos > 0 {
+			refCaps = append(refCaps, fmt.Sprintf("videoReference:%d", spec.MaxRefVideos))
+		}
+		if spec.MaxRefAudios > 0 {
+			refCaps = append(refCaps, fmt.Sprintf("audioReference:%d", spec.MaxRefAudios))
+		}
 		mode = []any{
 			"text",
 			"singleImage",
 			"endFrameOptional",
-			[]string{
-				fmt.Sprintf("imageReference:%d", spec.MaxRefImages),
-				fmt.Sprintf("videoReference:%d", spec.MaxRefVideos),
-				fmt.Sprintf("audioReference:%d", spec.MaxRefAudios),
-			},
+			refCaps,
 		}
 	}
 

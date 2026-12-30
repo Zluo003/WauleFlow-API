@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
@@ -514,8 +515,16 @@ func normalizeTaskTypeValue(raw string) string {
 
 // TranslateRefPlaceholders 将提示词中的 {{ref N}} 按 reference_order 翻译为 @图K / @视频K / @音频K。
 func TranslateRefPlaceholders(prompt string, referenceOrder []any, imageCount, videoCount, audioCount int) string {
+	return TranslateRefPlaceholdersWithImagePrefix(prompt, referenceOrder, imageCount, videoCount, audioCount, "@图")
+}
+
+// TranslateRefPlaceholdersWithImagePrefix 将提示词中的 {{ref N}} 按 reference_order 翻译为指定图片前缀（如 "@图" 或 Kling 的 "@图片"）以及 @视频K / @音频K。
+func TranslateRefPlaceholdersWithImagePrefix(prompt string, referenceOrder []any, imageCount, videoCount, audioCount int, imagePrefix string) string {
 	if !strings.Contains(prompt, "{{") {
 		return prompt
+	}
+	if imagePrefix == "" {
+		imagePrefix = "@图"
 	}
 
 	type refEntry struct {
@@ -580,7 +589,7 @@ func TranslateRefPlaceholders(prompt string, referenceOrder []any, imageCount, v
 		labelNum := entry.index + 1
 		switch entry.kind {
 		case "image":
-			return fmt.Sprintf("@图%d", labelNum)
+			return fmt.Sprintf("%s%d", imagePrefix, labelNum)
 		case "video":
 			return fmt.Sprintf("@视频%d", labelNum)
 		case "audio":
@@ -769,6 +778,9 @@ func ValidateUnifiedVideoRequest(req CreateMediaTaskRequest, allowLoopbackForTes
 	}
 
 	if isBuiltin {
+		if spec.ID == VideoModelKling45Preview && utf8.RuneCountInString(strings.TrimSpace(req.Input.Prompt)) > klingMaxPromptRunes {
+			return infraerrors.BadRequest("PROMPT_TOO_LONG", fmt.Sprintf("model %s prompt must be at most %d characters", spec.ID, klingMaxPromptRunes))
+		}
 		if spec.SupportsDraftMode {
 			res := NormalizeVideoResolution(stringFromParams(req.Params, "resolution"), "")
 			if draftFlag {

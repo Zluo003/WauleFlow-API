@@ -101,7 +101,7 @@ export default {
       },
       maitoken_kling: {
         name: 'MaiToken Kling',
-        description: 'MaiToken kling4.5 official group protocol (/v1/videos) supporting Kling 4.5 Preview 1080p, 4-45s, first/last frames, and 480p draft to 1080p upgrade',
+        description: 'MaiToken kling4.5 official group protocol (/v1/videos) supporting Kling 4.5 Preview 1080p, 4-45s, first/last frames, multi-image reference (1-9 images), and 480p draft to 1080p upgrade',
       },
       nskeven: {
         name: 'NSKeven',

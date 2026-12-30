@@ -5,9 +5,11 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,7 +32,8 @@ func TestKling45Preview_CatalogAndAccountDefaults(t *testing.T) {
 	require.True(t, spec.SupportsDraftMode)
 	require.False(t, spec.SupportsRetake)
 	require.True(t, spec.SupportsAudio)
-	require.Equal(t, 0, spec.MaxRefImages)
+	require.True(t, spec.SupportsReferenceOrder)
+	require.Equal(t, 9, spec.MaxRefImages)
 	require.Equal(t, 0, spec.MaxRefVideos)
 	require.Equal(t, 0, spec.MaxRefAudios)
 
@@ -62,8 +65,9 @@ func TestKling45Preview_CatalogAndAccountDefaults(t *testing.T) {
 	cm := catalogModels[0]
 	require.Equal(t, VideoModelKling45Preview, cm.ID)
 	require.True(t, cm.SupportsDraftMode)
+	require.True(t, cm.SupportsReferenceOrder)
 	require.False(t, cm.SupportsRetake)
-	require.Equal(t, []any{"text", "endFrameOptional"}, cm.Mode)
+	require.Equal(t, []any{"text", "singleImage", "endFrameOptional", []string{"imageReference:9"}}, cm.Mode)
 	require.Len(t, cm.DurationResolutionMap, 1)
 	require.Equal(t, makeIntRange(4, 45), cm.DurationResolutionMap[0].Duration)
 	require.Equal(t, []string{"480p", "1080p"}, cm.DurationResolutionMap[0].Resolution)
@@ -102,7 +106,70 @@ func TestKling45Preview_ValidationRules(t *testing.T) {
 		Params:   map[string]any{"draft": true, "resolution": "1080p"},
 	}, true))
 
-	// 3. 拒绝 adaptive 画幅、越界时长、参考图/视频/音频、孤立尾帧
+	// 3. 允许 1-9 张参考图（正片 1080p 与样片 480p 均支持），但拒绝 >9 张、首尾帧混用、参考视频/音频、adaptive 画幅、越界时长、孤立尾帧及超长提示词
+	require.NoError(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+		Modality: MediaModalityVideo,
+		Model:    VideoModelKling45Preview,
+		Input: MediaTaskInput{
+			Prompt:          "{{ref 1}} 中的人物走进 {{ref 2}} 的房间",
+			InputObjectKeys: []string{"http://127.0.0.1/role.png", "http://127.0.0.1/room.png"},
+		},
+		Params: map[string]any{"resolution": "1080p", "ratio": "16:9", "duration": 8},
+	}, true))
+	require.NoError(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+		Modality: MediaModalityVideo,
+		Model:    VideoModelKling45Preview,
+		Input: MediaTaskInput{
+			Prompt:          "@图片1 走到 @图片2",
+			InputObjectKeys: []string{"http://127.0.0.1/1.png", "http://127.0.0.1/2.png"},
+		},
+		Params: map[string]any{"draft": true, "resolution": "480p", "duration": 6},
+	}, true))
+	nineImages := make([]string, 9)
+	for i := range nineImages {
+		nineImages[i] = fmt.Sprintf("http://127.0.0.1/ref-%d.png", i+1)
+	}
+	require.NoError(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+		Modality: MediaModalityVideo,
+		Model:    VideoModelKling45Preview,
+		Input:    MediaTaskInput{Prompt: "9 张参考图边界", InputObjectKeys: nineImages},
+		Params:   map[string]any{"resolution": "1080p"},
+	}, true))
+	tenImages := append(append([]string{}, nineImages...), "http://127.0.0.1/ref-10.png")
+	require.Error(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+		Modality: MediaModalityVideo,
+		Model:    VideoModelKling45Preview,
+		Input:    MediaTaskInput{Prompt: "10 张参考图超限", InputObjectKeys: tenImages},
+		Params:   map[string]any{"resolution": "1080p"},
+	}, true))
+	require.Error(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+		Modality: MediaModalityVideo,
+		Model:    VideoModelKling45Preview,
+		Input: MediaTaskInput{
+			Prompt:          "多图参考与首帧混用",
+			FirstFrameKey:   "http://127.0.0.1/first.png",
+			InputObjectKeys: []string{"http://127.0.0.1/ref.png"},
+		},
+		Params: map[string]any{"resolution": "1080p"},
+	}, true))
+	require.Error(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+		Modality: MediaModalityVideo,
+		Model:    VideoModelKling45Preview,
+		Input:    MediaTaskInput{Prompt: "参考视频不允许", VideosKeys: []string{"http://127.0.0.1/ref.mp4"}},
+		Params:   map[string]any{"resolution": "1080p"},
+	}, true))
+	require.Error(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+		Modality: MediaModalityVideo,
+		Model:    VideoModelKling45Preview,
+		Input:    MediaTaskInput{Prompt: "参考音频不允许", AudiosKeys: []string{"http://127.0.0.1/ref.mp3"}},
+		Params:   map[string]any{"resolution": "1080p"},
+	}, true))
+	require.Error(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
+		Modality: MediaModalityVideo,
+		Model:    VideoModelKling45Preview,
+		Input:    MediaTaskInput{Prompt: strings.Repeat("a", 22001)},
+		Params:   map[string]any{"resolution": "1080p"},
+	}, true))
 	require.Error(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
 		Modality: MediaModalityVideo,
 		Model:    VideoModelKling45Preview,
@@ -118,13 +185,14 @@ func TestKling45Preview_ValidationRules(t *testing.T) {
 	require.Error(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
 		Modality: MediaModalityVideo,
 		Model:    VideoModelKling45Preview,
-		Input:    MediaTaskInput{Prompt: "sunset", InputObjectKeys: []string{"http://127.0.0.1/ref.png"}},
+		Input:    MediaTaskInput{Prompt: "sunset", LastFrameKey: "http://127.0.0.1/last.png"},
 		Params:   map[string]any{"resolution": "1080p"},
 	}, true))
+	// 确认特价版 kling-4.5-preview-eco 仍严禁多图参考
 	require.Error(t, ValidateUnifiedVideoRequest(CreateMediaTaskRequest{
 		Modality: MediaModalityVideo,
-		Model:    VideoModelKling45Preview,
-		Input:    MediaTaskInput{Prompt: "sunset", LastFrameKey: "http://127.0.0.1/last.png"},
+		Model:    VideoModelKling45PreviewEco,
+		Input:    MediaTaskInput{Prompt: "eco must reject ref image", InputObjectKeys: []string{"http://127.0.0.1/ref.png"}},
 		Params:   map[string]any{"resolution": "1080p"},
 	}, true))
 
@@ -486,4 +554,212 @@ func TestKling45Preview_Draft480p_ThenUpgradeTo1080p_LockedSameAccountAndSingleU
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "DRAFT_TASK_ALREADY_UPGRADED")
+}
+
+func TestKling45Preview_MultiImageReference_1080pAndDraft480p(t *testing.T) {
+	var capturedBodies []map[string]any
+	var mu sync.Mutex
+
+	klingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/videos":
+			raw, _ := io.ReadAll(r.Body)
+			var body map[string]any
+			_ = json.Unmarshal(raw, &body)
+			mu.Lock()
+			capturedBodies = append(capturedBodies, body)
+			idx := len(capturedBodies)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"id":"task_kling_ref_%d","status":"queued"}`, idx)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/videos/task_kling_ref_"):
+			isDraft := strings.HasSuffix(r.URL.Path, "_2")
+			res := "1080p"
+			if isDraft {
+				res = "480p"
+			}
+			resp := map[string]any{
+				"id":         strings.TrimPrefix(r.URL.Path, "/v1/videos/"),
+				"status":     "completed",
+				"progress":   100,
+				"resolution": res,
+				"ratio":      "16:9",
+				"seconds":    "8",
+				"video_url":  "http://127.0.0.1/kling-ref.mp4",
+				"usage": map[string]any{
+					"output_video_duration": 8,
+					"billing_seconds":       8,
+				},
+			}
+			if isDraft {
+				resp["draft"] = true
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer klingSrv.Close()
+
+	holdRepo := newMemBalanceHoldRepo()
+	holdSvc := NewBalanceHoldService(holdRepo, nil, nil)
+	taskRepo := newMemMediaTaskRepo()
+	accRepo := newMemMediaAccountRepo(taskRepo)
+	accSvc := NewMediaAccountService(accRepo, stubEncryptor{})
+	accSvc.SetHTTPClient(klingSrv.Client())
+
+	_, err := accSvc.Create(context.Background(), CreateMediaAccountInput{
+		Name:              "Kling-Ref-Main",
+		Modality:          MediaModalityVideo,
+		AdapterType:       VideoAdapterMaiTokenKling,
+		BaseURL:           klingSrv.URL,
+		APIKey:            "sk-kling-ref",
+		OutputStorageRule: MediaOutputStorageRuleForwardURL,
+	})
+	require.NoError(t, err)
+
+	svc := NewMediaTaskService(taskRepo, nil, nil, holdSvc, nil, NewMediaProviderRegistry(), nil)
+	svc.SetMediaAccountService(accSvc)
+	svc.SetHTTPClient(klingSrv.Client())
+	svc.SetAllowLoopbackURLsForTest(true)
+
+	// 1. 1080p 正片多图参考：{{ref 1}}/{{ref 2}} 按 reference_order 翻译为 @图片2 / @图片1，content[] 按传入顺序带 role="reference_image"
+	task1, err := svc.CreateTask(context.Background(), 1, nil, BillingLedgerContext{Scope: BillingLedgerScopePersonal}, "idem-kling-ref-1080", CreateMediaTaskRequest{
+		Modality: MediaModalityVideo,
+		Model:    VideoModelKling45Preview,
+		Input: MediaTaskInput{
+			Prompt:          "{{ref 1}} 中的人物走进 {{ref 2}} 的房间，镜头平稳跟随",
+			InputObjectKeys: []string{"http://127.0.0.1/room.png", "http://127.0.0.1/role.png"},
+			ReferenceOrder: []any{
+				map[string]any{"type": "image", "index": 1},
+				map[string]any{"type": "image", "index": 0},
+			},
+		},
+		Params: map[string]any{
+			"resolution": "1080p",
+			"ratio":      "16:9",
+			"duration":   8,
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), task1.TaskID))
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), task1.TaskID))
+
+	done1, err := svc.GetTask(context.Background(), 1, task1.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, MediaTaskStatusSucceeded, done1.Status)
+	// 多图参考不额外加价：8 秒 * 1.20 = 9.60 CNY
+	require.InDelta(t, 9.60, done1.ActualCost, 1e-6)
+
+	// 2. 480p 样片多图参考（直接写 @图片1/@图片2 应原样保留）
+	task2, err := svc.CreateTask(context.Background(), 1, nil, BillingLedgerContext{Scope: BillingLedgerScopePersonal}, "idem-kling-ref-draft-480", CreateMediaTaskRequest{
+		Modality: MediaModalityVideo,
+		Model:    VideoModelKling45Preview,
+		Input: MediaTaskInput{
+			Prompt:          "@图片1 与 @图片2 同框展示，缓慢环绕镜头",
+			InputObjectKeys: []string{"http://127.0.0.1/a.png", "http://127.0.0.1/b.png"},
+		},
+		Params: map[string]any{
+			"draft":      true,
+			"resolution": "480p",
+			"ratio":      "16:9",
+			"duration":   8,
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), task2.TaskID))
+	require.NoError(t, svc.ProcessTaskOnce(context.Background(), task2.TaskID))
+
+	done2, err := svc.GetTask(context.Background(), 1, task2.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, MediaTaskStatusSucceeded, done2.Status)
+	require.InDelta(t, 3.20, done2.ActualCost, 1e-6)
+	draftView := ToPublicVideoTaskView(done2)
+	require.NotNil(t, draftView.Draft)
+	require.True(t, draftView.Draft.IsDraft)
+	require.True(t, draftView.Draft.CanUpgrade)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, capturedBodies, 2)
+
+	b0 := capturedBodies[0]
+	require.Equal(t, "1080p", b0["resolution"])
+	require.Nil(t, b0["draft"])
+	c0, ok := b0["content"].([]any)
+	require.True(t, ok)
+	require.Len(t, c0, 3)
+	require.Equal(t, "@图片2 中的人物走进 @图片1 的房间，镜头平稳跟随", c0[0].(map[string]any)["text"])
+	require.Equal(t, "reference_image", c0[1].(map[string]any)["role"])
+	require.Equal(t, "http://127.0.0.1/room.png", c0[1].(map[string]any)["image_url"].(map[string]any)["url"])
+	require.Equal(t, "reference_image", c0[2].(map[string]any)["role"])
+	require.Equal(t, "http://127.0.0.1/role.png", c0[2].(map[string]any)["image_url"].(map[string]any)["url"])
+
+	b1 := capturedBodies[1]
+	require.Equal(t, true, b1["draft"])
+	require.Equal(t, "480p", b1["resolution"])
+	c1, ok := b1["content"].([]any)
+	require.True(t, ok)
+	require.Len(t, c1, 3)
+	require.Equal(t, "@图片1 与 @图片2 同框展示，缓慢环绕镜头", c1[0].(map[string]any)["text"])
+	require.Equal(t, "reference_image", c1[1].(map[string]any)["role"])
+	require.Equal(t, "reference_image", c1[2].(map[string]any)["role"])
+
+	// 3. 适配器直接防线：>9 张、asset://、与首尾帧混用、音视频参考、转正混传图片均返回 400
+	adapter := NewMaiTokenKlingVideoAdapter(klingSrv.Client())
+	creds := VideoAccountCredentials{BaseURL: klingSrv.URL, APIKey: "sk-kling-ref"}
+	tenURLs := make([]string, 10)
+	for i := range tenURLs {
+		tenURLs[i] = fmt.Sprintf("https://cdn.example.com/%d.png", i+1)
+	}
+	badCases := []struct {
+		name              string
+		spec              *UnifiedVideoJobSpec
+		expectUpstream400 bool
+		expectErrContains string
+	}{
+		{
+			name:              "more_than_9_ref_images",
+			spec:              &UnifiedVideoJobSpec{Prompt: "x", Resolution: "1080p", Duration: 5, ImageURLs: tenURLs},
+			expectUpstream400: true,
+		},
+		{
+			name:              "asset_uri_in_ref_images",
+			spec:              &UnifiedVideoJobSpec{Prompt: "x", Resolution: "1080p", Duration: 5, ImageURLs: []string{"asset://ast-1"}},
+			expectErrContains: "asset://",
+		},
+		{
+			name:              "mix_ref_and_first_frame",
+			spec:              &UnifiedVideoJobSpec{Prompt: "x", Resolution: "1080p", Duration: 5, FirstFrameURL: "https://cdn.example.com/first.png", ImageURLs: []string{"https://cdn.example.com/ref.png"}},
+			expectUpstream400: true,
+		},
+		{
+			name:              "ref_video_forbidden",
+			spec:              &UnifiedVideoJobSpec{Prompt: "x", Resolution: "1080p", Duration: 5, VideoURLs: []string{"https://cdn.example.com/ref.mp4"}},
+			expectUpstream400: true,
+		},
+		{
+			name:              "ref_audio_forbidden",
+			spec:              &UnifiedVideoJobSpec{Prompt: "x", Resolution: "1080p", Duration: 5, AudioURLs: []string{"https://cdn.example.com/ref.mp3"}},
+			expectUpstream400: true,
+		},
+		{
+			name:              "draft_upgrade_with_ref_images",
+			spec:              &UnifiedVideoJobSpec{DraftTaskID: "task_draft_1", Resolution: "1080p", ImageURLs: []string{"https://cdn.example.com/ref.png"}},
+			expectUpstream400: true,
+		},
+	}
+	for _, tc := range badCases {
+		_, submitErr := adapter.Submit(context.Background(), creds, tc.spec)
+		require.Error(t, submitErr, "case %s should fail", tc.name)
+		if tc.expectUpstream400 {
+			var upErr *UpstreamVideoError
+			require.ErrorAs(t, submitErr, &upErr, "case %s should return UpstreamVideoError", tc.name)
+			require.Equal(t, http.StatusBadRequest, upErr.HTTPStatus, "case %s should be 400", tc.name)
+		}
+		if tc.expectErrContains != "" {
+			require.Contains(t, submitErr.Error(), tc.expectErrContains, "case %s error mismatch", tc.name)
+		}
+	}
 }

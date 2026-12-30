@@ -101,7 +101,7 @@ export default {
       },
       maitoken_kling: {
         name: 'MaiToken Kling',
-        description: 'MaiToken kling4.5官方分组协议（/v1/videos），原生支持 Kling 4.5 Preview 1080p 直出、4-45 秒长时长、首尾帧及 480p 样片→1080p 一键转正',
+        description: 'MaiToken kling4.5官方分组协议（/v1/videos），原生支持 Kling 4.5 Preview 1080p 直出、4-45 秒长时长、首尾帧、多图参考（1-9 张）及 480p 样片→1080p 一键转正',
       },
       nskeven: {
         name: 'NSKeven',

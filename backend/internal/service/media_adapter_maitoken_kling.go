@@ -9,12 +9,17 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
-const klingDraftUpgradeTTL = 7 * 24 * time.Hour
+const (
+	klingDraftUpgradeTTL = 7 * 24 * time.Hour
+	klingMaxRefImages    = 9
+	klingMaxPromptRunes  = 22000
+)
 
 // MaiTokenKlingVideoAdapter 适配 MaiToken kling4.5官方 分组视频生成协议（/v1/videos），
-// 原生支持 Kling 4.5 Preview（kling-4.5-preview）1080p 直出、4-45 秒长时长、首帧/首尾帧过渡及 480p 样片→1080p 转正工作流。
+// 原生支持 Kling 4.5 Preview（kling-4.5-preview）1080p 直出、4-45 秒长时长、首帧/首尾帧过渡、多图参考（1-9 张 reference_image）及 480p 样片→1080p 转正工作流。
 type MaiTokenKlingVideoAdapter struct {
 	httpClient *http.Client
 }
@@ -58,7 +63,15 @@ func (a *MaiTokenKlingVideoAdapter) Submit(ctx context.Context, creds VideoAccou
 
 	var body map[string]any
 	if draftTaskID := strings.TrimSpace(spec.DraftTaskID); draftTaskID != "" {
-		// 样片转正模式：严格只允许 1080p，禁止混传 draft/content/ratio/duration/generate_audio
+		// 样片转正模式：严格只允许 1080p，禁止混传 draft/content/ratio/duration/generate_audio/媒体素材
+		if spec.FirstFrameURL != "" || spec.LastFrameURL != "" || len(spec.ImageURLs) > 0 || len(spec.VideoURLs) > 0 || len(spec.AudioURLs) > 0 {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_DRAFT_UPGRADE_PARAMS",
+				Message:        "kling-4.5-preview draft upgrade must not include first_frame, last_frame, or reference media",
+				ShouldFailover: false,
+			}
+		}
 		res := NormalizeVideoResolution(spec.Resolution, "1080p")
 		if res != "1080p" {
 			return nil, &UpstreamVideoError{
@@ -80,14 +93,34 @@ func (a *MaiTokenKlingVideoAdapter) Submit(ctx context.Context, creds VideoAccou
 			body["watermark"] = *spec.Watermark
 		}
 	} else {
-		if err := assertNoAssetURIs(spec.FirstFrameURL, spec.LastFrameURL); err != nil {
+		imageURLs := compactNonEmptyStrings(spec.ImageURLs)
+		assetURLs := make([]string, 0, 2+len(imageURLs))
+		assetURLs = append(assetURLs, spec.FirstFrameURL, spec.LastFrameURL)
+		assetURLs = append(assetURLs, imageURLs...)
+		if err := assertNoAssetURIs(assetURLs...); err != nil {
 			return nil, err
 		}
-		if len(spec.ImageURLs) > 0 || len(spec.VideoURLs) > 0 || len(spec.AudioURLs) > 0 {
+		if len(spec.VideoURLs) > 0 || len(spec.AudioURLs) > 0 {
 			return nil, &UpstreamVideoError{
 				HTTPStatus:     http.StatusBadRequest,
 				Code:           "KLING_UNSUPPORTED_REFERENCES",
-				Message:        "kling-4.5-preview only supports first_frame and last_frame images, not reference images, videos, or audios",
+				Message:        "kling-4.5-preview supports first_frame/last_frame or up to 9 reference images, not reference videos or audios",
+				ShouldFailover: false,
+			}
+		}
+		if len(imageURLs) > klingMaxRefImages {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "TOO_MANY_REFERENCE_IMAGES",
+				Message:        fmt.Sprintf("kling-4.5-preview supports at most %d reference images", klingMaxRefImages),
+				ShouldFailover: false,
+			}
+		}
+		if len(imageURLs) > 0 && (spec.FirstFrameURL != "" || spec.LastFrameURL != "") {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "CONFLICTING_FRAME_AND_REFERENCES",
+				Message:        "kling-4.5-preview cannot mix reference images with first_frame or last_frame",
 				ShouldFailover: false,
 			}
 		}
@@ -152,13 +185,37 @@ func (a *MaiTokenKlingVideoAdapter) Submit(ctx context.Context, creds VideoAccou
 			}
 		}
 
-		content := make([]map[string]any, 0, 3)
-		if text := strings.TrimSpace(spec.Prompt); text != "" {
-			content = append(content, map[string]any{
-				"type": "text",
-				"text": text,
-			})
+		// Kling 多图参考在提示词中要求以 @图片1 / @图片2 指代传入的 reference_image
+		promptText := strings.TrimSpace(TranslateRefPlaceholdersWithImagePrefix(
+			spec.Prompt,
+			spec.ReferenceOrder,
+			len(imageURLs),
+			0,
+			0,
+			"@图片",
+		))
+		if promptText == "" {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "PROMPT_REQUIRED",
+				Message:        "kling-4.5-preview requires a non-empty text prompt",
+				ShouldFailover: false,
+			}
 		}
+		if utf8.RuneCountInString(promptText) > klingMaxPromptRunes {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "PROMPT_TOO_LONG",
+				Message:        fmt.Sprintf("kling-4.5-preview prompt must be at most %d characters", klingMaxPromptRunes),
+				ShouldFailover: false,
+			}
+		}
+
+		content := make([]map[string]any, 0, 1+2+len(imageURLs))
+		content = append(content, map[string]any{
+			"type": "text",
+			"text": promptText,
+		})
 		if spec.FirstFrameURL != "" {
 			content = append(content, map[string]any{
 				"type":      "image_url",
@@ -171,6 +228,13 @@ func (a *MaiTokenKlingVideoAdapter) Submit(ctx context.Context, creds VideoAccou
 				"type":      "image_url",
 				"role":      "last_frame",
 				"image_url": map[string]any{"url": spec.LastFrameURL},
+			})
+		}
+		for _, imgURL := range imageURLs {
+			content = append(content, map[string]any{
+				"type":      "image_url",
+				"role":      "reference_image",
+				"image_url": map[string]any{"url": imgURL},
 			})
 		}
 
