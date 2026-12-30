@@ -127,9 +127,31 @@ function buildPricingResponse(): YingzoAdminPricingResponse {
         images: {},
         videos: {
           'kling-4.5-preview-eco': {
+            billing_mode: 'per_second',
             resolution_prices: {
               '480p': { without_video_ref: 0.25, with_video_ref: 0.25 },
               '1080p': { without_video_ref: 0.75, with_video_ref: 0.75 }
+            }
+          },
+          'happywan-eco': {
+            billing_mode: 'per_second',
+            resolution_prices: {
+              '480p': { without_video_ref: 0.15, with_video_ref: 0.15 },
+              '720p': { without_video_ref: 0.3, with_video_ref: 0.3 },
+              '1080p': { without_video_ref: 0.5, with_video_ref: 0.5 }
+            }
+          },
+          'magi-2.5-eco': {
+            billing_mode: 'per_second',
+            resolution_prices: {
+              '1080p': { without_video_ref: 0.6, with_video_ref: 0.6 }
+            }
+          },
+          happywan: {
+            resolution_prices: {
+              '480p': { without_video_ref: 0.3, with_video_ref: 0.3 },
+              '720p': { without_video_ref: 0.6, with_video_ref: 0.6 },
+              '1080p': { without_video_ref: 1.0, with_video_ref: 1.0 }
             }
           }
         },
@@ -166,7 +188,25 @@ function buildPricingResponse(): YingzoAdminPricingResponse {
         id: 'kling-4.5-preview-eco',
         label: 'Kling 4.5 Preview 特价',
         resolutions: ['480p', '1080p'],
-        output_duration_only_billing: true
+        output_duration_only_billing: true,
+        supports_per_request_billing: true
+      },
+      {
+        id: 'happywan-eco',
+        label: 'HappyWan 特价',
+        resolutions: ['480p', '720p', '1080p'],
+        supports_per_request_billing: true
+      },
+      {
+        id: 'magi-2.5-eco',
+        label: 'Magi-2.5 特价',
+        resolutions: ['1080p'],
+        supports_per_request_billing: true
+      },
+      {
+        id: 'happywan',
+        label: 'HappyWan',
+        resolutions: ['480p', '720p', '1080p']
       }
     ],
     audio_models: [],
@@ -255,17 +295,21 @@ describe('NSKeven video adapter & Kling 4.5 Preview Eco admin frontend integrati
     document.body.classList.remove('modal-open')
   })
 
-  it('registers nskeven adapter and kling-4.5-preview-eco model metadata in fallback video catalog', () => {
+  it('registers nskeven adapter and eco video model metadata (kling-4.5-preview-eco, happywan-eco & magi-2.5-eco) in fallback video catalog', () => {
     const adapter = DEFAULT_MEDIA_ADAPTERS.find((a) => a.type === 'nskeven')
     expect(adapter).toBeTruthy()
     expect(adapter?.default_base_url).toBe('https://newapi.nskeven.uk')
-    expect(adapter?.default_models).toEqual(['kling-4.5-preview-eco'])
-    expect(adapter?.recommended_models).toEqual(['kling-4.5-preview-eco'])
+    expect(adapter?.default_models).toEqual(['kling-4.5-preview-eco', 'happywan-eco', 'magi-2.5-eco'])
+    expect(adapter?.recommended_models).toEqual(['kling-4.5-preview-eco', 'happywan-eco', 'magi-2.5-eco'])
     expect(adapter?.default_upstream_models).toEqual({
-      'kling-4.5-preview-eco': 'kling-4.5-preview'
+      'kling-4.5-preview-eco': 'kling-4.5-preview',
+      'happywan-eco': 'happywan-nn',
+      'magi-2.5-eco': 'magi-2.5'
     })
     expect(adapter?.default_model_resolutions).toEqual({
-      'kling-4.5-preview-eco': ['480p', '1080p']
+      'kling-4.5-preview-eco': ['480p', '1080p'],
+      'happywan-eco': ['480p', '720p', '1080p'],
+      'magi-2.5-eco': ['1080p']
     })
 
     const model = DEFAULT_VIDEO_MODELS.find((m) => m.id === 'kling-4.5-preview-eco')
@@ -280,6 +324,32 @@ describe('NSKeven video adapter & Kling 4.5 Preview Eco admin frontend integrati
     expect(model?.supports_retake).toBe(false)
     expect(model?.supports_draft_mode).toBe(false)
     expect(model?.supported_adapters).toEqual(['nskeven'])
+
+    const happyWanEco = DEFAULT_VIDEO_MODELS.find((m) => m.id === 'happywan-eco')
+    expect(happyWanEco).toBeTruthy()
+    expect(happyWanEco?.label).toBe('HappyWan 特价')
+    expect(happyWanEco?.family).toBe('happywan')
+    expect(happyWanEco?.min_duration).toBe(4)
+    expect(happyWanEco?.max_duration).toBe(45)
+    expect(happyWanEco?.resolutions).toEqual(['480p', '720p', '1080p'])
+    expect(happyWanEco?.ratios).toEqual(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'])
+    expect(happyWanEco?.supports_audio).toBe(true)
+    expect(happyWanEco?.supports_retake).toBe(true)
+    expect(happyWanEco?.supports_draft_mode).toBe(false)
+    expect(happyWanEco?.supported_adapters).toEqual(['nskeven'])
+
+    const magi25Eco = DEFAULT_VIDEO_MODELS.find((m) => m.id === 'magi-2.5-eco')
+    expect(magi25Eco).toBeTruthy()
+    expect(magi25Eco?.label).toBe('Magi-2.5 特价')
+    expect(magi25Eco?.family).toBe('magi')
+    expect(magi25Eco?.min_duration).toBe(4)
+    expect(magi25Eco?.max_duration).toBe(30)
+    expect(magi25Eco?.resolutions).toEqual(['1080p'])
+    expect(magi25Eco?.ratios).toEqual(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'])
+    expect(magi25Eco?.supports_audio).toBe(true)
+    expect(magi25Eco?.supports_retake).toBe(true)
+    expect(magi25Eco?.supports_draft_mode).toBe(false)
+    expect(magi25Eco?.supported_adapters).toEqual(['nskeven'])
   })
 
   it.each(['zh', 'en'] as const)(
@@ -323,7 +393,11 @@ describe('NSKeven video adapter & Kling 4.5 Preview Eco admin frontend integrati
         const baseUrlInput = dialog.querySelector('input[type="url"]') as HTMLInputElement
         expect(baseUrlInput.value).toBe('https://newapi.nskeven.uk')
         expect(dialog.textContent).toContain('Kling 4.5 Preview 特价')
+        expect(dialog.textContent).toContain('HappyWan 特价')
+        expect(dialog.textContent).toContain('Magi-2.5 特价')
         expect(dialog.textContent).toContain('kling-4.5-preview-1080p')
+        expect(dialog.textContent).toContain('happywan-nn')
+        expect(dialog.textContent).toContain('magi-2.5')
         expect(dialog.textContent).toContain(
           locale === 'zh' ? '不支持 480p 样片转 1080p 正片' : '480p-to-1080p draft upgrade is not supported'
         )
@@ -348,13 +422,25 @@ describe('NSKeven video adapter & Kling 4.5 Preview Eco admin frontend integrati
             adapter_type: 'nskeven',
             base_url: 'https://newapi.nskeven.uk',
             api_key: 'sk-nskeven-secret',
-            supported_models: [
+            supported_models: expect.arrayContaining([
               expect.objectContaining({
                 logical_model: 'kling-4.5-preview-eco',
                 allowed_resolutions: ['480p', '1080p'],
                 enabled: true
+              }),
+              expect.objectContaining({
+                logical_model: 'happywan-eco',
+                upstream_model: 'happywan-nn',
+                allowed_resolutions: ['480p', '720p', '1080p'],
+                enabled: true
+              }),
+              expect.objectContaining({
+                logical_model: 'magi-2.5-eco',
+                upstream_model: 'magi-2.5',
+                allowed_resolutions: ['1080p'],
+                enabled: true
               })
-            ]
+            ])
           })
         )
         expect(showSuccessMock).toHaveBeenCalledTimes(1)
@@ -370,7 +456,7 @@ describe('NSKeven video adapter & Kling 4.5 Preview Eco admin frontend integrati
     }
   )
 
-  it('displays and saves kling-4.5-preview-eco 480p and 1080p prices across tiers in YingzoPricingView', async () => {
+  it('displays and saves eco video models (kling-4.5-preview-eco & happywan-eco) with per-request billing toggle across tiers', async () => {
     const i18n = createRealI18n('zh')
     const wrapper = mount(YingzoPricingView, {
       global: {
@@ -389,23 +475,59 @@ describe('NSKeven video adapter & Kling 4.5 Preview Eco admin frontend integrati
     await flushPromises()
 
     expect(wrapper.text()).toContain('Kling 4.5 Preview 特价')
-    expect(wrapper.text()).toContain('kling-4.5-preview-eco')
-    expect(wrapper.text()).toContain('支持分辨率：480p / 1080p')
+    expect(wrapper.text()).toContain('HappyWan 特价')
+    expect(wrapper.text()).toContain('Magi-2.5 特价')
+    expect(wrapper.text()).toContain('happywan-eco')
+    expect(wrapper.text()).toContain('magi-2.5-eco')
 
-    const rows = wrapper.findAll('tbody tr')
-    const row480 = rows.find((tr) => tr.find('td').text().trim() === '480p')!
-    const row1080 = rows.find((tr) => tr.find('td').text().trim() === '1080p')!
+    const cards = wrapper.findAll('.card').filter((c) => c.find('table').exists())
+    const klingCard = cards.find((c) => c.text().includes('kling-4.5-preview-eco'))!
+    const happyWanEcoCard = cards.find((c) => c.text().includes('happywan-eco'))!
+    const magi25EcoCard = cards.find((c) => c.text().includes('magi-2.5-eco'))!
+    const happyWanOfficialCard = cards.find(
+      (c) => c.text().includes('HappyWan') && !c.text().includes('happywan-eco')
+    )!
+    expect(klingCard).toBeTruthy()
+    expect(happyWanEcoCard).toBeTruthy()
+    expect(magi25EcoCard).toBeTruthy()
+    expect(happyWanOfficialCard).toBeTruthy()
+
+    // 仅特价视频模型提供「按秒计费 / 按次计费」切换按钮，常规模型不提供
+    expect(klingCard.find('[role="group"]').exists()).toBe(true)
+    expect(happyWanEcoCard.find('[role="group"]').exists()).toBe(true)
+    expect(magi25EcoCard.find('[role="group"]').exists()).toBe(true)
+    expect(happyWanOfficialCard.find('[role="group"]').exists()).toBe(false)
+
+    // 将 HappyWan 特价切换为「按次计费」并配置 1080p 按次单价
+    const perReqBtn = happyWanEcoCard.findAll('button').find((b) => b.text().trim() === '按次计费')!
+    expect(perReqBtn).toBeTruthy()
+    await perReqBtn.trigger('click')
+    await flushPromises()
+
+    expect(happyWanEcoCard.text()).toContain('无参考视频单价（元 / 次）')
+    expect(happyWanEcoCard.text()).toContain('按次计费（不随时长变化）')
+
+    const hw1080Row = happyWanEcoCard.findAll('tbody tr').find((tr) => tr.find('td').text().trim() === '1080p')!
+    const hw1080Inputs = hw1080Row.findAll('input[type="number"]')
+    await hw1080Inputs[0].setValue('2.5')
+    await hw1080Inputs[1].setValue('3.8')
+    await flushPromises()
+
+    const row480 = klingCard.findAll('tbody tr').find((tr) => tr.find('td').text().trim() === '480p')!
+    const row1080 = klingCard.findAll('tbody tr').find((tr) => tr.find('td').text().trim() === '1080p')!
     expect((row480.findAll('input[type="number"]')[0].element as HTMLInputElement).value).toBe('0.25')
     expect((row1080.findAll('input[type="number"]')[0].element as HTMLInputElement).value).toBe('0.75')
 
-    // 切换 VIP 档：480p 继承 yingzo 0.25，修改 480p 与 1080p 后保存
+    // 切换 VIP 档：happywan-eco 同步处于按次计费；kling-4.5-preview-eco 480p 继承 0.25，修改后保存
     const vipTab = wrapper
       .findAll('button')
       .find((btn) => btn.text().includes('VIP') && !btn.text().includes('SVIP'))
     await vipTab!.trigger('click')
     await flushPromises()
 
-    const vipRow480 = wrapper.findAll('tbody tr').find((tr) => tr.find('td').text().trim() === '480p')!
+    expect(happyWanEcoCard.text()).toContain('无参考视频单价（元 / 次）')
+
+    const vipRow480 = klingCard.findAll('tbody tr').find((tr) => tr.find('td').text().trim() === '480p')!
     const vipInputs480 = vipRow480.findAll('input[type="number"]')
     expect((vipInputs480[0].element as HTMLInputElement).value).toBe('0.25')
     await vipInputs480[0].setValue('0.22')
@@ -418,6 +540,13 @@ describe('NSKeven video adapter & Kling 4.5 Preview Eco admin frontend integrati
 
     expect(updatePricingConfigMock).toHaveBeenCalledTimes(1)
     const saved = updatePricingConfigMock.mock.calls[0][0] as YingzoPricingConfig
+    expect(saved.tiers.yingzo.videos['happywan-eco'].billing_mode).toBe('per_request')
+    expect(saved.tiers.vip.videos['happywan-eco'].billing_mode).toBe('per_request')
+    expect(saved.tiers.svip.videos['happywan-eco'].billing_mode).toBe('per_request')
+    expect(saved.tiers.yingzo.videos['happywan-eco'].resolution_prices['1080p']).toEqual({
+      without_video_ref: 2.5,
+      with_video_ref: 3.8
+    })
     expect(saved.tiers.vip.videos['kling-4.5-preview-eco'].resolution_prices).toEqual({
       '480p': { without_video_ref: 0.22, with_video_ref: 0.22 },
       '1080p': { without_video_ref: 0.68, with_video_ref: 0.68 }

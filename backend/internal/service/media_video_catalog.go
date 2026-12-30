@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	VideoBillingModeToken     = "token"
-	VideoBillingModePerSecond = "per_second"
+	VideoBillingModeToken      = "token"
+	VideoBillingModePerSecond  = "per_second"
+	VideoBillingModePerRequest = "per_request"
 
 	VideoModelSeedance20        = "doubao-seedance-2-0-260128"
 	VideoModelSeedance20Fast    = "doubao-seedance-2-0-fast-260128"
@@ -20,7 +21,9 @@ const (
 	VideoModelSeedance26Flash   = "seedance-2.6-flash"
 	VideoModelHappyWan          = "happywan"
 	VideoModelHappyWanPrime     = "happywan-prime"
+	VideoModelHappyWanEco       = "happywan-eco"
 	VideoModelMagi2             = "magi-2"
+	VideoModelMagi25Eco         = "magi-2.5-eco"
 	VideoModelKling45Preview    = "kling-4.5-preview"
 	VideoModelKling45PreviewEco = "kling-4.5-preview-eco"
 	VideoModelMuseVideo20       = "muse-video-2.0"
@@ -94,6 +97,7 @@ type BuiltinVideoModelSpec struct {
 	SupportsAudio              bool
 	SupportsReferenceOrder     bool
 	SupportsDraftMode          bool
+	SupportsPerRequestBilling  bool
 	FrameModeOmitsRatio        bool
 	MaxRefImages               int
 	MaxRefVideos               int
@@ -198,19 +202,27 @@ var (
 		{
 			Type:           VideoAdapterNSKeven,
 			Name:           "NSKeven",
-			Description:    "NSKeven 视频协议（/v1/video/generations & /v1/videos/{id}/content），按分辨率自动将 480p 映射至 kling-4.5-preview、1080p 映射至 kling-4.5-preview-1080p，支持 4-45 秒与首尾帧，不支持 480p 转 1080p 转正",
+			Description:    "NSKeven 视频协议（/v1/video/generations & /v1/videos/{id}/content），支持 Kling 4.5 Preview 特价（480p/1080p 双上游自动路由）、HappyWan 特价（默认上游 happywan-nn）与 Magi-2.5 特价（默认上游 magi-2.5），均支持自定义上游模型名",
 			DefaultBaseURL: "https://newapi.nskeven.uk",
 			DefaultModels: []string{
 				VideoModelKling45PreviewEco,
+				VideoModelHappyWanEco,
+				VideoModelMagi25Eco,
 			},
 			RecommendedModels: []string{
 				VideoModelKling45PreviewEco,
+				VideoModelHappyWanEco,
+				VideoModelMagi25Eco,
 			},
 			DefaultUpstreamModels: map[string]string{
 				VideoModelKling45PreviewEco: VideoModelKling45Preview,
+				VideoModelHappyWanEco:       nskevenUpstreamModelHappyWanEco,
+				VideoModelMagi25Eco:         nskevenUpstreamModelMagi25Eco,
 			},
 			DefaultModelResolutions: map[string][]string{
 				VideoModelKling45PreviewEco: {"480p", "1080p"},
+				VideoModelHappyWanEco:       {"480p", "720p", "1080p"},
+				VideoModelMagi25Eco:         {"1080p"},
 			},
 		},
 		{
@@ -528,6 +540,35 @@ var (
 			SupportedAdapters: []string{VideoAdapterMaiToken, VideoAdapterXingAPI},
 		},
 		{
+			ID:                        VideoModelHappyWanEco,
+			Label:                     "HappyWan 特价",
+			Family:                    "happywan",
+			Description:               "HappyWan 特价全能长时长视频生成（NSKeven 渠道），能力对齐官方 HappyWan：支持 480p/720p/1080p、4-45 秒、最多 50 图/10 视频/10 音频参考及编辑/延长（默认上游 happywan-nn，可自定义）",
+			BillingMode:               VideoBillingModePerSecond,
+			Currency:                  "CNY",
+			MinDuration:               4,
+			MaxDuration:               45,
+			DefaultDuration:           5,
+			DefaultResolution:         "720p",
+			Resolutions:               []string{"480p", "720p", "1080p"},
+			Ratios:                    standardVideoRatios,
+			SupportsRetake:            true,
+			SupportsAudio:             true,
+			SupportsReferenceOrder:    true,
+			SupportsDraftMode:         false,
+			SupportsPerRequestBilling: true,
+			MaxRefImages:              50,
+			MaxRefVideos:              10,
+			MaxRefAudios:              10,
+			PricePerSecond: map[string]float64{
+				"480p":  0.15,
+				"720p":  0.30,
+				"1080p": 0.50,
+			},
+			PricingSummary:    "480p: 0.15元/秒 · 720p: 0.30元/秒 · 1080p: 0.50元/秒（支持按次计费）",
+			SupportedAdapters: []string{VideoAdapterNSKeven},
+		},
+		{
 			ID:                     VideoModelMagi2,
 			Label:                  "Magi-2",
 			Family:                 "magi",
@@ -551,6 +592,34 @@ var (
 			},
 			PricingSummary:    "1080p 原生 25fps: 0.80元/秒",
 			SupportedAdapters: []string{VideoAdapterXingAPI, VideoAdapterMaiToken, VideoAdapterSeedanceOfficial},
+		},
+		{
+			ID:                        VideoModelMagi25Eco,
+			Label:                     "Magi-2.5 特价",
+			Family:                    "magi",
+			Description:               "Magi-2.5 特价原生 1080p 电影级多模态视频模型（NSKeven 渠道），支持 4-30 秒、原声人脸同步、最多 50 图/10 视频/10 音频参考及视频编辑/延长（默认上游 magi-2.5，可自定义）",
+			BillingMode:               VideoBillingModePerSecond,
+			Currency:                  "CNY",
+			MinDuration:               4,
+			MaxDuration:               30,
+			DefaultDuration:           5,
+			DefaultResolution:         "1080p",
+			Resolutions:               []string{"1080p"},
+			Ratios:                    standardVideoRatios,
+			SupportsRetake:            true,
+			SupportsAudio:             true,
+			SupportsReferenceOrder:    true,
+			SupportsDraftMode:         false,
+			SupportsPerRequestBilling: true,
+			MaxRefImages:              50,
+			MaxRefVideos:              10,
+			MaxRefAudios:              10,
+			MaxTotalRefs:              70,
+			PricePerSecond: map[string]float64{
+				"1080p": 0.60,
+			},
+			PricingSummary:    "1080p: 0.60元/秒（支持按次计费）",
+			SupportedAdapters: []string{VideoAdapterNSKeven},
 		},
 		{
 			ID:                     VideoModelKling45Preview,
@@ -580,30 +649,31 @@ var (
 			SupportedAdapters: []string{VideoAdapterMaiTokenKling},
 		},
 		{
-			ID:                     VideoModelKling45PreviewEco,
-			Label:                  "Kling 4.5 Preview 特价",
-			Family:                 "kling",
-			Description:            "可灵 4.5 Preview 特价视频模型，支持 480p/1080p 直出、4-45 秒长时长及文生/首帧/首尾帧过渡（不支持样片转正）",
-			BillingMode:            VideoBillingModePerSecond,
-			Currency:               "CNY",
-			MinDuration:            4,
-			MaxDuration:            45,
-			DefaultDuration:        5,
-			DefaultResolution:      "1080p",
-			Resolutions:            []string{"480p", "1080p"},
-			Ratios:                 klingVideoRatios,
-			SupportsRetake:         false,
-			SupportsAudio:          true,
-			SupportsReferenceOrder: false,
-			SupportsDraftMode:      false,
-			MaxRefImages:           0,
-			MaxRefVideos:           0,
-			MaxRefAudios:           0,
+			ID:                        VideoModelKling45PreviewEco,
+			Label:                     "Kling 4.5 Preview 特价",
+			Family:                    "kling",
+			Description:               "可灵 4.5 Preview 特价视频模型，支持 480p/1080p 直出、4-45 秒长时长及文生/首帧/首尾帧过渡（不支持样片转正）",
+			BillingMode:               VideoBillingModePerSecond,
+			Currency:                  "CNY",
+			MinDuration:               4,
+			MaxDuration:               45,
+			DefaultDuration:           5,
+			DefaultResolution:         "1080p",
+			Resolutions:               []string{"480p", "1080p"},
+			Ratios:                    klingVideoRatios,
+			SupportsRetake:            false,
+			SupportsAudio:             true,
+			SupportsReferenceOrder:    false,
+			SupportsDraftMode:         false,
+			SupportsPerRequestBilling: true,
+			MaxRefImages:              0,
+			MaxRefVideos:              0,
+			MaxRefAudios:              0,
 			PricePerSecond: map[string]float64{
 				"480p":  0.25,
 				"1080p": 0.75,
 			},
-			PricingSummary:    "480p: 0.25元/秒 · 1080p: 0.75元/秒",
+			PricingSummary:    "480p: 0.25元/秒 · 1080p: 0.75元/秒（支持按次计费）",
 			SupportedAdapters: []string{VideoAdapterNSKeven},
 		},
 		{
@@ -684,8 +754,12 @@ func GetBuiltinVideoModelSpec(modelID string) (BuiltinVideoModelSpec, bool) {
 		normalized = VideoModelSeedance26Flash
 	case "happywan_prime":
 		normalized = VideoModelHappyWanPrime
+	case "happywan_eco", "happy-wan-eco", "happywan-lite", "happywan-special":
+		normalized = VideoModelHappyWanEco
 	case "sand-magi-2", "magi-2-video", "magi_2":
 		normalized = VideoModelMagi2
+	case "magi-2.5", "magi-2-5", "magi_2_5", "magi-2.5-lite", "magi_2_5_eco", "sand-magi-2.5":
+		normalized = VideoModelMagi25Eco
 	case "kling-4.5", "kling-4-5-preview", "kling_4_5_preview", "kling4.5", "kling4.5-preview":
 		normalized = VideoModelKling45Preview
 	case "kling-4.5-eco", "kling-4.5-preview-lite", "kling-4-5-preview-eco", "kling_4_5_preview_eco", "kling4.5-eco":
@@ -701,6 +775,15 @@ func GetBuiltinVideoModelSpec(modelID string) (BuiltinVideoModelSpec, bool) {
 func IsBuiltinVideoModel(modelID string) bool {
 	_, ok := GetBuiltinVideoModelSpec(modelID)
 	return ok
+}
+
+// SupportsVideoPerRequestBilling 判断视频模型是否属于支持在价格配置中心切换「按次计费」的特价视频模型。
+func SupportsVideoPerRequestBilling(modelID string) bool {
+	if spec, ok := GetBuiltinVideoModelSpec(modelID); ok {
+		return spec.SupportsPerRequestBilling
+	}
+	lower := strings.ToLower(strings.TrimSpace(modelID))
+	return strings.HasSuffix(lower, "-eco")
 }
 
 // GetVideoAdapterCatalogItem 按适配器类型返回元数据。
@@ -960,6 +1043,16 @@ func CalculateBuiltinVideoQuote(
 	var rule string
 	resLabel := formatVideoResolutionLabel(res)
 	switch spec.BillingMode {
+	case VideoBillingModePerRequest:
+		unitPrice := resolvePerSecondUnitPrice(spec, res, hasRefVideo, pricingOverride)
+		effectiveUnit := unitPrice * rateMultiplier
+		estimated = QuantizeUsageBillingAmount(effectiveUnit)
+		priceStr := formatVideoUnitPrice(effectiveUnit)
+		if hasRefVideo {
+			rule = fmt.Sprintf("按次计费（%s，含参考视频）：¥%s/次", resLabel, priceStr)
+		} else {
+			rule = fmt.Sprintf("按次计费（%s，无参考视频）：¥%s/次", resLabel, priceStr)
+		}
 	case VideoBillingModePerSecond:
 		refRounded := int(math.Round(inputVideoSum))
 		billingSec := duration
@@ -1056,6 +1149,11 @@ func CalculateBuiltinVideoActualCost(
 	}
 
 	switch spec.BillingMode {
+	case VideoBillingModePerRequest:
+		outUsage.BillingSeconds = 0
+		unitPrice := resolvePerSecondUnitPrice(spec, res, hasRefVideo, pricingOverride)
+		cost := QuantizeUsageBillingAmount(unitPrice * rateMultiplier)
+		return cost, outUsage
 	case VideoBillingModePerSecond:
 		var billingSec int
 		if spec.OutputDurationOnlyBilling {

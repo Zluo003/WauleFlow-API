@@ -105,7 +105,7 @@ export default {
       },
       nskeven: {
         name: 'NSKeven',
-        description: 'NSKeven 视频协议（/v1/video/generations），支持 Kling 4.5 Preview 特价 4-45 秒与首尾帧，按分辨率自动路由 480p（kling-4.5-preview）/ 1080p（kling-4.5-preview-1080p），不支持 480p 转 1080p 转正片',
+        description: 'NSKeven 视频协议（/v1/video/generations），支持 Kling 4.5 Preview 特价（480p/1080p 双上游自动路由，不支持样片转正）、HappyWan 特价（默认上游 happywan-nn）与 Magi-2.5 特价（默认上游 magi-2.5），均支持自定义上游模型名',
       },
       maitoken: {
         name: 'MaiToken',
@@ -230,7 +230,7 @@ export default {
       collapse: '收起',
       expandOptional: '展开（可选）',
       upstreamModelPlaceholder: '自定义上游模型名（留空同名透传）',
-      nskevenMappingHint: 'NSKeven 映射说明：kling-4.5-preview-eco 留空或保持 kling-4.5-preview 时，480p 自动路由至 kling-4.5-preview、1080p 自动路由至 kling-4.5-preview-1080p（经 /v1/video/generations 创建、/v1/videos/:task_id/content 鉴权下载）；不支持 480p 样片转 1080p 正片。',
+      nskevenMappingHint: 'NSKeven 映射说明：kling-4.5-preview-eco 留空或保持 kling-4.5-preview 时，480p 自动路由至 kling-4.5-preview、1080p 自动路由至 kling-4.5-preview-1080p（不支持 480p 样片转 1080p 正片）；happywan-eco 默认路由至 happywan-nn、magi-2.5-eco 默认路由至 magi-2.5，均可在下方高级设置中自由修改上游模型名（经 /v1/video/generations 创建、/v1/videos/:task_id/content 鉴权下载）。',
       seedream3kRoutingHint: 'Seedream 5.5 3K 路由说明：官方渠道 3K 自动按画幅换算为 ≤8.29M px 精确 WxH 提交（如 3840x2160 / 2880x2880，支持透明图层拆解与 14 种画幅），特价渠道 3K 直接向上游提交 resolution 3K 与画幅 size（默认模型 doubao-seedream-5.5，支持 8 种画幅、最高 16.77M px 与最多 10 张参考图）；可搭配账号优先级实现默认优先特价、故障或不兼容时自动切换官方渠道。',
       sections: {
         adapter: '选择上游协议适配器',

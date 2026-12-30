@@ -23,6 +23,7 @@ export interface YingzoVideoTierPrice {
 }
 
 export interface YingzoVideoModelPricing {
+  billing_mode?: 'per_second' | 'per_request' | string
   resolution_prices: Record<string, YingzoVideoTierPrice>
 }
 
@@ -109,6 +110,7 @@ export interface YingzoAdminVideoModelItem {
   label: string
   resolutions: string[]
   output_duration_only_billing?: boolean
+  supports_per_request_billing?: boolean
 }
 
 export interface YingzoAdminAudioModelItem {

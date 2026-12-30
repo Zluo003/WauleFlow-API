@@ -13,19 +13,22 @@ import (
 )
 
 const (
-	defaultNSKevenBaseURL        = "https://newapi.nskeven.uk"
-	nskevenUpstreamModelKling480 = "kling-4.5-preview"
-	nskevenUpstreamModelKling108 = "kling-4.5-preview-1080p"
+	defaultNSKevenBaseURL           = "https://newapi.nskeven.uk"
+	nskevenUpstreamModelKling480    = "kling-4.5-preview"
+	nskevenUpstreamModelKling108    = "kling-4.5-preview-1080p"
+	nskevenUpstreamModelHappyWanEco = "happywan-nn"
+	nskevenUpstreamModelMagi25Eco   = "magi-2.5"
 )
 
 // NSKevenVideoAdapter 适配 NSKeven 视频生成协议（POST /v1/video/generations、GET /v1/video/generations/{id}、GET /v1/videos/{id}/content）。
 // 核心约束：
-// 1. 按分辨率自动映射双上游模型：480p -> kling-4.5-preview，1080p -> kling-4.5-preview-1080p（亦支持账号自定义上游模型覆盖）；
-// 2. seconds 必须以字符串发送（如 "5"、"8"），绝不传数字；
-// 3. 严禁样片转正（拒绝 draft_task_id）与发送 draft / generate_audio / seed / watermark；
-// 4. 仅支持文生、单首帧与首尾帧（first_frame_url / last_frame_url），严禁 asset:// 及多图/音视频参考；
-// 5. 轮询严格仅以 data.status（大写枚举）判定成败，绝不依据 data.data.status / progress / fail_reason 是否为空判断；
-// 6. 成功终态强制走带 Bearer 鉴权的 GET /v1/videos/{id}/content 下载成片转存 OSS，避免裸连 result_url 触发 401。
+// 1. kling-4.5-preview-eco：按分辨率自动映射双上游模型（480p -> kling-4.5-preview，1080p -> kling-4.5-preview-1080p），支持账号自定义上游覆盖，仅支持文生与首/首尾帧；
+// 2. happywan-eco：默认上游模型 happywan-nn（支持管理员自定义上游模型名），能力对齐官方 HappyWan（480p/720p/1080p、4-45s、首尾帧及多模态参考）；
+// 3. magi-2.5-eco：默认上游模型 magi-2.5（支持管理员自定义上游模型名），仅支持 1080p、4-30s、原声人脸与 50 图/10 视频/10 音频参考；
+// 4. 按 NSKeven 文档 4.1/4.2/4.3 根据上游模型前缀自动匹配素材字段位置；seconds 必须以字符串发送（如 "5"、"8"），绝不传数字；
+// 5. 严禁样片转正（拒绝 draft_task_id）与发送 draft / generate_audio / seed / watermark；严禁传入 asset:// URI；
+// 6. 轮询严格仅以 data.status（大写枚举）判定成败，绝不依据 data.data.status / progress / fail_reason 是否为空判断；
+// 7. 成功终态强制走带 Bearer 鉴权的 GET /v1/videos/{id}/content 下载成片转存 OSS，避免裸连 result_url 触发 401。
 type NSKevenVideoAdapter struct {
 	httpClient *http.Client
 }
@@ -65,22 +68,71 @@ func (a *NSKevenVideoAdapter) normalizeBaseURL(raw string) string {
 	return u
 }
 
-// resolveNSKevenUpstreamModel 按分辨率将默认的 kling-4.5-preview / kling-4.5-preview-eco 自动路由至 480p / 1080p 对应上游模型；
-// 若管理员显式配置了其他自定义上游模型名，则保留该自定义模型名。
+func isNSKevenKlingModel(logicalModel, configuredUpstream string) bool {
+	if spec, ok := GetBuiltinVideoModelSpec(logicalModel); ok {
+		return spec.ID == VideoModelKling45PreviewEco || spec.ID == VideoModelKling45Preview
+	}
+	lowerLogical := strings.ToLower(strings.TrimSpace(logicalModel))
+	if lowerLogical != "" {
+		return strings.Contains(lowerLogical, "kling")
+	}
+	lowerUp := strings.ToLower(strings.TrimSpace(configuredUpstream))
+	return lowerUp == "" || strings.Contains(lowerUp, "kling")
+}
+
+func isNSKevenDoubaoSeedanceUpstream(upstreamModel string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(upstreamModel)), "doubao-seedance-")
+}
+
+func isNSKevenFastLineUpstream(upstreamModel string) bool {
+	lower := strings.ToLower(strings.TrimSpace(upstreamModel))
+	return strings.HasPrefix(lower, "sd-2-") ||
+		strings.HasPrefix(lower, "sd-2.5-") ||
+		strings.HasPrefix(lower, "wan-3.0-")
+}
+
+// resolveNSKevenUpstreamModel 解析最终发往 NSKeven 的上游模型名：
+// - kling-4.5-preview-eco：留空或保持 kling-4.5-preview / 逻辑名时，480p -> kling-4.5-preview、1080p -> kling-4.5-preview-1080p；自定义上游名原样保留；
+// - happywan-eco：管理员自定义了非逻辑名上游时原样保留，留空或与逻辑名同名时默认使用 happywan-nn；
+// - 其他模型：优先使用 configuredUpstream，否则回退 logicalModel。
 func resolveNSKevenUpstreamModel(configuredUpstream, logicalModel, resolution string) string {
 	trimmed := strings.TrimSpace(configuredUpstream)
 	lower := strings.ToLower(trimmed)
-	isDefaultAuto := trimmed == "" ||
-		lower == VideoModelKling45Preview ||
-		lower == VideoModelKling45PreviewEco ||
-		strings.EqualFold(trimmed, strings.TrimSpace(logicalModel))
-	if !isDefaultAuto {
+	logicalTrimmed := strings.TrimSpace(logicalModel)
+
+	if isNSKevenKlingModel(logicalTrimmed, trimmed) {
+		isDefaultAuto := trimmed == "" ||
+			lower == VideoModelKling45Preview ||
+			lower == VideoModelKling45PreviewEco ||
+			(logicalTrimmed != "" && strings.EqualFold(trimmed, logicalTrimmed))
+		if !isDefaultAuto {
+			return trimmed
+		}
+		if strings.EqualFold(strings.TrimSpace(resolution), "480p") {
+			return nskevenUpstreamModelKling480
+		}
+		return nskevenUpstreamModelKling108
+	}
+
+	if spec, ok := GetBuiltinVideoModelSpec(logicalTrimmed); ok {
+		switch spec.ID {
+		case VideoModelHappyWanEco:
+			if trimmed == "" || strings.EqualFold(trimmed, VideoModelHappyWanEco) || strings.EqualFold(trimmed, logicalTrimmed) {
+				return nskevenUpstreamModelHappyWanEco
+			}
+			return trimmed
+		case VideoModelMagi25Eco:
+			if trimmed == "" || strings.EqualFold(trimmed, VideoModelMagi25Eco) || strings.EqualFold(trimmed, logicalTrimmed) {
+				return nskevenUpstreamModelMagi25Eco
+			}
+			return trimmed
+		}
+	}
+
+	if trimmed != "" {
 		return trimmed
 	}
-	if strings.EqualFold(strings.TrimSpace(resolution), "480p") {
-		return nskevenUpstreamModelKling480
-	}
-	return nskevenUpstreamModelKling108
+	return logicalTrimmed
 }
 
 // classifyNSKevenHTTPError 按 NSKeven 第八章错误特征分类：
@@ -175,27 +227,32 @@ func (a *NSKevenVideoAdapter) Submit(ctx context.Context, creds VideoAccountCred
 	if spec == nil {
 		return nil, errors.New("video job spec is required")
 	}
+	isKlingEco := isNSKevenKlingModel(spec.LogicalModel, spec.UpstreamModel)
+	logicalLabel := firstNonEmpty(strings.TrimSpace(spec.LogicalModel), VideoModelKling45PreviewEco)
+
 	if strings.TrimSpace(spec.DraftTaskID) != "" {
 		return nil, &UpstreamVideoError{
 			HTTPStatus:     http.StatusBadRequest,
 			Code:           "DRAFT_MODE_NOT_SUPPORTED",
-			Message:        "kling-4.5-preview-eco does not support draft upgrade",
+			Message:        fmt.Sprintf("%s does not support draft upgrade", logicalLabel),
 			ShouldFailover: false,
 		}
 	}
-	if err := assertNoAssetURIs(spec.FirstFrameURL, spec.LastFrameURL); err != nil {
+
+	imageURLs := compactNonEmptyStrings(spec.ImageURLs)
+	videoURLs := compactNonEmptyStrings(spec.VideoURLs)
+	audioURLs := compactNonEmptyStrings(spec.AudioURLs)
+
+	allAssetURLs := make([]string, 0, 2+len(imageURLs)+len(videoURLs)+len(audioURLs))
+	allAssetURLs = append(allAssetURLs, spec.FirstFrameURL, spec.LastFrameURL)
+	allAssetURLs = append(allAssetURLs, imageURLs...)
+	allAssetURLs = append(allAssetURLs, videoURLs...)
+	allAssetURLs = append(allAssetURLs, audioURLs...)
+	if err := assertNoAssetURIs(allAssetURLs...); err != nil {
 		return nil, &UpstreamVideoError{
 			HTTPStatus:     http.StatusBadRequest,
 			Code:           "INVALID_MEDIA_URI",
 			Message:        err.Error(),
-			ShouldFailover: false,
-		}
-	}
-	if len(spec.ImageURLs) > 0 || len(spec.VideoURLs) > 0 || len(spec.AudioURLs) > 0 {
-		return nil, &UpstreamVideoError{
-			HTTPStatus:     http.StatusBadRequest,
-			Code:           "NSKEVEN_UNSUPPORTED_REFERENCES",
-			Message:        "kling-4.5-preview-eco only supports first_frame and last_frame images, not reference images, videos, or audios",
 			ShouldFailover: false,
 		}
 	}
@@ -204,6 +261,25 @@ func (a *NSKevenVideoAdapter) Submit(ctx context.Context, creds VideoAccountCred
 			HTTPStatus:     http.StatusBadRequest,
 			Code:           "FIRST_FRAME_REQUIRED",
 			Message:        "last_frame requires first_frame",
+			ShouldFailover: false,
+		}
+	}
+	hasFrames := spec.FirstFrameURL != "" || spec.LastFrameURL != ""
+	hasRefs := len(imageURLs) > 0 || len(videoURLs) > 0 || len(audioURLs) > 0
+	if isKlingEco {
+		if hasRefs {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "NSKEVEN_UNSUPPORTED_REFERENCES",
+				Message:        "kling-4.5-preview-eco only supports first_frame and last_frame images, not reference images, videos, or audios",
+				ShouldFailover: false,
+			}
+		}
+	} else if hasFrames && hasRefs {
+		return nil, &UpstreamVideoError{
+			HTTPStatus:     http.StatusBadRequest,
+			Code:           "CONFLICTING_FRAME_AND_REFERENCES",
+			Message:        "first_frame/last_frame cannot be mixed with reference images, videos, or audios",
 			ShouldFailover: false,
 		}
 	}
@@ -218,56 +294,211 @@ func (a *NSKevenVideoAdapter) Submit(ctx context.Context, creds VideoAccountCred
 		}
 	}
 
-	res := NormalizeVideoResolution(spec.Resolution, "1080p")
-	if res != "480p" && res != "1080p" {
-		return nil, &UpstreamVideoError{
-			HTTPStatus:     http.StatusBadRequest,
-			Code:           "INVALID_RESOLUTION",
-			Message:        fmt.Sprintf("kling-4.5-preview-eco only supports 480p or 1080p resolution (got %q)", res),
-			ShouldFailover: false,
+	var res string
+	var dur int
+	var ratio string
+	if isKlingEco {
+		res = NormalizeVideoResolution(spec.Resolution, "1080p")
+		if res != "480p" && res != "1080p" {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_RESOLUTION",
+				Message:        fmt.Sprintf("kling-4.5-preview-eco only supports 480p or 1080p resolution (got %q)", res),
+				ShouldFailover: false,
+			}
 		}
-	}
-
-	dur := spec.Duration
-	if !spec.DurationExplicit && dur <= 0 {
-		dur = 5
-	}
-	if dur < 4 || dur > 45 {
-		return nil, &UpstreamVideoError{
-			HTTPStatus:     http.StatusBadRequest,
-			Code:           "INVALID_DURATION",
-			Message:        "kling-4.5-preview-eco duration must be an integer between 4 and 45 seconds",
-			ShouldFailover: false,
+		dur = spec.Duration
+		if !spec.DurationExplicit && dur <= 0 {
+			dur = 5
 		}
-	}
-
-	ratio := strings.ToLower(strings.TrimSpace(spec.Ratio))
-	if ratio == "" {
-		ratio = "16:9"
-	}
-	if !videoStringsContainsIgnoreCase(klingVideoRatios, ratio) {
-		return nil, &UpstreamVideoError{
-			HTTPStatus:     http.StatusBadRequest,
-			Code:           "INVALID_RATIO",
-			Message:        fmt.Sprintf("kling-4.5-preview-eco does not support ratio %q", ratio),
-			ShouldFailover: false,
+		if dur < 4 || dur > 45 {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_DURATION",
+				Message:        "kling-4.5-preview-eco duration must be an integer between 4 and 45 seconds",
+				ShouldFailover: false,
+			}
 		}
+		ratio = strings.ToLower(strings.TrimSpace(spec.Ratio))
+		if ratio == "" {
+			ratio = "16:9"
+		}
+		if !videoStringsContainsIgnoreCase(klingVideoRatios, ratio) {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_RATIO",
+				Message:        fmt.Sprintf("kling-4.5-preview-eco does not support ratio %q", ratio),
+				ShouldFailover: false,
+			}
+		}
+	} else {
+		builtinSpec, hasBuiltin := GetBuiltinVideoModelSpec(spec.LogicalModel)
+		defaultRes := "720p"
+		minDur, maxDur := 4, 45
+		if hasBuiltin {
+			if builtinSpec.DefaultResolution != "" {
+				defaultRes = builtinSpec.DefaultResolution
+			}
+			if builtinSpec.MinDuration > 0 {
+				minDur = builtinSpec.MinDuration
+			}
+			if builtinSpec.MaxDuration > 0 {
+				maxDur = builtinSpec.MaxDuration
+			}
+		}
+		res = NormalizeVideoResolution(spec.Resolution, defaultRes)
+		if hasBuiltin && len(builtinSpec.Resolutions) > 0 {
+			if !videoStringsContainsIgnoreCase(builtinSpec.Resolutions, res) {
+				return nil, &UpstreamVideoError{
+					HTTPStatus:     http.StatusBadRequest,
+					Code:           "INVALID_RESOLUTION",
+					Message:        fmt.Sprintf("%s does not support resolution %q", logicalLabel, res),
+					ShouldFailover: false,
+				}
+			}
+		} else if res != "480p" && res != "720p" && res != "1080p" && res != "4k" {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_RESOLUTION",
+				Message:        fmt.Sprintf("%s does not support resolution %q", logicalLabel, res),
+				ShouldFailover: false,
+			}
+		}
+		if spec.DurationExplicit && spec.Duration > 0 && (spec.Duration < minDur || spec.Duration > maxDur) {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_DURATION",
+				Message:        fmt.Sprintf("%s duration must be an integer between %d and %d seconds", logicalLabel, minDur, maxDur),
+				ShouldFailover: false,
+			}
+		}
+		dur = ResolveHappyWanDuration(spec)
+		if dur < minDur {
+			dur = minDur
+		}
+		if dur > maxDur {
+			dur = maxDur
+		}
+		rawRatio := strings.ToLower(strings.TrimSpace(spec.Ratio))
+		if rawRatio == "auto" {
+			rawRatio = "adaptive"
+		}
+		if rawRatio != "" && !videoStringsContainsIgnoreCase(standardVideoRatios, rawRatio) {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_RATIO",
+				Message:        fmt.Sprintf("%s does not support ratio %q", logicalLabel, rawRatio),
+				ShouldFailover: false,
+			}
+		}
+		ratio = ResolveSafeRatioForNonVideoAdaptive(rawRatio, len(videoURLs) > 0, spec.InputMeta)
 	}
 
 	upstreamModel := resolveNSKevenUpstreamModel(spec.UpstreamModel, spec.LogicalModel, res)
 	// 严格遵守 NSKeven 协议：seconds 必须为字符串；绝不发送 draft / generate_audio / seed / watermark
 	body := map[string]any{
-		"model":        upstreamModel,
-		"prompt":       prompt,
-		"seconds":      strconv.Itoa(dur),
-		"resolution":   res,
-		"aspect_ratio": ratio,
+		"model":   upstreamModel,
+		"prompt":  prompt,
+		"seconds": strconv.Itoa(dur),
 	}
-	if spec.FirstFrameURL != "" {
-		body["first_frame_url"] = spec.FirstFrameURL
-	}
-	if spec.LastFrameURL != "" {
-		body["last_frame_url"] = spec.LastFrameURL
+
+	switch {
+	case isNSKevenDoubaoSeedanceUpstream(upstreamModel):
+		// NSKeven 文档 4.2：豆包 Seedance 系列将 resolution、ratio、content 全部置于 metadata 内
+		meta := map[string]any{
+			"resolution": res,
+		}
+		if ratio != "" && ratio != "adaptive" {
+			meta["ratio"] = ratio
+		}
+		content := make([]map[string]any, 0, 2+len(imageURLs)+len(videoURLs)+len(audioURLs))
+		if spec.FirstFrameURL != "" {
+			content = append(content, map[string]any{
+				"type":      "image_url",
+				"image_url": map[string]any{"url": spec.FirstFrameURL},
+				"role":      "first_frame",
+			})
+		}
+		if spec.LastFrameURL != "" {
+			content = append(content, map[string]any{
+				"type":      "image_url",
+				"image_url": map[string]any{"url": spec.LastFrameURL},
+				"role":      "last_frame",
+			})
+		}
+		for _, imgURL := range imageURLs {
+			content = append(content, map[string]any{
+				"type":      "image_url",
+				"image_url": map[string]any{"url": imgURL},
+				"role":      "reference_image",
+			})
+		}
+		for _, vidURL := range videoURLs {
+			content = append(content, map[string]any{
+				"type":      "video_url",
+				"video_url": map[string]any{"url": vidURL},
+				"role":      "reference_video",
+			})
+		}
+		for _, audURL := range audioURLs {
+			content = append(content, map[string]any{
+				"type":      "audio_url",
+				"audio_url": map[string]any{"url": audURL},
+				"role":      "reference_audio",
+			})
+		}
+		if len(content) > 0 {
+			meta["content"] = content
+		}
+		body["metadata"] = meta
+
+	case isNSKevenFastLineUpstream(upstreamModel):
+		// NSKeven 文档 4.3：快线系列（sd-2-* / sd-2.5-* / wan-3.0-*）参考图放顶层 images，参考视频/音频放 metadata.videos / metadata.audios
+		body["resolution"] = res
+		if ratio != "" && ratio != "adaptive" {
+			body["aspect_ratio"] = ratio
+		}
+		if spec.FirstFrameURL != "" {
+			body["first_frame_url"] = spec.FirstFrameURL
+		}
+		if spec.LastFrameURL != "" {
+			body["last_frame_url"] = spec.LastFrameURL
+		}
+		if len(imageURLs) > 0 {
+			body["images"] = imageURLs
+		}
+		meta := map[string]any{}
+		if len(videoURLs) > 0 {
+			meta["videos"] = videoURLs
+		}
+		if len(audioURLs) > 0 {
+			meta["audios"] = audioURLs
+		}
+		if len(meta) > 0 {
+			body["metadata"] = meta
+		}
+
+	default:
+		// NSKeven 文档 4.1：通用扁平字段（适用于 kling-4.5-preview、happywan-nn 及大部分自定义模型）
+		body["resolution"] = res
+		if ratio != "" && ratio != "adaptive" {
+			body["aspect_ratio"] = ratio
+		}
+		if spec.FirstFrameURL != "" {
+			body["first_frame_url"] = spec.FirstFrameURL
+		}
+		if spec.LastFrameURL != "" {
+			body["last_frame_url"] = spec.LastFrameURL
+		}
+		if len(imageURLs) > 0 {
+			body["images"] = imageURLs
+		}
+		if len(videoURLs) > 0 {
+			body["videos"] = videoURLs
+		}
+		if len(audioURLs) > 0 {
+			body["audios"] = audioURLs
+		}
 	}
 
 	headers := map[string]string{}

@@ -65,9 +65,10 @@ type YingzoVideoTierPrice struct {
 	WithVideoRef    float64 `json:"with_video_ref"`
 }
 
-// YingzoVideoModelPricing 描述单个视频模型在某个等级下的人民币按分辨率每秒定价。
+// YingzoVideoModelPricing 描述单个视频模型在某个等级下的人民币定价（支持按秒或特价模型按次计费）。
 type YingzoVideoModelPricing struct {
-	ResolutionPrices map[string]YingzoVideoTierPrice `json:"resolution_prices"` // "480p" / "720p" / "1080p" / "4k"
+	BillingMode      string                          `json:"billing_mode,omitempty"` // "per_second"（默认）| "per_request"（特价模型可选按次计费）
+	ResolutionPrices map[string]YingzoVideoTierPrice `json:"resolution_prices"`      // "480p" / "720p" / "1080p" / "4k"
 }
 
 // YingzoAudioModelPricing 描述单个音频模型在某个等级下的人民币定价（按秒两档 no_video/with_video 或按次 price_per_request）。
@@ -125,12 +126,13 @@ type YingzoAdminImageModelItem struct {
 	SupportsLayer      bool     `json:"supports_layer"`
 }
 
-// YingzoAdminVideoModelItem 为管理端视频定价表提供模型支持的分辨率档位。
+// YingzoAdminVideoModelItem 为管理端视频定价表提供模型支持的分辨率档位与计费能力。
 type YingzoAdminVideoModelItem struct {
 	ID                        string   `json:"id"`
 	Label                     string   `json:"label"`
 	Resolutions               []string `json:"resolutions"`
 	OutputDurationOnlyBilling bool     `json:"output_duration_only_billing,omitempty"`
+	SupportsPerRequestBilling bool     `json:"supports_per_request_billing,omitempty"`
 }
 
 // YingzoAdminAudioModelItem 为管理端音频定价表提供模型元数据摘要。
@@ -500,10 +502,24 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 					"1080p": {WithoutVideoRef: 0.70, WithVideoRef: 0.70},
 				},
 			},
+			VideoModelHappyWanEco: {
+				BillingMode: VideoBillingModePerSecond,
+				ResolutionPrices: map[string]YingzoVideoTierPrice{
+					"480p":  {WithoutVideoRef: 0.15, WithVideoRef: 0.15},
+					"720p":  {WithoutVideoRef: 0.30, WithVideoRef: 0.30},
+					"1080p": {WithoutVideoRef: 0.50, WithVideoRef: 0.50},
+				},
+			},
 			VideoModelMagi2: {
 				ResolutionPrices: map[string]YingzoVideoTierPrice{
 					"720p":  {WithoutVideoRef: 0.80, WithVideoRef: 0.60},
 					"1080p": {WithoutVideoRef: 1.40, WithVideoRef: 1.00},
+				},
+			},
+			VideoModelMagi25Eco: {
+				BillingMode: VideoBillingModePerSecond,
+				ResolutionPrices: map[string]YingzoVideoTierPrice{
+					"1080p": {WithoutVideoRef: 0.60, WithVideoRef: 0.60},
 				},
 			},
 			VideoModelKling45Preview: {
@@ -513,6 +529,7 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 				},
 			},
 			VideoModelKling45PreviewEco: {
+				BillingMode: VideoBillingModePerSecond,
 				ResolutionPrices: map[string]YingzoVideoTierPrice{
 					"480p":  {WithoutVideoRef: 0.25, WithVideoRef: 0.25},
 					"1080p": {WithoutVideoRef: 0.75, WithVideoRef: 0.75},
@@ -700,7 +717,11 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 				}
 				resMap[nr] = YingzoVideoTierPrice{WithoutVideoRef: wo, WithVideoRef: wi}
 			}
-			videos[nk] = YingzoVideoModelPricing{ResolutionPrices: resMap}
+			billingMode := normalizeYingzoVideoBillingMode(nk, vid.BillingMode)
+			videos[nk] = YingzoVideoModelPricing{
+				BillingMode:      billingMode,
+				ResolutionPrices: resMap,
+			}
 		}
 		if tier == YingzoTierDefault {
 			for defModel, defVid := range defaults.Videos {
@@ -710,7 +731,10 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 					for rk, rv := range defVid.ResolutionPrices {
 						cpRes[rk] = rv
 					}
-					videos[defModel] = YingzoVideoModelPricing{ResolutionPrices: cpRes}
+					videos[defModel] = YingzoVideoModelPricing{
+						BillingMode:      normalizeYingzoVideoBillingMode(defModel, defVid.BillingMode),
+						ResolutionPrices: cpRes,
+					}
 					continue
 				}
 				// 存量配置中该模型已存在但缺少新增分辨率（如 seedance-2.6-flash 新增 480p）时，
@@ -722,6 +746,9 @@ func cloneYingzoPricingConfig(src YingzoPricingConfig) YingzoPricingConfig {
 					if _, hasRes := existing.ResolutionPrices[rk]; !hasRes {
 						existing.ResolutionPrices[rk] = rv
 					}
+				}
+				if existing.BillingMode == "" && defVid.BillingMode != "" {
+					existing.BillingMode = normalizeYingzoVideoBillingMode(defModel, defVid.BillingMode)
 				}
 				videos[defModel] = existing
 			}
@@ -1620,8 +1647,44 @@ func (s *YingzoPricingService) resolveVideoResolutionPrice(cfg YingzoPricingConf
 	return YingzoVideoTierPrice{WithoutVideoRef: 1.00, WithVideoRef: 0.70}
 }
 
-// QuoteVideo 按生效等级与分辨率秒数单价（区分有/无视频参考，单位人民币）计算视频预估费用。
-// 有视频参考时按「输出秒数 + 四舍五入输入参考视频秒数」合计 × 有参考每秒单价；无视频参考时按「输出秒数」× 无参考每秒单价。
+func normalizeYingzoVideoBillingMode(modelID, raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case VideoBillingModePerRequest:
+		if SupportsVideoPerRequestBilling(modelID) {
+			return VideoBillingModePerRequest
+		}
+		return VideoBillingModePerSecond
+	case VideoBillingModePerSecond:
+		return VideoBillingModePerSecond
+	default:
+		return ""
+	}
+}
+
+func (s *YingzoPricingService) resolveVideoBillingMode(cfg YingzoPricingConfig, tier, model string) string {
+	key := canonicalYingzoVideoModelKey(model)
+	if !SupportsVideoPerRequestBilling(key) {
+		return VideoBillingModePerSecond
+	}
+	t := NormalizeYingzoTier(tier)
+	if vid, ok := cfg.Tiers[t].Videos[key]; ok {
+		if m := normalizeYingzoVideoBillingMode(key, vid.BillingMode); m != "" {
+			return m
+		}
+	}
+	if t != YingzoTierDefault {
+		if vid, ok := cfg.Tiers[YingzoTierDefault].Videos[key]; ok {
+			if m := normalizeYingzoVideoBillingMode(key, vid.BillingMode); m != "" {
+				return m
+			}
+		}
+	}
+	return VideoBillingModePerSecond
+}
+
+// QuoteVideo 按生效等级与计费方式（按秒或特价模型按次，区分分辨率与有/无视频参考，单位人民币）计算视频预估费用。
+// 按秒模式下：有视频参考按「输出秒数 + 四舍五入输入参考视频秒数」（或仅输出时长）× 每秒单价；无视频参考按「输出秒数」× 每秒单价。
+// 按次模式下（仅特价模型开启时）：直接按对应分辨率与有/无参考视频的单次固定单价结算，与视频时长无关。
 func (s *YingzoPricingService) QuoteVideo(
 	ctx context.Context,
 	tier, model, resolution string,
@@ -1663,6 +1726,34 @@ func (s *YingzoPricingService) QuoteVideo(
 	refRounded := int(math.Round(inputVideoSum))
 
 	priceTier := s.resolveVideoResolutionPrice(cfg, tier, model, res)
+	billingMode := s.resolveVideoBillingMode(cfg, tier, model)
+	resLabel := formatVideoResolutionLabel(res)
+
+	if billingMode == VideoBillingModePerRequest {
+		unitPrice := priceTier.WithoutVideoRef
+		refLabel := "无参考视频"
+		if hasRefVideo {
+			unitPrice = priceTier.WithVideoRef
+			refLabel = "含参考视频"
+		}
+		estimated := QuantizeUsageBillingAmount(unitPrice)
+		priceStr := formatVideoUnitPrice(unitPrice)
+		rule := fmt.Sprintf("按次计费（%s，%s）：¥%s/次", resLabel, refLabel, priceStr)
+		usage := MediaTaskUsage{
+			BillingMode:       VideoBillingModePerRequest,
+			DurationSeconds:   duration,
+			InputVideoSeconds: math.Round(inputVideoSum*100) / 100,
+			BillingSeconds:    0,
+			Currency:          "CNY",
+		}
+		return &MediaQuoteResponse{
+			Currency:      "CNY",
+			EstimatedCost: estimated,
+			HoldAmount:    estimated,
+			PricingRule:   rule,
+		}, usage
+	}
+
 	unitPrice := priceTier.WithoutVideoRef
 	billingSec := duration
 	if hasRefVideo {
@@ -1676,7 +1767,6 @@ func (s *YingzoPricingService) QuoteVideo(
 	}
 	estimated := QuantizeUsageBillingAmount(float64(billingSec) * unitPrice)
 
-	resLabel := formatVideoResolutionLabel(res)
 	priceStr := formatVideoUnitPrice(unitPrice)
 	var rule string
 	if hasRefVideo {
@@ -2241,7 +2331,7 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 			return
 		}
 		if label == "" {
-			label = key
+			label = lookupFriendlyModelLabel(key)
 		}
 		outputOnly := false
 		if spec, ok := GetBuiltinVideoModelSpec(key); ok {
@@ -2252,6 +2342,7 @@ func (s *YingzoPricingService) GetAdminCatalogAndConfig(ctx context.Context) (*Y
 			Label:                     label,
 			Resolutions:               normRes,
 			OutputDurationOnlyBilling: outputOnly,
+			SupportsPerRequestBilling: SupportsVideoPerRequestBilling(key),
 		}
 	}
 	for _, spec := range ListBuiltinVideoModelSpecs() {

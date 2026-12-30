@@ -333,15 +333,19 @@ export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
     modality: 'video',
     name: 'NSKeven',
     description:
-      'NSKeven 视频协议（/v1/video/generations），支持 Kling 4.5 Preview 特价 4-45 秒与首尾帧，按分辨率自动路由 480p（kling-4.5-preview）/ 1080p（kling-4.5-preview-1080p），不支持 480p 转 1080p 转正片',
+      'NSKeven 视频协议（/v1/video/generations），支持 Kling 4.5 Preview 特价（480p/1080p 双上游自动路由，不支持样片转正）、HappyWan 特价（默认上游 happywan-nn）与 Magi-2.5 特价（默认上游 magi-2.5），均支持自定义上游模型名',
     default_base_url: 'https://newapi.nskeven.uk',
-    default_models: ['kling-4.5-preview-eco'],
-    recommended_models: ['kling-4.5-preview-eco'],
+    default_models: ['kling-4.5-preview-eco', 'happywan-eco', 'magi-2.5-eco'],
+    recommended_models: ['kling-4.5-preview-eco', 'happywan-eco', 'magi-2.5-eco'],
     default_upstream_models: {
-      'kling-4.5-preview-eco': 'kling-4.5-preview'
+      'kling-4.5-preview-eco': 'kling-4.5-preview',
+      'happywan-eco': 'happywan-nn',
+      'magi-2.5-eco': 'magi-2.5'
     },
     default_model_resolutions: {
-      'kling-4.5-preview-eco': ['480p', '1080p']
+      'kling-4.5-preview-eco': ['480p', '1080p'],
+      'happywan-eco': ['480p', '720p', '1080p'],
+      'magi-2.5-eco': ['1080p']
     }
   },
   {
@@ -614,6 +618,40 @@ export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
     supports_audio: true,
     pricing_summary: '480p: 0.20元/秒 · 720p: 0.40元/秒 · 1080p: 0.70元/秒',
     supported_adapters: ['maitoken', 'xingapi']
+  },
+  {
+    id: 'happywan-eco',
+    label: 'HappyWan 特价',
+    modality: 'video',
+    family: 'happywan',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 45,
+    resolutions: ['480p', '720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: true,
+    supports_audio: true,
+    supports_draft_mode: false,
+    pricing_summary: '480p: 0.15元/秒 · 720p: 0.30元/秒 · 1080p: 0.50元/秒（支持按次计费）',
+    supported_adapters: ['nskeven']
+  },
+  {
+    id: 'magi-2.5-eco',
+    label: 'Magi-2.5 特价',
+    modality: 'video',
+    family: 'magi',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 30,
+    resolutions: ['1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: true,
+    supports_audio: true,
+    supports_draft_mode: false,
+    pricing_summary: '1080p: 0.60元/秒（支持按次计费）',
+    supported_adapters: ['nskeven']
   },
   {
     id: 'kling-4.5-preview',

@@ -105,7 +105,7 @@ export default {
       },
       nskeven: {
         name: 'NSKeven',
-        description: 'NSKeven video protocol (/v1/video/generations) for Kling 4.5 Preview Eco (4-45s, first/last frames). Auto-routes 480p to kling-4.5-preview and 1080p to kling-4.5-preview-1080p; 480p-to-1080p draft upgrade is not supported',
+        description: 'NSKeven video protocol (/v1/video/generations) supporting Kling 4.5 Preview Eco (auto-routing 480p/1080p, no draft upgrade), HappyWan Eco (default upstream happywan-nn), and Magi-2.5 Eco (default upstream magi-2.5), all supporting custom upstream model names',
       },
       maitoken: {
         name: 'MaiToken',
@@ -230,7 +230,7 @@ export default {
       collapse: 'Collapse',
       expandOptional: 'Expand (Optional)',
       upstreamModelPlaceholder: 'Custom upstream model ID (blank = pass through)',
-      nskevenMappingHint: 'NSKeven routing: leave blank or keep kling-4.5-preview for kling-4.5-preview-eco to auto-route 480p to kling-4.5-preview and 1080p to kling-4.5-preview-1080p (via /v1/video/generations and authenticated /v1/videos/:task_id/content download); 480p-to-1080p draft upgrade is not supported.',
+      nskevenMappingHint: 'NSKeven routing: leave blank or keep kling-4.5-preview for kling-4.5-preview-eco to auto-route 480p to kling-4.5-preview and 1080p to kling-4.5-preview-1080p (480p-to-1080p draft upgrade is not supported); happywan-eco defaults to happywan-nn and magi-2.5-eco defaults to magi-2.5, both supporting any custom upstream model ID in Advanced Settings (via /v1/video/generations and authenticated /v1/videos/:task_id/content download).',
       seedream3kRoutingHint: 'Seedream 5.5 3K routing: Official channel auto-converts 3K by aspect ratio into exact ≤8.29M px WxH (e.g. 3840x2160 / 2880x2880; supports layer decomposition and 14 ratios); Eco channel submits resolution 3K with aspect-ratio size via doubao-seedream-5.5 (8 ratios, up to 16.77M px, up to 10 ref images). Pair with account priority for Eco-first routing and automatic failover to Official.',
       sections: {
         adapter: 'Upstream Protocol Adapter',

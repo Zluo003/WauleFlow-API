@@ -637,19 +637,20 @@
           </div>
         </div>
 
-        <!-- ==================== Section 3: 视频模型定价（元/秒） ==================== -->
+        <!-- ==================== Section 3: 视频模型定价（元/秒 · 元/次） ==================== -->
         <div v-show="activeSection === 'video'" class="space-y-4">
           <div class="card p-5">
             <div class="flex flex-wrap items-end justify-between gap-4">
               <div class="space-y-1">
                 <h3 class="text-base font-semibold text-gray-900 dark:text-white">
-                  视频模型定价（{{ activeTierLabel }} · 元/秒）
+                  视频模型定价（{{ activeTierLabel }} · 元/秒 · 元/次）
                 </h3>
                 <p class="text-xs text-gray-500 dark:text-gray-400">
-                  全系视频模型按分辨率以秒为单位计费：
+                  常规视频模型按分辨率以秒为单位计费：
                   <strong class="text-gray-700 dark:text-gray-200">无参考视频</strong> = 输出秒数 × 无参考单价；
                   <strong class="text-gray-700 dark:text-gray-200">有参考视频</strong> = (输出秒数 + 四舍五入输入参考视频秒数) × 有参考单价；
-                  标注「仅按输出秒数结算」的模型在含参考视频时仅按输出秒数 × 有参考单价结算。
+                  标注「仅按输出秒数结算」的模型在含参考视频时仅按输出秒数 × 有参考单价结算；
+                  <strong class="text-gray-700 dark:text-gray-200">特价视频模型</strong>支持在卡片右上角切换为「按次计费」（按分辨率单次固定单价结算，与时长无关，三档会员同步生效）。
                 </p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
@@ -686,28 +687,67 @@
                   {{ vid.id }}
                 </span>
                 <span
-                  v-if="vid.output_duration_only_billing"
+                  v-if="vid.output_duration_only_billing && !isVideoPerRequestBilling(vid.id)"
                   class="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-700 dark:bg-sky-900/30 dark:text-sky-300"
                 >
                   仅按输出秒数结算
                 </span>
+                <span
+                  v-if="isVideoPerRequestBilling(vid.id)"
+                  class="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
+                >
+                  按次计费（不随时长变化）
+                </span>
                 <span class="text-xs text-gray-400">支持分辨率：{{ vid.resolutions.map(formatVideoResLabel).join(' / ') }}</span>
               </div>
-              <div class="flex items-center gap-2">
-                <span
-                  :class="[
-                    'text-xs font-medium',
-                    isModelEnabled('video', vid.id)
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-gray-400 dark:text-gray-500'
-                  ]"
+              <div class="flex flex-wrap items-center gap-3">
+                <div
+                  v-if="supportsPerRequestVideoModel(vid)"
+                  class="inline-flex items-center rounded-lg border border-gray-200 bg-gray-100/80 p-0.5 text-xs dark:border-dark-600 dark:bg-dark-800"
+                  role="group"
+                  :aria-label="`${vid.label || vid.id} 计费方式`"
                 >
-                  {{ isModelEnabled('video', vid.id) ? '已开启' : '已关闭（客户端不可用）' }}
-                </span>
-                <Toggle
-                  :model-value="isModelEnabled('video', vid.id)"
-                  @update:model-value="setModelEnabled('video', vid.id, $event)"
-                />
+                  <button
+                    type="button"
+                    class="rounded-md px-2.5 py-1 font-medium transition-colors"
+                    :class="
+                      !isVideoPerRequestBilling(vid.id)
+                        ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white'
+                        : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                    "
+                    @click="setVideoBillingMode(vid.id, 'per_second')"
+                  >
+                    按秒计费
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md px-2.5 py-1 font-medium transition-colors"
+                    :class="
+                      isVideoPerRequestBilling(vid.id)
+                        ? 'bg-amber-500 text-white shadow-sm'
+                        : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                    "
+                    @click="setVideoBillingMode(vid.id, 'per_request')"
+                  >
+                    按次计费
+                  </button>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span
+                    :class="[
+                      'text-xs font-medium',
+                      isModelEnabled('video', vid.id)
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-gray-400 dark:text-gray-500'
+                    ]"
+                  >
+                    {{ isModelEnabled('video', vid.id) ? '已开启' : '已关闭（客户端不可用）' }}
+                  </span>
+                  <Toggle
+                    :model-value="isModelEnabled('video', vid.id)"
+                    @update:model-value="setModelEnabled('video', vid.id, $event)"
+                  />
+                </div>
               </div>
             </div>
 
@@ -716,9 +756,15 @@
                 <thead class="bg-gray-50 text-xs text-gray-500 dark:bg-dark-700/40 dark:text-gray-400">
                   <tr>
                     <th class="px-5 py-2.5">分辨率档位</th>
-                    <th class="px-4 py-2.5">无参考视频单价（元 / 秒）</th>
-                    <th class="px-4 py-2.5">有参考视频单价（元 / 秒）</th>
-                    <th class="px-4 py-2.5">示例参考（生成 5 秒）</th>
+                    <th class="px-4 py-2.5">
+                      {{ isVideoPerRequestBilling(vid.id) ? '无参考视频单价（元 / 次）' : '无参考视频单价（元 / 秒）' }}
+                    </th>
+                    <th class="px-4 py-2.5">
+                      {{ isVideoPerRequestBilling(vid.id) ? '有参考视频单价（元 / 次）' : '有参考视频单价（元 / 秒）' }}
+                    </th>
+                    <th class="px-4 py-2.5">
+                      {{ isVideoPerRequestBilling(vid.id) ? '示例参考（按次计费）' : '示例参考（生成 5 秒）' }}
+                    </th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
@@ -753,13 +799,20 @@
                       </div>
                     </td>
                     <td class="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">
-                      无参考：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'without_video_ref') * 5) }}
-                      ·
-                      <template v-if="vid.output_duration_only_billing">
-                        含参考(仅按输出5s)：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'with_video_ref') * 5) }}
+                      <template v-if="isVideoPerRequestBilling(vid.id)">
+                        无参考：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'without_video_ref')) }}/次
+                        ·
+                        含参考：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'with_video_ref')) }}/次
                       </template>
                       <template v-else>
-                        含 5s 参考：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'with_video_ref') * 10) }}
+                        无参考：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'without_video_ref') * 5) }}
+                        ·
+                        <template v-if="vid.output_duration_only_billing">
+                          含参考(仅按输出5s)：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'with_video_ref') * 5) }}
+                        </template>
+                        <template v-else>
+                          含 5s 参考：{{ formatVideoExampleCny(getVideoPrice(vid.id, res, 'with_video_ref') * 10) }}
+                        </template>
                       </template>
                     </td>
                   </tr>
@@ -1463,15 +1516,51 @@ function setImageFreeRefImages(modelId: string, raw: string) {
   dirty.value = true
 }
 
-function ensureVideoEntry(modelId: string) {
+function ensureVideoEntry(modelId: string, tier: YingzoTier = activeTier.value) {
   const key = normalizeModelKey(modelId)
-  if (!currentTierConfig.value.videos[key]) {
-    currentTierConfig.value.videos[key] = { resolution_prices: {} }
+  const tierCfg = config.value.tiers[tier]
+  if (!tierCfg.videos[key]) {
+    tierCfg.videos[key] = { resolution_prices: {} }
   }
-  if (!currentTierConfig.value.videos[key].resolution_prices) {
-    currentTierConfig.value.videos[key].resolution_prices = {}
+  if (!tierCfg.videos[key].resolution_prices) {
+    tierCfg.videos[key].resolution_prices = {}
   }
-  return currentTierConfig.value.videos[key]
+  return tierCfg.videos[key]
+}
+
+function supportsPerRequestVideoModel(target: YingzoAdminVideoModelItem | string): boolean {
+  if (typeof target !== 'string') {
+    return Boolean(target.supports_per_request_billing) || normalizeModelKey(target.id).endsWith('-eco')
+  }
+  const key = normalizeModelKey(target)
+  const meta = videoModels.value.find((m) => normalizeModelKey(m.id) === key)
+  if (meta?.supports_per_request_billing) return true
+  return key.endsWith('-eco')
+}
+
+function getVideoBillingMode(modelId: string): 'per_second' | 'per_request' {
+  const key = normalizeModelKey(modelId)
+  if (!supportsPerRequestVideoModel(key)) return 'per_second'
+  const cur = currentTierConfig.value.videos[key]?.billing_mode
+  if (cur === 'per_request' || cur === 'per_second') return cur
+  const fallback = config.value.tiers.yingzo?.videos?.[key]?.billing_mode
+  if (fallback === 'per_request') return 'per_request'
+  return 'per_second'
+}
+
+function isVideoPerRequestBilling(modelId: string): boolean {
+  return getVideoBillingMode(modelId) === 'per_request'
+}
+
+function setVideoBillingMode(modelId: string, mode: 'per_second' | 'per_request') {
+  const key = normalizeModelKey(modelId)
+  if (!supportsPerRequestVideoModel(key)) return
+  // 同一特价模型的计费方式在三档会员同步生效，各档仍独立保留各自单价
+  for (const tier of ['yingzo', 'vip', 'svip'] as YingzoTier[]) {
+    const entry = ensureVideoEntry(key, tier)
+    entry.billing_mode = mode
+  }
+  dirty.value = true
 }
 
 function getVideoPrice(
@@ -1635,11 +1724,27 @@ function handleAddVideoModel() {
   const id = newVideoModelId.value.trim().toLowerCase()
   if (!id) return
   const isKlingEco = id === 'kling-4.5-preview-eco'
+  const isHappyWanEco = id === 'happywan-eco'
+  const isMagi25Eco = id === 'magi-2.5-eco'
+  const isEco = isKlingEco || isHappyWanEco || isMagi25Eco || id.endsWith('-eco')
   if (!videoModels.value.some((m) => m.id.toLowerCase() === id)) {
     videoModels.value.push({
       id,
-      label: isKlingEco ? 'Kling 4.5 Preview 特价' : id,
-      resolutions: isKlingEco ? ['480p', '1080p'] : ['480p', '720p', '1080p', '4k']
+      label: isKlingEco
+        ? 'Kling 4.5 Preview 特价'
+        : isHappyWanEco
+          ? 'HappyWan 特价'
+          : isMagi25Eco
+            ? 'Magi-2.5 特价'
+            : id,
+      resolutions: isKlingEco
+        ? ['480p', '1080p']
+        : isHappyWanEco
+          ? ['480p', '720p', '1080p']
+          : isMagi25Eco
+            ? ['1080p']
+            : ['480p', '720p', '1080p', '4k'],
+      ...(isEco ? { supports_per_request_billing: true } : {})
     })
   }
   const entry = ensureVideoEntry(id)
@@ -1649,12 +1754,22 @@ function handleAddVideoModel() {
           '480p': { without_video_ref: 0.25, with_video_ref: 0.25 },
           '1080p': { without_video_ref: 0.75, with_video_ref: 0.75 }
         }
-      : {
-          '480p': { without_video_ref: 0.7, with_video_ref: 0.5 },
-          '720p': { without_video_ref: 1.0, with_video_ref: 0.7 },
-          '1080p': { without_video_ref: 1.8, with_video_ref: 1.2 },
-          '4k': { without_video_ref: 3.2, with_video_ref: 2.2 }
-        }
+      : isHappyWanEco
+        ? {
+            '480p': { without_video_ref: 0.15, with_video_ref: 0.15 },
+            '720p': { without_video_ref: 0.3, with_video_ref: 0.3 },
+            '1080p': { without_video_ref: 0.5, with_video_ref: 0.5 }
+          }
+        : isMagi25Eco
+          ? {
+              '1080p': { without_video_ref: 0.6, with_video_ref: 0.6 }
+            }
+          : {
+              '480p': { without_video_ref: 0.7, with_video_ref: 0.5 },
+              '720p': { without_video_ref: 1.0, with_video_ref: 0.7 },
+              '1080p': { without_video_ref: 1.8, with_video_ref: 1.2 },
+              '4k': { without_video_ref: 3.2, with_video_ref: 2.2 }
+            }
   }
   newVideoModelId.value = ''
   dirty.value = true
@@ -1728,7 +1843,10 @@ function applyDiscountFromDefault() {
         with_video_ref: roundPrice(p.with_video_ref * ratio, 3)
       }
     }
-    target.videos[modelKey] = { resolution_prices: resPrices }
+    target.videos[modelKey] = {
+      ...(vid.billing_mode ? { billing_mode: vid.billing_mode } : {}),
+      resolution_prices: resPrices
+    }
   }
   for (const [modelKey, aud] of Object.entries(base.audios || {})) {
     const nextAud: YingzoAudioModelPricing = {}

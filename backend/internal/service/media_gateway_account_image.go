@@ -410,6 +410,10 @@ func lookupFriendlyModelLabel(modelID string) string {
 		return "HappyWan"
 	case lower == "happywan-prime" || lower == "happy-wan-prime" || lower == "happywan_prime":
 		return "HappyWan Prime"
+	case lower == "happywan-eco" || lower == "happywan_eco" || lower == "happy-wan-eco" || lower == "happywan-lite" || lower == "happywan-special":
+		return "HappyWan 特价"
+	case lower == "magi-2.5-eco" || lower == "magi-2.5" || lower == "magi-2-5" || lower == "magi_2_5" || lower == "magi-2.5-lite" || lower == "magi_2_5_eco" || lower == "sand-magi-2.5":
+		return "Magi-2.5 特价"
 	case lower == "kling-4.5-preview" || lower == "kling-4.5" || lower == "kling-4-5-preview" || lower == "kling_4_5_preview" || lower == "kling4.5" || lower == "kling4.5-preview":
 		return "Kling 4.5 Preview"
 	case lower == "kling-4.5-preview-eco" || lower == "kling-4.5-eco" || lower == "kling-4.5-preview-lite" || lower == "kling-4-5-preview-eco" || lower == "kling_4_5_preview_eco" || lower == "kling4.5-eco":
