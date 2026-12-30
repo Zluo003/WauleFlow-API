@@ -155,3 +155,35 @@ func TestSettingHandler_GetPublicSettings_ExposesWeChatOAuthModeCapabilities(t *
 	require.True(t, resp.Data.WeChatOAuthOpenEnabled)
 	require.True(t, resp.Data.WeChatOAuthMPEnabled)
 }
+
+func TestSettingHandler_GetPublicSettings_ExposesClientHelpLinks(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := NewSettingHandler(service.NewSettingService(&settingHandlerPublicRepoStub{
+		values: map[string]string{
+			service.SettingKeyClientHelpLinks: `[{"title":"使用指南","url":"https://demo.feishu.cn/wiki/abc"},{"title":" ","url":"https://invalid.example.com"}]`,
+		},
+	}, &config.Config{}), "test-version")
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/settings/public", nil)
+
+	h.GetPublicSettings(c)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var resp struct {
+		Code int `json:"code"`
+		Data struct {
+			ClientHelpLinks []struct {
+				Title string `json:"title"`
+				URL   string `json:"url"`
+			} `json:"client_help_links"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+	require.Equal(t, 0, resp.Code)
+	require.Len(t, resp.Data.ClientHelpLinks, 1)
+	require.Equal(t, "使用指南", resp.Data.ClientHelpLinks[0].Title)
+	require.Equal(t, "https://demo.feishu.cn/wiki/abc", resp.Data.ClientHelpLinks[0].URL)
+}

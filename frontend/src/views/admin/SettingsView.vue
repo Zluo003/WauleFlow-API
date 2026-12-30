@@ -6839,6 +6839,154 @@
                 </p>
               </div>
 
+              <!-- Client Help Links -->
+              <div>
+                <label
+                  class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  {{ t("admin.settings.site.clientHelpLinks.title") }}
+                </label>
+                <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t("admin.settings.site.clientHelpLinks.description") }}
+                </p>
+                <div class="space-y-3">
+                  <div
+                    v-for="(item, index) in form.client_help_links"
+                    :key="index"
+                    class="rounded-lg border border-gray-200 p-4 dark:border-dark-600"
+                  >
+                    <div class="mb-3 flex items-center justify-between">
+                      <span
+                        class="text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        {{
+                          t("admin.settings.site.clientHelpLinks.itemLabel", {
+                            n: index + 1,
+                          })
+                        }}
+                      </span>
+                      <div class="flex items-center gap-1">
+                        <button
+                          v-if="index > 0"
+                          type="button"
+                          class="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-700"
+                          :title="t('admin.settings.site.clientHelpLinks.moveUp')"
+                          @click="moveClientHelpLink(index, -1)"
+                        >
+                          <svg
+                            class="h-4 w-4"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="2"
+                          >
+                            <path
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              d="M5 15l7-7 7 7"
+                            />
+                          </svg>
+                        </button>
+                        <button
+                          v-if="index < form.client_help_links.length - 1"
+                          type="button"
+                          class="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-700"
+                          :title="t('admin.settings.site.clientHelpLinks.moveDown')"
+                          @click="moveClientHelpLink(index, 1)"
+                        >
+                          <svg
+                            class="h-4 w-4"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="2"
+                          >
+                            <path
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              d="M19 9l-7 7-7-7"
+                            />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          class="rounded p-1 text-red-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20"
+                          :title="t('admin.settings.site.clientHelpLinks.remove')"
+                          @click="removeClientHelpLink(index)"
+                        >
+                          <svg
+                            class="h-4 w-4"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="2"
+                          >
+                            <path
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400"
+                        >
+                          {{ t("admin.settings.site.clientHelpLinks.titleLabel") }}
+                        </label>
+                        <input
+                          v-model="item.title"
+                          type="text"
+                          class="input text-sm"
+                          :placeholder="
+                            t('admin.settings.site.clientHelpLinks.titlePlaceholder')
+                          "
+                        />
+                      </div>
+                      <div>
+                        <label
+                          class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400"
+                        >
+                          {{ t("admin.settings.site.clientHelpLinks.urlLabel") }}
+                        </label>
+                        <input
+                          v-model="item.url"
+                          type="url"
+                          class="input font-mono text-sm"
+                          :placeholder="
+                            t('admin.settings.site.clientHelpLinks.urlPlaceholder')
+                          "
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  v-if="form.client_help_links.length < 20"
+                  type="button"
+                  class="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border-2 border-dashed border-gray-300 px-4 py-2.5 text-sm text-gray-500 transition-colors hover:border-primary-400 hover:text-primary-600 dark:border-dark-600 dark:text-gray-400 dark:hover:border-primary-500 dark:hover:text-primary-400"
+                  @click="addClientHelpLink"
+                >
+                  <svg
+                    class="h-4 w-4"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    stroke-width="2"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M12 4v16m8-8H4"
+                    />
+                  </svg>
+                  {{ t("admin.settings.site.clientHelpLinks.add") }}
+                </button>
+              </div>
+
               <!-- Site Logo Upload -->
               <div>
                 <label
@@ -10035,6 +10183,10 @@ const form = reactive<SettingsForm>({
     endpoint: string;
     description: string;
   }>,
+  client_help_links: [] as Array<{
+    title: string;
+    url: string;
+  }>,
   frontend_url: "",
   smtp_host: "",
   smtp_port: 587,
@@ -11064,6 +11216,25 @@ function removeEndpoint(index: number) {
   form.custom_endpoints.splice(index, 1);
 }
 
+// Client help links management
+function addClientHelpLink() {
+  if (form.client_help_links.length >= 20) return;
+  form.client_help_links.push({ title: "", url: "" });
+}
+
+function removeClientHelpLink(index: number) {
+  form.client_help_links.splice(index, 1);
+}
+
+function moveClientHelpLink(index: number, delta: number) {
+  const targetIndex = index + delta;
+  if (targetIndex < 0 || targetIndex >= form.client_help_links.length) return;
+  const items = form.client_help_links;
+  const temp = items[index];
+  items[index] = items[targetIndex];
+  items[targetIndex] = temp;
+}
+
 function addLoginAgreementDocument() {
   form.login_agreement_documents.push({
     id: `custom-${Date.now().toString(36)}`,
@@ -11314,6 +11485,12 @@ async function loadSettings() {
     form.default_subscriptions = normalizeDefaultSubscriptionSettings(
       settings.default_subscriptions,
     );
+    form.client_help_links = Array.isArray(settings.client_help_links)
+      ? settings.client_help_links.map((item) => ({
+          title: item.title || "",
+          url: item.url || "",
+        }))
+      : [];
     registrationEmailSuffixWhitelistTags.value =
       normalizeRegistrationEmailSuffixDomains(
         settings.registration_email_suffix_whitelist,
@@ -11647,6 +11824,27 @@ async function saveSettings() {
     // Optional URL fields: auto-clear invalid values so they don't cause backend 400 errors
     if (!isValidHttpUrl(form.frontend_url)) form.frontend_url = "";
     if (!isValidHttpUrl(form.doc_url)) form.doc_url = "";
+
+    const normalizedClientHelpLinks: Array<{ title: string; url: string }> = [];
+    for (let i = 0; i < form.client_help_links.length; i++) {
+      const title = (form.client_help_links[i]?.title || "").trim();
+      const url = (form.client_help_links[i]?.url || "").trim();
+      if (!title && !url) continue;
+      if (!title) {
+        appStore.showError(
+          t("admin.settings.site.clientHelpLinks.titleRequired", { n: i + 1 }),
+        );
+        return;
+      }
+      if (!url || !isValidHttpUrl(url)) {
+        appStore.showError(
+          t("admin.settings.site.clientHelpLinks.urlInvalid", { n: i + 1 }),
+        );
+        return;
+      }
+      normalizedClientHelpLinks.push({ title, url });
+    }
+    form.client_help_links = normalizedClientHelpLinks;
     syncWeChatConnectMode();
     const wechatStoredMode = deriveWeChatConnectStoredMode(
       form.wechat_connect_open_enabled,
@@ -11748,6 +11946,7 @@ async function saveSettings() {
       table_page_size_options: form.table_page_size_options,
       custom_menu_items: form.custom_menu_items,
       custom_endpoints: form.custom_endpoints,
+      client_help_links: normalizedClientHelpLinks,
       frontend_url: form.frontend_url,
       smtp_host: form.smtp_host,
       smtp_port: form.smtp_port,

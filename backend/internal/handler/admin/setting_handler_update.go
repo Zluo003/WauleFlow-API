@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
@@ -175,6 +176,7 @@ type UpdateSettingsRequest struct {
 	TablePageSizeOptions        []int                 `json:"table_page_size_options"`
 	CustomMenuItems             *[]dto.CustomMenuItem `json:"custom_menu_items"`
 	CustomEndpoints             *[]dto.CustomEndpoint `json:"custom_endpoints"`
+	ClientHelpLinks             *[]dto.ClientHelpLink `json:"client_help_links"`
 
 	// 默认配置
 	DefaultConcurrency                        int                               `json:"default_concurrency"`
@@ -1449,6 +1451,57 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		customEndpointsJSON = string(endpointBytes)
 	}
 
+	// 客户端使用帮助链接验证（标题 + 绝对 http/https URL，支持飞书文档等）
+	const (
+		maxClientHelpLinks    = 20
+		maxHelpLinkTitleRunes = 80
+		maxHelpLinkURLLen     = 2048
+	)
+
+	clientHelpLinksJSON := previousSettings.ClientHelpLinks
+	if req.ClientHelpLinks != nil {
+		rawLinks := *req.ClientHelpLinks
+		if len(rawLinks) > maxClientHelpLinks {
+			response.BadRequest(c, "Too many client help links (max 20)")
+			return
+		}
+		normalizedLinks := make([]dto.ClientHelpLink, 0, len(rawLinks))
+		for _, item := range rawLinks {
+			title := strings.TrimSpace(item.Title)
+			urlTrimmed := strings.TrimSpace(item.URL)
+			if title == "" {
+				response.BadRequest(c, "Client help link title is required")
+				return
+			}
+			if utf8.RuneCountInString(title) > maxHelpLinkTitleRunes {
+				response.BadRequest(c, "Client help link title is too long (max 80 characters)")
+				return
+			}
+			if urlTrimmed == "" {
+				response.BadRequest(c, "Client help link URL is required")
+				return
+			}
+			if len(urlTrimmed) > maxHelpLinkURLLen {
+				response.BadRequest(c, "Client help link URL is too long (max 2048 characters)")
+				return
+			}
+			if err := config.ValidateAbsoluteHTTPURL(urlTrimmed); err != nil {
+				response.BadRequest(c, "Client help link URL must be an absolute http(s) URL")
+				return
+			}
+			normalizedLinks = append(normalizedLinks, dto.ClientHelpLink{
+				Title: title,
+				URL:   urlTrimmed,
+			})
+		}
+		helpBytes, err := json.Marshal(normalizedLinks)
+		if err != nil {
+			response.BadRequest(c, "Failed to serialize client help links")
+			return
+		}
+		clientHelpLinksJSON = string(helpBytes)
+	}
+
 	// Ops metrics collector interval validation (seconds).
 	if req.OpsMetricsIntervalSeconds != nil {
 		v := *req.OpsMetricsIntervalSeconds
@@ -1709,6 +1762,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		TablePageSizeOptions:                   req.TablePageSizeOptions,
 		CustomMenuItems:                        customMenuJSON,
 		CustomEndpoints:                        customEndpointsJSON,
+		ClientHelpLinks:                        clientHelpLinksJSON,
 		DefaultConcurrency:                     req.DefaultConcurrency,
 		DefaultBalance:                         req.DefaultBalance,
 		AffiliateRebateRate:                    affiliateRebateRate,
@@ -2404,6 +2458,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		TablePageSizeOptions:                                   updatedSettings.TablePageSizeOptions,
 		CustomMenuItems:                                        dto.ParseCustomMenuItems(updatedSettings.CustomMenuItems),
 		CustomEndpoints:                                        dto.ParseCustomEndpoints(updatedSettings.CustomEndpoints),
+		ClientHelpLinks:                                        dto.ParseClientHelpLinks(updatedSettings.ClientHelpLinks),
 		DefaultConcurrency:                                     updatedSettings.DefaultConcurrency,
 		DefaultBalance:                                         updatedSettings.DefaultBalance,
 		AffiliateRebateRate:                                    updatedSettings.AffiliateRebateRate,

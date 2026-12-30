@@ -202,6 +202,11 @@ export interface CustomEndpoint {
   description: string
 }
 
+export interface ClientHelpLink {
+  title: string
+  url: string
+}
+
 export interface LoginAgreementDocument {
   id: string
   title: string
@@ -247,6 +252,7 @@ export interface PublicSettings {
   table_page_size_options: number[]
   custom_menu_items: CustomMenuItem[]
   custom_endpoints: CustomEndpoint[]
+  client_help_links?: ClientHelpLink[]
   linuxdo_oauth_enabled: boolean
   dingtalk_oauth_enabled?: boolean
   wechat_oauth_enabled: boolean

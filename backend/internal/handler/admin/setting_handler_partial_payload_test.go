@@ -203,3 +203,44 @@ func TestUpdateSettingsSubscriptionEnabledIsWritableAndKeptWhenOmitted(t *testin
 	require.Equal(t, "false", repo.values[service.SettingKeySubscriptionEnabled],
 		"a payload without subscription_enabled must not flip the stored value back to true")
 }
+
+func TestUpdateSettingsClientHelpLinksValidationAndPersistence(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{})
+
+	// 拒绝非 http(s) URL
+	rec := doUpdateSettings(t, h, map[string]any{
+		"client_help_links": []map[string]string{
+			{"title": "非法协议", "url": "javascript:alert(1)"},
+		},
+	}, nil)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// 拒绝空标题
+	rec = doUpdateSettings(t, h, map[string]any{
+		"client_help_links": []map[string]string{
+			{"title": "   ", "url": "https://demo.feishu.cn/wiki/guide"},
+		},
+	}, nil)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// 合法保存（自动裁剪空白）
+	rec = doUpdateSettings(t, h, map[string]any{
+		"client_help_links": []map[string]string{
+			{"title": " 飞书使用手册 ", "url": " https://demo.feishu.cn/wiki/guide "},
+			{"title": "常见问题", "url": "https://demo.feishu.cn/docx/faq"},
+		},
+	}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.JSONEq(t,
+		`[{"title":"飞书使用手册","url":"https://demo.feishu.cn/wiki/guide"},{"title":"常见问题","url":"https://demo.feishu.cn/docx/faq"}]`,
+		repo.values[service.SettingKeyClientHelpLinks],
+	)
+
+	// 后续局部更新未携带 client_help_links 时必须保留已存储值
+	rec = doUpdateSettings(t, h, map[string]any{"site_name": "WauleFlow"}, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.JSONEq(t,
+		`[{"title":"飞书使用手册","url":"https://demo.feishu.cn/wiki/guide"},{"title":"常见问题","url":"https://demo.feishu.cn/docx/faq"}]`,
+		repo.values[service.SettingKeyClientHelpLinks],
+	)
+}

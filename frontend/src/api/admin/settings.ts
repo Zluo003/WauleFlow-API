@@ -7,6 +7,7 @@ import { apiClient } from "../client";
 import { listPlatformIds } from "@/constants/platformCatalog";
 import type {
   AccountPlatform,
+  ClientHelpLink,
   CustomEndpoint,
   CustomMenuItem,
   LoginAgreementDocument,
@@ -529,6 +530,7 @@ export interface SystemSettings {
   team_max_members_default?: number;
   custom_menu_items: CustomMenuItem[];
   custom_endpoints: CustomEndpoint[];
+  client_help_links: ClientHelpLink[];
   // SMTP settings
   smtp_host: string;
   smtp_port: number;
@@ -892,6 +894,7 @@ export interface UpdateSettingsRequest {
   team_max_members_default?: number;
   custom_menu_items?: CustomMenuItem[];
   custom_endpoints?: CustomEndpoint[];
+  client_help_links?: ClientHelpLink[];
   smtp_host?: string;
   smtp_port?: number;
   smtp_username?: string;

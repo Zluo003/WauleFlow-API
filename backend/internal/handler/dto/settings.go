@@ -26,6 +26,12 @@ type CustomEndpoint struct {
 	Description string `json:"description"`
 }
 
+// ClientHelpLink represents an admin-configured desktop client help document entry (title + URL).
+type ClientHelpLink struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
 // SystemSettings represents the admin settings API response payload.
 type SystemSettings struct {
 	RegistrationEnabled                    bool                     `json:"registration_enabled"`
@@ -171,6 +177,7 @@ type SystemSettings struct {
 	TablePageSizeOptions        []int            `json:"table_page_size_options"`
 	CustomMenuItems             []CustomMenuItem `json:"custom_menu_items"`
 	CustomEndpoints             []CustomEndpoint `json:"custom_endpoints"`
+	ClientHelpLinks             []ClientHelpLink `json:"client_help_links"`
 
 	DefaultConcurrency           int                          `json:"default_concurrency"`
 	DefaultBalance               float64                      `json:"default_balance"`
@@ -417,6 +424,7 @@ type PublicSettings struct {
 	TablePageSizeOptions                []int                    `json:"table_page_size_options"`
 	CustomMenuItems                     []CustomMenuItem         `json:"custom_menu_items"`
 	CustomEndpoints                     []CustomEndpoint         `json:"custom_endpoints"`
+	ClientHelpLinks                     []ClientHelpLink         `json:"client_help_links"`
 	DingTalkOAuthEnabled                bool                     `json:"dingtalk_oauth_enabled"`
 	LinuxDoOAuthEnabled                 bool                     `json:"linuxdo_oauth_enabled"`
 	WeChatOAuthEnabled                  bool                     `json:"wechat_oauth_enabled"`
@@ -647,4 +655,30 @@ func ParseCustomEndpoints(raw string) []CustomEndpoint {
 		return []CustomEndpoint{}
 	}
 	return items
+}
+
+// ParseClientHelpLinks parses a JSON string into a slice of ClientHelpLink.
+// Returns empty slice on empty/invalid input.
+func ParseClientHelpLinks(raw string) []ClientHelpLink {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "[]" {
+		return []ClientHelpLink{}
+	}
+	var items []ClientHelpLink
+	if err := json.Unmarshal([]byte(raw), &items); err != nil {
+		return []ClientHelpLink{}
+	}
+	filtered := make([]ClientHelpLink, 0, len(items))
+	for _, item := range items {
+		title := strings.TrimSpace(item.Title)
+		url := strings.TrimSpace(item.URL)
+		if title == "" || url == "" {
+			continue
+		}
+		filtered = append(filtered, ClientHelpLink{
+			Title: title,
+			URL:   url,
+		})
+	}
+	return filtered
 }
