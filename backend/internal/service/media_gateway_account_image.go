@@ -412,6 +412,12 @@ func lookupFriendlyModelLabel(modelID string) string {
 		return "HappyWan Prime"
 	case lower == "happywan-eco" || lower == "happywan_eco" || lower == "happy-wan-eco" || lower == "happywan-lite" || lower == "happywan-special":
 		return "HappyWan 特价"
+	case lower == "happywan-prime-eco" || lower == "happywan_prime_eco" || lower == "happy-wan-prime-eco" || lower == "happywan-prime-lite" || lower == "happywan-prime-special":
+		return "HappyWan Prime 特价"
+	case lower == "seedance-2.6-eco" || lower == "seedance-2-6-eco" || lower == "seedance_2_6_eco" || lower == "doubao-seedance-2.6-eco" || lower == "seedance-2.6-lite" || lower == "seedance-2.6-special":
+		return "Seedance 2.6 特价"
+	case lower == "seedance-2.6-flash-eco" || lower == "seedance-2-6-flash-eco" || lower == "seedance_2_6_flash_eco" || lower == "doubao-seedance-2.6-flash-eco" || lower == "seedance-2.6-flash-lite" || lower == "seedance-2.6-flash-special":
+		return "Seedance 2.6 Flash 特价"
 	case lower == "magi-2.5-eco" || lower == "magi-2.5" || lower == "magi-2-5" || lower == "magi_2_5" || lower == "magi-2.5-lite" || lower == "magi_2_5_eco" || lower == "sand-magi-2.5":
 		return "Magi-2.5 特价"
 	case lower == "kling-4.5-preview" || lower == "kling-4.5" || lower == "kling-4-5-preview" || lower == "kling_4_5_preview" || lower == "kling4.5" || lower == "kling4.5-preview":

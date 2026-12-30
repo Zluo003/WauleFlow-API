@@ -488,6 +488,22 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 					"1080p": {WithoutVideoRef: 0.351, WithVideoRef: 0.689},
 				},
 			},
+			VideoModelSeedance26Eco: {
+				BillingMode: VideoBillingModePerSecond,
+				ResolutionPrices: map[string]YingzoVideoTierPrice{
+					"720p":  {WithoutVideoRef: 0.20, WithVideoRef: 0.30},
+					"1080p": {WithoutVideoRef: 0.70, WithVideoRef: 1.40},
+					"4k":    {WithoutVideoRef: 1.20, WithVideoRef: 2.40},
+				},
+			},
+			VideoModelSeedance26FlashEco: {
+				BillingMode: VideoBillingModePerSecond,
+				ResolutionPrices: map[string]YingzoVideoTierPrice{
+					"480p":  {WithoutVideoRef: 0.04, WithVideoRef: 0.08},
+					"720p":  {WithoutVideoRef: 0.06, WithVideoRef: 0.12},
+					"1080p": {WithoutVideoRef: 0.25, WithVideoRef: 0.50},
+				},
+			},
 			VideoModelHappyWan: {
 				ResolutionPrices: map[string]YingzoVideoTierPrice{
 					"480p":  {WithoutVideoRef: 0.30, WithVideoRef: 0.30},
@@ -508,6 +524,14 @@ func defaultYingzoTierPricingConfig() YingzoTierPricingConfig {
 					"480p":  {WithoutVideoRef: 0.15, WithVideoRef: 0.15},
 					"720p":  {WithoutVideoRef: 0.30, WithVideoRef: 0.30},
 					"1080p": {WithoutVideoRef: 0.50, WithVideoRef: 0.50},
+				},
+			},
+			VideoModelHappyWanPrimeEco: {
+				BillingMode: VideoBillingModePerSecond,
+				ResolutionPrices: map[string]YingzoVideoTierPrice{
+					"480p":  {WithoutVideoRef: 0.12, WithVideoRef: 0.12},
+					"720p":  {WithoutVideoRef: 0.24, WithVideoRef: 0.24},
+					"1080p": {WithoutVideoRef: 0.42, WithVideoRef: 0.42},
 				},
 			},
 			VideoModelMagi2: {

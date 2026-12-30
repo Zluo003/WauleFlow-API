@@ -463,7 +463,7 @@ func TestImageAccountPool_429Failover_CatalogAndConnectionProbe(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, topModels, 3)
 	require.Len(t, imgCatalog.VideoAdapters, 8)
-	require.Len(t, imgCatalog.VideoModels, 15)
+	require.Len(t, imgCatalog.VideoModels, 18)
 	require.Len(t, imgCatalog.ImageAdapters, 5)
 	require.Len(t, imgCatalog.ImageModels, 3)
 	require.Equal(t, ImageModelSeedream55, imgCatalog.ImageModels[0].ID)

@@ -328,9 +328,27 @@ describe('NSKeven video adapter & Kling 4.5 Preview Eco admin frontend integrati
     const vippromptAdapter = DEFAULT_MEDIA_ADAPTERS.find((a) => a.type === 'vipprompt')
     expect(vippromptAdapter).toBeTruthy()
     expect(vippromptAdapter?.default_base_url).toBe('https://vipprompt.cn')
-    expect(vippromptAdapter?.default_models).toEqual(['kling-4.5-preview-eco'])
-    expect(vippromptAdapter?.default_upstream_models?.['kling-4.5-preview-eco']).toBe('Lz-kling-4.5-条')
-    expect(vippromptAdapter?.default_model_resolutions?.['kling-4.5-preview-eco']).toEqual(['480p', '1080p'])
+    expect(vippromptAdapter?.default_models).toEqual([
+      'kling-4.5-preview-eco',
+      'happywan-eco',
+      'happywan-prime-eco',
+      'seedance-2.6-eco',
+      'seedance-2.6-flash-eco'
+    ])
+    expect(vippromptAdapter?.default_upstream_models).toEqual({
+      'kling-4.5-preview-eco': 'Lz-kling-4.5-条',
+      'happywan-eco': 'happywan-官key',
+      'happywan-prime-eco': 'happywan-prime-官key',
+      'seedance-2.6-eco': 'Lz-sd-2.6',
+      'seedance-2.6-flash-eco': 'Lz-sd-2.6-flash'
+    })
+    expect(vippromptAdapter?.default_model_resolutions).toEqual({
+      'kling-4.5-preview-eco': ['480p', '1080p'],
+      'happywan-eco': ['480p', '720p', '1080p'],
+      'happywan-prime-eco': ['480p', '720p', '1080p'],
+      'seedance-2.6-eco': ['720p', '1080p', '4k'],
+      'seedance-2.6-flash-eco': ['480p', '720p', '1080p']
+    })
 
     const happyWanEco = DEFAULT_VIDEO_MODELS.find((m) => m.id === 'happywan-eco')
     expect(happyWanEco).toBeTruthy()
@@ -343,7 +361,46 @@ describe('NSKeven video adapter & Kling 4.5 Preview Eco admin frontend integrati
     expect(happyWanEco?.supports_audio).toBe(true)
     expect(happyWanEco?.supports_retake).toBe(true)
     expect(happyWanEco?.supports_draft_mode).toBe(false)
-    expect(happyWanEco?.supported_adapters).toEqual(['nskeven'])
+    expect(happyWanEco?.supported_adapters).toEqual(['nskeven', 'vipprompt'])
+
+    const happyWanPrimeEco = DEFAULT_VIDEO_MODELS.find((m) => m.id === 'happywan-prime-eco')
+    expect(happyWanPrimeEco).toBeTruthy()
+    expect(happyWanPrimeEco?.label).toBe('HappyWan Prime 特价')
+    expect(happyWanPrimeEco?.family).toBe('happywan')
+    expect(happyWanPrimeEco?.min_duration).toBe(4)
+    expect(happyWanPrimeEco?.max_duration).toBe(45)
+    expect(happyWanPrimeEco?.resolutions).toEqual(['480p', '720p', '1080p'])
+    expect(happyWanPrimeEco?.ratios).toEqual(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'])
+    expect(happyWanPrimeEco?.supports_audio).toBe(true)
+    expect(happyWanPrimeEco?.supports_retake).toBe(true)
+    expect(happyWanPrimeEco?.supports_draft_mode).toBe(false)
+    expect(happyWanPrimeEco?.supported_adapters).toEqual(['vipprompt'])
+
+    const seedance26Eco = DEFAULT_VIDEO_MODELS.find((m) => m.id === 'seedance-2.6-eco')
+    expect(seedance26Eco).toBeTruthy()
+    expect(seedance26Eco?.label).toBe('Seedance 2.6 特价')
+    expect(seedance26Eco?.family).toBe('seedance')
+    expect(seedance26Eco?.min_duration).toBe(4)
+    expect(seedance26Eco?.max_duration).toBe(30)
+    expect(seedance26Eco?.resolutions).toEqual(['720p', '1080p', '4k'])
+    expect(seedance26Eco?.ratios).toEqual(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'])
+    expect(seedance26Eco?.supports_audio).toBe(true)
+    expect(seedance26Eco?.supports_retake).toBe(true)
+    expect(seedance26Eco?.supports_draft_mode).toBe(false)
+    expect(seedance26Eco?.supported_adapters).toEqual(['vipprompt'])
+
+    const seedance26FlashEco = DEFAULT_VIDEO_MODELS.find((m) => m.id === 'seedance-2.6-flash-eco')
+    expect(seedance26FlashEco).toBeTruthy()
+    expect(seedance26FlashEco?.label).toBe('Seedance 2.6 Flash 特价')
+    expect(seedance26FlashEco?.family).toBe('seedance')
+    expect(seedance26FlashEco?.min_duration).toBe(4)
+    expect(seedance26FlashEco?.max_duration).toBe(30)
+    expect(seedance26FlashEco?.resolutions).toEqual(['480p', '720p', '1080p'])
+    expect(seedance26FlashEco?.ratios).toEqual(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'])
+    expect(seedance26FlashEco?.supports_audio).toBe(true)
+    expect(seedance26FlashEco?.supports_retake).toBe(true)
+    expect(seedance26FlashEco?.supports_draft_mode).toBe(false)
+    expect(seedance26FlashEco?.supported_adapters).toEqual(['vipprompt'])
 
     const magi25Eco = DEFAULT_VIDEO_MODELS.find((m) => m.id === 'magi-2.5-eco')
     expect(magi25Eco).toBeTruthy()

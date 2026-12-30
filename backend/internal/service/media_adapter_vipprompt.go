@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,19 +13,26 @@ import (
 )
 
 const (
-	defaultVipPromptBaseURL          = "https://vipprompt.cn"
-	vippromptUpstreamModelKling45Eco = "Lz-kling-4.5-条"
-	vippromptMaxTaskIDLen            = 120
+	defaultVipPromptBaseURL                  = "https://vipprompt.cn"
+	vippromptUpstreamModelKling45Eco         = "Lz-kling-4.5-条"
+	vippromptUpstreamModelHappyWanEco        = "happywan-官key"
+	vippromptUpstreamModelHappyWanPrimeEco   = "happywan-prime-官key"
+	vippromptUpstreamModelSeedance26Eco      = "Lz-sd-2.6"
+	vippromptUpstreamModelSeedance26FlashEco = "Lz-sd-2.6-flash"
+	vippromptMaxTaskIDLen                    = 120
 )
 
 // VipPromptVideoAdapter 适配狼帧统一视频生成协议（POST /v1/videos、GET /v1/videos/tasks/{id}）。
 // 核心约束：
-// 1. 面向 kling-4.5-preview-eco（Kling 4.5 Preview 特价）：默认上游模型 Lz-kling-4.5-条，支持管理员自定义上游模型名（完整保留中文/标点/大小写）；
-// 2. 仅支持文生、单首帧（first_frame_url）与首尾帧（first_frame_url + last_frame_url），不支持参考图/视频/音频与 480p→1080p 样片转正；
-// 3. 严格按狼帧协议发送大写分辨率（480P / 1080P）、整数 duration、合法 X-LF-Task-ID，绝不发送 media / video_mode / videoUrls / draft / generate_audio / seed / watermark；
-// 4. 受理同时兼容 HTTP 200/202 且校验 ok/status，任务号按 id -> task_id -> taskId -> X-Task-Id 读取，不等待 upstreamTaskId；
-// 5. 查询严格遵守狼帧文档红线：单次 404、succeeded 但无视频地址、failed 但 billingStatus == release_pending 均继续轮询而非提前终止；
-// 6. 视频地址若为相对路径（如 /v/xxx.mp4）自动拼接站点地址，下载跟随 302 且跨域自动剥离 Authorization。
+//  1. 支持 Kling 4.5 Preview 特价（默认 Lz-kling-4.5-条，仅文生与首/首尾帧，不支持参考模式与样片转正）；
+//  2. 支持 HappyWan 特价（默认 happywan-官key）、HappyWan Prime 特价（默认 happywan-prime-官key）、
+//     Seedance 2.6 特价（默认 Lz-sd-2.6）与 Seedance 2.6 Flash 特价（默认 Lz-sd-2.6-flash），能力对齐对应官方版：
+//     支持文生、首/首尾帧、全能多模态参考（media 数组）与视频编辑（video_mode: "edit" + videoUrls）；
+//  3. 所有模型均支持管理员自定义上游模型 ID（完整保留中文/标点/大小写）；
+//  4. 严格按狼帧协议发送大写分辨率（480P / 720P / 1080P / 4K）、整数 duration、合法 X-LF-Task-ID，绝不发送 draft / generate_audio / seed / watermark；
+//  5. 受理同时兼容 HTTP 200/202 且校验 ok/status，任务号按 id -> task_id -> taskId -> X-Task-Id 读取，不等待 upstreamTaskId；
+//  6. 查询严格遵守狼帧文档红线：单次 404、succeeded 但无视频地址、failed 但 billingStatus == release_pending 均继续轮询而非提前终止；
+//  7. 视频地址若为相对路径（如 /v/xxx.mp4）自动拼接站点地址，下载跟随 302 且跨域自动剥离 Authorization。
 type VipPromptVideoAdapter struct {
 	httpClient *http.Client
 }
@@ -64,16 +72,58 @@ func (a *VipPromptVideoAdapter) normalizeBaseURL(raw string) string {
 	return u
 }
 
+func isVipPromptKlingModel(logicalModel, configuredUpstream string) bool {
+	if spec, ok := GetBuiltinVideoModelSpec(logicalModel); ok {
+		return spec.ID == VideoModelKling45PreviewEco || spec.ID == VideoModelKling45Preview
+	}
+	lowerLogical := strings.ToLower(strings.TrimSpace(logicalModel))
+	if lowerLogical != "" {
+		return strings.Contains(lowerLogical, "kling")
+	}
+	lowerUp := strings.ToLower(strings.TrimSpace(configuredUpstream))
+	return lowerUp == "" || strings.Contains(lowerUp, "kling")
+}
+
 func resolveVipPromptUpstreamModel(configuredUpstream, logicalModel string) string {
 	trimmed := strings.TrimSpace(configuredUpstream)
 	logicalTrimmed := strings.TrimSpace(logicalModel)
-	if trimmed == "" ||
-		strings.EqualFold(trimmed, VideoModelKling45PreviewEco) ||
-		strings.EqualFold(trimmed, VideoModelKling45Preview) ||
-		(logicalTrimmed != "" && strings.EqualFold(trimmed, logicalTrimmed)) {
-		return vippromptUpstreamModelKling45Eco
+	if isVipPromptKlingModel(logicalTrimmed, trimmed) {
+		if trimmed == "" ||
+			strings.EqualFold(trimmed, VideoModelKling45PreviewEco) ||
+			strings.EqualFold(trimmed, VideoModelKling45Preview) ||
+			(logicalTrimmed != "" && strings.EqualFold(trimmed, logicalTrimmed)) {
+			return vippromptUpstreamModelKling45Eco
+		}
+		return trimmed
 	}
-	return trimmed
+	if spec, ok := GetBuiltinVideoModelSpec(logicalTrimmed); ok {
+		switch spec.ID {
+		case VideoModelHappyWanEco:
+			if trimmed == "" || strings.EqualFold(trimmed, VideoModelHappyWanEco) || strings.EqualFold(trimmed, logicalTrimmed) {
+				return vippromptUpstreamModelHappyWanEco
+			}
+			return trimmed
+		case VideoModelHappyWanPrimeEco:
+			if trimmed == "" || strings.EqualFold(trimmed, VideoModelHappyWanPrimeEco) || strings.EqualFold(trimmed, logicalTrimmed) {
+				return vippromptUpstreamModelHappyWanPrimeEco
+			}
+			return trimmed
+		case VideoModelSeedance26Eco:
+			if trimmed == "" || strings.EqualFold(trimmed, VideoModelSeedance26Eco) || strings.EqualFold(trimmed, logicalTrimmed) {
+				return vippromptUpstreamModelSeedance26Eco
+			}
+			return trimmed
+		case VideoModelSeedance26FlashEco:
+			if trimmed == "" || strings.EqualFold(trimmed, VideoModelSeedance26FlashEco) || strings.EqualFold(trimmed, logicalTrimmed) {
+				return vippromptUpstreamModelSeedance26FlashEco
+			}
+			return trimmed
+		}
+	}
+	if trimmed != "" {
+		return trimmed
+	}
+	return logicalTrimmed
 }
 
 // formatVipPromptResolution 按狼帧文档约定将分辨率转为大写后缀（如 480p -> 480P、1080p -> 1080P）。
@@ -231,6 +281,7 @@ func (a *VipPromptVideoAdapter) Submit(ctx context.Context, creds VideoAccountCr
 	if spec == nil {
 		return nil, errors.New("video job spec is required")
 	}
+	isKlingEco := isVipPromptKlingModel(spec.LogicalModel, spec.UpstreamModel)
 	logicalLabel := firstNonEmpty(strings.TrimSpace(spec.LogicalModel), VideoModelKling45PreviewEco)
 
 	if strings.TrimSpace(spec.DraftTaskID) != "" {
@@ -267,11 +318,22 @@ func (a *VipPromptVideoAdapter) Submit(ctx context.Context, creds VideoAccountCr
 			ShouldFailover: false,
 		}
 	}
-	if len(imageURLs) > 0 || len(videoURLs) > 0 || len(audioURLs) > 0 {
+	hasFrames := spec.FirstFrameURL != "" || spec.LastFrameURL != ""
+	hasRefs := len(imageURLs) > 0 || len(videoURLs) > 0 || len(audioURLs) > 0
+	if isKlingEco {
+		if hasRefs {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "VIPPROMPT_UNSUPPORTED_REFERENCES",
+				Message:        "kling-4.5-preview-eco only supports first_frame and last_frame images, not reference images, videos, or audios",
+				ShouldFailover: false,
+			}
+		}
+	} else if hasFrames && hasRefs {
 		return nil, &UpstreamVideoError{
 			HTTPStatus:     http.StatusBadRequest,
-			Code:           "VIPPROMPT_UNSUPPORTED_REFERENCES",
-			Message:        "kling-4.5-preview-eco only supports first_frame and last_frame images, not reference images, videos, or audios",
+			Code:           "CONFLICTING_FRAME_AND_REFERENCES",
+			Message:        "first_frame/last_frame cannot be mixed with reference images, videos, or audios",
 			ShouldFailover: false,
 		}
 	}
@@ -286,46 +348,163 @@ func (a *VipPromptVideoAdapter) Submit(ctx context.Context, creds VideoAccountCr
 		}
 	}
 
-	res := NormalizeVideoResolution(spec.Resolution, "1080p")
-	if res != "480p" && res != "1080p" {
-		return nil, &UpstreamVideoError{
-			HTTPStatus:     http.StatusBadRequest,
-			Code:           "INVALID_RESOLUTION",
-			Message:        fmt.Sprintf("kling-4.5-preview-eco only supports 480p or 1080p resolution (got %q)", res),
-			ShouldFailover: false,
+	var res string
+	var dur int
+	var ratio string
+	isEditMode := false
+	if isKlingEco {
+		res = NormalizeVideoResolution(spec.Resolution, "1080p")
+		if res != "480p" && res != "1080p" {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_RESOLUTION",
+				Message:        fmt.Sprintf("kling-4.5-preview-eco only supports 480p or 1080p resolution (got %q)", res),
+				ShouldFailover: false,
+			}
 		}
-	}
-
-	dur := spec.Duration
-	if !spec.DurationExplicit && dur <= 0 {
-		dur = 5
-	}
-	if dur < 4 || dur > 45 {
-		return nil, &UpstreamVideoError{
-			HTTPStatus:     http.StatusBadRequest,
-			Code:           "INVALID_DURATION",
-			Message:        "kling-4.5-preview-eco duration must be an integer between 4 and 45 seconds",
-			ShouldFailover: false,
+		dur = spec.Duration
+		if !spec.DurationExplicit && dur <= 0 {
+			dur = 5
 		}
-	}
+		if dur < 4 || dur > 45 {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_DURATION",
+				Message:        "kling-4.5-preview-eco duration must be an integer between 4 and 45 seconds",
+				ShouldFailover: false,
+			}
+		}
+		ratio = strings.ToLower(strings.TrimSpace(spec.Ratio))
+		if ratio == "" {
+			ratio = "16:9"
+		}
+		if !videoStringsContainsIgnoreCase(klingVideoRatios, ratio) {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_RATIO",
+				Message:        fmt.Sprintf("kling-4.5-preview-eco does not support ratio %q", ratio),
+				ShouldFailover: false,
+			}
+		}
+	} else {
+		builtinSpec, hasBuiltin := GetBuiltinVideoModelSpec(spec.LogicalModel)
+		defaultRes := "720p"
+		minDur, maxDur := 4, 45
+		if hasBuiltin {
+			if builtinSpec.DefaultResolution != "" {
+				defaultRes = builtinSpec.DefaultResolution
+			}
+			if builtinSpec.MinDuration > 0 {
+				minDur = builtinSpec.MinDuration
+			}
+			if builtinSpec.MaxDuration > 0 {
+				maxDur = builtinSpec.MaxDuration
+			}
+			if builtinSpec.MaxRefImages > 0 && len(imageURLs) > builtinSpec.MaxRefImages {
+				return nil, &UpstreamVideoError{
+					HTTPStatus:     http.StatusBadRequest,
+					Code:           "TOO_MANY_REFERENCE_IMAGES",
+					Message:        fmt.Sprintf("%s supports at most %d reference images", logicalLabel, builtinSpec.MaxRefImages),
+					ShouldFailover: false,
+				}
+			}
+			if builtinSpec.MaxRefVideos > 0 && len(videoURLs) > builtinSpec.MaxRefVideos {
+				return nil, &UpstreamVideoError{
+					HTTPStatus:     http.StatusBadRequest,
+					Code:           "TOO_MANY_REFERENCE_VIDEOS",
+					Message:        fmt.Sprintf("%s supports at most %d reference videos", logicalLabel, builtinSpec.MaxRefVideos),
+					ShouldFailover: false,
+				}
+			}
+			if builtinSpec.MaxRefAudios > 0 && len(audioURLs) > builtinSpec.MaxRefAudios {
+				return nil, &UpstreamVideoError{
+					HTTPStatus:     http.StatusBadRequest,
+					Code:           "TOO_MANY_REFERENCE_AUDIOS",
+					Message:        fmt.Sprintf("%s supports at most %d reference audios", logicalLabel, builtinSpec.MaxRefAudios),
+					ShouldFailover: false,
+				}
+			}
+			if builtinSpec.MaxTotalRefs > 0 && len(imageURLs)+len(videoURLs)+len(audioURLs) > builtinSpec.MaxTotalRefs {
+				return nil, &UpstreamVideoError{
+					HTTPStatus:     http.StatusBadRequest,
+					Code:           "TOO_MANY_REFERENCES",
+					Message:        fmt.Sprintf("%s supports at most %d total references", logicalLabel, builtinSpec.MaxTotalRefs),
+					ShouldFailover: false,
+				}
+			}
+		}
+		res = NormalizeVideoResolution(spec.Resolution, defaultRes)
+		if hasBuiltin && len(builtinSpec.Resolutions) > 0 {
+			if !videoStringsContainsIgnoreCase(builtinSpec.Resolutions, res) {
+				return nil, &UpstreamVideoError{
+					HTTPStatus:     http.StatusBadRequest,
+					Code:           "INVALID_RESOLUTION",
+					Message:        fmt.Sprintf("%s does not support resolution %q", logicalLabel, res),
+					ShouldFailover: false,
+				}
+			}
+		} else if res != "480p" && res != "720p" && res != "1080p" && res != "4k" {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_RESOLUTION",
+				Message:        fmt.Sprintf("%s does not support resolution %q", logicalLabel, res),
+				ShouldFailover: false,
+			}
+		}
 
-	ratio := strings.ToLower(strings.TrimSpace(spec.Ratio))
-	if ratio == "" {
-		ratio = "16:9"
-	}
-	if !videoStringsContainsIgnoreCase(klingVideoRatios, ratio) {
-		return nil, &UpstreamVideoError{
-			HTTPStatus:     http.StatusBadRequest,
-			Code:           "INVALID_RATIO",
-			Message:        fmt.Sprintf("kling-4.5-preview-eco does not support ratio %q", ratio),
-			ShouldFailover: false,
+		isEditMode = strings.EqualFold(strings.TrimSpace(spec.TaskType), "edit") && len(videoURLs) > 0 && !hasFrames
+		if spec.DurationExplicit && spec.Duration > 0 && (spec.Duration < minDur || spec.Duration > maxDur) {
+			return nil, &UpstreamVideoError{
+				HTTPStatus:     http.StatusBadRequest,
+				Code:           "INVALID_DURATION",
+				Message:        fmt.Sprintf("%s duration must be an integer between %d and %d seconds", logicalLabel, minDur, maxDur),
+				ShouldFailover: false,
+			}
+		}
+		if isEditMode && (!spec.DurationExplicit || spec.Duration <= 0) && len(spec.InputVideoDurations) > 0 && spec.InputVideoDurations[0] > 0 {
+			// 狼帧文档 4.5：视频编辑模式按原视频实测时长向上取整为整数秒
+			dur = int(math.Ceil(spec.InputVideoDurations[0]))
+		} else {
+			dur = ResolveHappyWanDuration(spec)
+		}
+		if dur < minDur {
+			dur = minDur
+		}
+		if dur > maxDur {
+			dur = maxDur
+		}
+
+		if isEditMode {
+			// 狼帧文档 4.5：编辑模式固定填 adaptive 跟随原片画幅
+			ratio = "adaptive"
+		} else {
+			allowedRatios := standardVideoRatios
+			if hasBuiltin && len(builtinSpec.Ratios) > 0 {
+				allowedRatios = builtinSpec.Ratios
+			}
+			rawRatio := strings.ToLower(strings.TrimSpace(spec.Ratio))
+			if rawRatio == "auto" {
+				rawRatio = "adaptive"
+			}
+			if rawRatio != "" && !videoStringsContainsIgnoreCase(allowedRatios, rawRatio) {
+				return nil, &UpstreamVideoError{
+					HTTPStatus:     http.StatusBadRequest,
+					Code:           "INVALID_RATIO",
+					Message:        fmt.Sprintf("%s does not support ratio %q", logicalLabel, rawRatio),
+					ShouldFailover: false,
+				}
+			}
+			ratio = ResolveSafeRatioForNonVideoAdaptive(rawRatio, len(videoURLs) > 0, spec.InputMeta)
+			if !videoStringsContainsIgnoreCase(allowedRatios, ratio) {
+				ratio = "16:9"
+			}
 		}
 	}
 
 	upstreamModel := resolveVipPromptUpstreamModel(spec.UpstreamModel, spec.LogicalModel)
 	// 严格遵守狼帧统一视频协议：
-	// - resolution 使用大写 P（如 480P / 1080P），duration 为整数；
-	// - 仅文生与首/首尾帧（顶层 first_frame_url / last_frame_url），省略 media / video_mode / videoUrls / draft / generate_audio / seed / watermark。
+	// - resolution 使用大写 P（如 480P / 720P / 1080P），duration 为整数；
+	// - 绝不发送 draft / generate_audio / seed / watermark。
 	body := map[string]any{
 		"model":      upstreamModel,
 		"prompt":     prompt,
@@ -333,11 +512,32 @@ func (a *VipPromptVideoAdapter) Submit(ctx context.Context, creds VideoAccountCr
 		"duration":   dur,
 		"ratio":      ratio,
 	}
-	if spec.FirstFrameURL != "" {
-		body["first_frame_url"] = spec.FirstFrameURL
-	}
-	if spec.LastFrameURL != "" {
-		body["last_frame_url"] = spec.LastFrameURL
+	switch {
+	case isEditMode:
+		// 狼帧文档 4.5：视频编辑模式顶层填 video_mode="edit" 与 videoUrls=["原片地址"]，不重复放进 media
+		body["video_mode"] = "edit"
+		body["videoUrls"] = []string{videoURLs[0]}
+	case hasFrames:
+		// 狼帧文档 4.3：指定首帧或首尾帧，省略 media / video_mode / videoUrls
+		if spec.FirstFrameURL != "" {
+			body["first_frame_url"] = spec.FirstFrameURL
+		}
+		if spec.LastFrameURL != "" {
+			body["last_frame_url"] = spec.LastFrameURL
+		}
+	case hasRefs:
+		// 狼帧文档 4.2 & 4.4：全能参考（图/视频/音频）统一放入顶层 media 数组
+		mediaItems := make([]map[string]any, 0, len(imageURLs)+len(videoURLs)+len(audioURLs))
+		for _, u := range imageURLs {
+			mediaItems = append(mediaItems, map[string]any{"type": "reference_image", "url": u})
+		}
+		for _, u := range videoURLs {
+			mediaItems = append(mediaItems, map[string]any{"type": "reference_video", "url": u})
+		}
+		for _, u := range audioURLs {
+			mediaItems = append(mediaItems, map[string]any{"type": "reference_audio", "url": u})
+		}
+		body["media"] = mediaItems
 	}
 
 	headers := map[string]string{}

@@ -12,21 +12,24 @@ const (
 	VideoBillingModePerSecond  = "per_second"
 	VideoBillingModePerRequest = "per_request"
 
-	VideoModelSeedance20        = "doubao-seedance-2-0-260128"
-	VideoModelSeedance20Fast    = "doubao-seedance-2-0-fast-260128"
-	VideoModelSeedance20Mini    = "doubao-seedance-2-0-mini-260615"
-	VideoModelSeedance25        = "doubao-seedance-2-5-260628"
-	VideoModelSeedance25Flash   = "doubao-seedance-2-5-flash-261115"
-	VideoModelSeedance26        = "seedance-2.6"
-	VideoModelSeedance26Flash   = "seedance-2.6-flash"
-	VideoModelHappyWan          = "happywan"
-	VideoModelHappyWanPrime     = "happywan-prime"
-	VideoModelHappyWanEco       = "happywan-eco"
-	VideoModelMagi2             = "magi-2"
-	VideoModelMagi25Eco         = "magi-2.5-eco"
-	VideoModelKling45Preview    = "kling-4.5-preview"
-	VideoModelKling45PreviewEco = "kling-4.5-preview-eco"
-	VideoModelMuseVideo20       = "muse-video-2.0"
+	VideoModelSeedance20         = "doubao-seedance-2-0-260128"
+	VideoModelSeedance20Fast     = "doubao-seedance-2-0-fast-260128"
+	VideoModelSeedance20Mini     = "doubao-seedance-2-0-mini-260615"
+	VideoModelSeedance25         = "doubao-seedance-2-5-260628"
+	VideoModelSeedance25Flash    = "doubao-seedance-2-5-flash-261115"
+	VideoModelSeedance26         = "seedance-2.6"
+	VideoModelSeedance26Flash    = "seedance-2.6-flash"
+	VideoModelSeedance26Eco      = "seedance-2.6-eco"
+	VideoModelSeedance26FlashEco = "seedance-2.6-flash-eco"
+	VideoModelHappyWan           = "happywan"
+	VideoModelHappyWanPrime      = "happywan-prime"
+	VideoModelHappyWanEco        = "happywan-eco"
+	VideoModelHappyWanPrimeEco   = "happywan-prime-eco"
+	VideoModelMagi2              = "magi-2"
+	VideoModelMagi25Eco          = "magi-2.5-eco"
+	VideoModelKling45Preview     = "kling-4.5-preview"
+	VideoModelKling45PreviewEco  = "kling-4.5-preview-eco"
+	VideoModelMuseVideo20        = "muse-video-2.0"
 )
 
 // VideoAdapterCatalogItem 描述 Admin 端可选视频上游适配器元数据。
@@ -228,19 +231,35 @@ var (
 		{
 			Type:           VideoAdapterVipPrompt,
 			Name:           "VipPrompt",
-			Description:    "狼帧统一视频协议（/v1/videos & /v1/videos/tasks/{id}），支持 Kling 4.5 Preview 特价（默认上游模型 Lz-kling-4.5-条，可自定义；仅文生与首/首尾帧，不支持参考模式与样片转正）",
+			Description:    "狼帧统一视频协议（/v1/videos & /v1/videos/tasks/{id}），支持 Kling 4.5 Preview 特价、HappyWan 特价、HappyWan Prime 特价、Seedance 2.6 特价与 Seedance 2.6 Flash 特价，均可在高级设置中自由修改上游模型 ID",
 			DefaultBaseURL: defaultVipPromptBaseURL,
 			DefaultModels: []string{
 				VideoModelKling45PreviewEco,
+				VideoModelHappyWanEco,
+				VideoModelHappyWanPrimeEco,
+				VideoModelSeedance26Eco,
+				VideoModelSeedance26FlashEco,
 			},
 			RecommendedModels: []string{
 				VideoModelKling45PreviewEco,
+				VideoModelHappyWanEco,
+				VideoModelHappyWanPrimeEco,
+				VideoModelSeedance26Eco,
+				VideoModelSeedance26FlashEco,
 			},
 			DefaultUpstreamModels: map[string]string{
-				VideoModelKling45PreviewEco: vippromptUpstreamModelKling45Eco,
+				VideoModelKling45PreviewEco:  vippromptUpstreamModelKling45Eco,
+				VideoModelHappyWanEco:        vippromptUpstreamModelHappyWanEco,
+				VideoModelHappyWanPrimeEco:   vippromptUpstreamModelHappyWanPrimeEco,
+				VideoModelSeedance26Eco:      vippromptUpstreamModelSeedance26Eco,
+				VideoModelSeedance26FlashEco: vippromptUpstreamModelSeedance26FlashEco,
 			},
 			DefaultModelResolutions: map[string][]string{
-				VideoModelKling45PreviewEco: {"480p", "1080p"},
+				VideoModelKling45PreviewEco:  {"480p", "1080p"},
+				VideoModelHappyWanEco:        {"480p", "720p", "1080p"},
+				VideoModelHappyWanPrimeEco:   {"480p", "720p", "1080p"},
+				VideoModelSeedance26Eco:      {"720p", "1080p", "4k"},
+				VideoModelSeedance26FlashEco: {"480p", "720p", "1080p"},
 			},
 		},
 		{
@@ -504,6 +523,78 @@ var (
 			SupportedAdapters: []string{VideoAdapterMaiTokenSDJ},
 		},
 		{
+			ID:                        VideoModelSeedance26Eco,
+			Label:                     "Seedance 2.6 特价",
+			Family:                    "seedance",
+			Description:               "Seedance 2.6 特价高清旗舰多模态视频模型（VipPrompt 渠道），能力对齐官方 Seedance 2.6：支持 720p/1080p/4K、4-30 秒直出、最多 30 图/10 视频/10 音频参考（总上限 50）及视频编辑与延长（可自定义上游模型 ID）",
+			BillingMode:               VideoBillingModePerSecond,
+			Currency:                  "CNY",
+			MinDuration:               4,
+			MaxDuration:               30,
+			DefaultDuration:           5,
+			DefaultResolution:         "720p",
+			Resolutions:               []string{"720p", "1080p", "4k"},
+			Ratios:                    noAdaptiveVideoRatios,
+			SupportsRetake:            true,
+			SupportsAudio:             true,
+			SupportsReferenceOrder:    true,
+			SupportsDraftMode:         false,
+			SupportsPerRequestBilling: true,
+			MaxRefImages:              30,
+			MaxRefVideos:              10,
+			MaxRefAudios:              10,
+			MaxTotalRefs:              50,
+			OutputDurationOnlyBilling: true,
+			PricePerSecond: map[string]float64{
+				"720p":  0.20,
+				"1080p": 0.70,
+				"4k":    1.20,
+			},
+			PricePerSecondWithVideoRef: map[string]float64{
+				"720p":  0.30,
+				"1080p": 1.40,
+				"4k":    2.40,
+			},
+			PricingSummary:    "720p: ¥0.20/0.30/秒 · 1080p: ¥0.70/1.40/秒 · 4K: ¥1.20/2.40/秒（支持按次计费）",
+			SupportedAdapters: []string{VideoAdapterVipPrompt},
+		},
+		{
+			ID:                        VideoModelSeedance26FlashEco,
+			Label:                     "Seedance 2.6 Flash 特价",
+			Family:                    "seedance",
+			Description:               "Seedance 2.6 Flash 特价极速高性价比多模态视频模型（VipPrompt 渠道），能力对齐官方 Seedance 2.6 Flash：支持 480p/720p/1080p、4-30 秒直出、最多 10 图/5 视频/5 音频参考（总上限 20）及视频编辑与延长（可自定义上游模型 ID）",
+			BillingMode:               VideoBillingModePerSecond,
+			Currency:                  "CNY",
+			MinDuration:               4,
+			MaxDuration:               30,
+			DefaultDuration:           5,
+			DefaultResolution:         "720p",
+			Resolutions:               []string{"480p", "720p", "1080p"},
+			Ratios:                    noAdaptiveVideoRatios,
+			SupportsRetake:            true,
+			SupportsAudio:             true,
+			SupportsReferenceOrder:    true,
+			SupportsDraftMode:         false,
+			SupportsPerRequestBilling: true,
+			MaxRefImages:              10,
+			MaxRefVideos:              5,
+			MaxRefAudios:              5,
+			MaxTotalRefs:              20,
+			OutputDurationOnlyBilling: true,
+			PricePerSecond: map[string]float64{
+				"480p":  0.04,
+				"720p":  0.06,
+				"1080p": 0.25,
+			},
+			PricePerSecondWithVideoRef: map[string]float64{
+				"480p":  0.08,
+				"720p":  0.12,
+				"1080p": 0.50,
+			},
+			PricingSummary:    "480p: ¥0.04/0.08/秒 · 720p: ¥0.06/0.12/秒 · 1080p: ¥0.25/0.50/秒（支持按次计费）",
+			SupportedAdapters: []string{VideoAdapterVipPrompt},
+		},
+		{
 			ID:                     VideoModelHappyWan,
 			Label:                  "HappyWan",
 			Family:                 "happywan",
@@ -561,7 +652,7 @@ var (
 			ID:                        VideoModelHappyWanEco,
 			Label:                     "HappyWan 特价",
 			Family:                    "happywan",
-			Description:               "HappyWan 特价全能长时长视频生成（NSKeven 渠道），能力对齐官方 HappyWan：支持 480p/720p/1080p、4-45 秒、最多 50 图/10 视频/10 音频参考及编辑/延长（默认上游 happywan-nn，可自定义）",
+			Description:               "HappyWan 特价全能长时长视频生成，能力对齐官方 HappyWan：支持 480p/720p/1080p、4-45 秒、最多 50 图/10 视频/10 音频参考及编辑/延长（支持 NSKeven / VipPrompt 渠道，可自定义上游模型 ID）",
 			BillingMode:               VideoBillingModePerSecond,
 			Currency:                  "CNY",
 			MinDuration:               4,
@@ -584,7 +675,36 @@ var (
 				"1080p": 0.50,
 			},
 			PricingSummary:    "480p: 0.15元/秒 · 720p: 0.30元/秒 · 1080p: 0.50元/秒（支持按次计费）",
-			SupportedAdapters: []string{VideoAdapterNSKeven},
+			SupportedAdapters: []string{VideoAdapterNSKeven, VideoAdapterVipPrompt},
+		},
+		{
+			ID:                        VideoModelHappyWanPrimeEco,
+			Label:                     "HappyWan Prime 特价",
+			Family:                    "happywan",
+			Description:               "HappyWan Prime 特价优速全能长时长视频生成，能力对齐官方 HappyWan Prime：支持 480p/720p/1080p、4-45 秒、最多 50 图/10 视频/10 音频参考及编辑/延长（VipPrompt 渠道，可自定义上游模型 ID）",
+			BillingMode:               VideoBillingModePerSecond,
+			Currency:                  "CNY",
+			MinDuration:               4,
+			MaxDuration:               45,
+			DefaultDuration:           5,
+			DefaultResolution:         "720p",
+			Resolutions:               []string{"480p", "720p", "1080p"},
+			Ratios:                    standardVideoRatios,
+			SupportsRetake:            true,
+			SupportsAudio:             true,
+			SupportsReferenceOrder:    true,
+			SupportsDraftMode:         false,
+			SupportsPerRequestBilling: true,
+			MaxRefImages:              50,
+			MaxRefVideos:              10,
+			MaxRefAudios:              10,
+			PricePerSecond: map[string]float64{
+				"480p":  0.12,
+				"720p":  0.24,
+				"1080p": 0.42,
+			},
+			PricingSummary:    "480p: 0.12元/秒 · 720p: 0.24元/秒 · 1080p: 0.42元/秒（支持按次计费）",
+			SupportedAdapters: []string{VideoAdapterVipPrompt},
 		},
 		{
 			ID:                     VideoModelMagi2,
@@ -770,10 +890,16 @@ func GetBuiltinVideoModelSpec(modelID string) (BuiltinVideoModelSpec, bool) {
 		normalized = VideoModelSeedance26
 	case "seedance-2-6-flash", "doubao-seedance-2-6-flash", "doubao-seedance-2.6-flash", "sdj-2.6-flash":
 		normalized = VideoModelSeedance26Flash
+	case "seedance-2-6-eco", "seedance_2_6_eco", "doubao-seedance-2.6-eco", "seedance-2.6-lite", "seedance-2.6-special":
+		normalized = VideoModelSeedance26Eco
+	case "seedance-2-6-flash-eco", "seedance_2_6_flash_eco", "doubao-seedance-2.6-flash-eco", "seedance-2.6-flash-lite", "seedance-2.6-flash-special":
+		normalized = VideoModelSeedance26FlashEco
 	case "happywan_prime":
 		normalized = VideoModelHappyWanPrime
 	case "happywan_eco", "happy-wan-eco", "happywan-lite", "happywan-special":
 		normalized = VideoModelHappyWanEco
+	case "happywan_prime_eco", "happy-wan-prime-eco", "happywan-prime-lite", "happywan-prime-special":
+		normalized = VideoModelHappyWanPrimeEco
 	case "sand-magi-2", "magi-2-video", "magi_2":
 		normalized = VideoModelMagi2
 	case "magi-2.5", "magi-2-5", "magi_2_5", "magi-2.5-lite", "magi_2_5_eco", "sand-magi-2.5":

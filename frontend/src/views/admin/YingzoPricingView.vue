@@ -1725,8 +1725,18 @@ function handleAddVideoModel() {
   if (!id) return
   const isKlingEco = id === 'kling-4.5-preview-eco'
   const isHappyWanEco = id === 'happywan-eco'
+  const isHappyWanPrimeEco = id === 'happywan-prime-eco'
+  const isSeedance26Eco = id === 'seedance-2.6-eco'
+  const isSeedance26FlashEco = id === 'seedance-2.6-flash-eco'
   const isMagi25Eco = id === 'magi-2.5-eco'
-  const isEco = isKlingEco || isHappyWanEco || isMagi25Eco || id.endsWith('-eco')
+  const isEco =
+    isKlingEco ||
+    isHappyWanEco ||
+    isHappyWanPrimeEco ||
+    isSeedance26Eco ||
+    isSeedance26FlashEco ||
+    isMagi25Eco ||
+    id.endsWith('-eco')
   if (!videoModels.value.some((m) => m.id.toLowerCase() === id)) {
     videoModels.value.push({
       id,
@@ -1734,16 +1744,25 @@ function handleAddVideoModel() {
         ? 'Kling 4.5 Preview 特价'
         : isHappyWanEco
           ? 'HappyWan 特价'
-          : isMagi25Eco
-            ? 'Magi-2.5 特价'
-            : id,
+          : isHappyWanPrimeEco
+            ? 'HappyWan Prime 特价'
+            : isSeedance26Eco
+              ? 'Seedance 2.6 特价'
+              : isSeedance26FlashEco
+                ? 'Seedance 2.6 Flash 特价'
+                : isMagi25Eco
+                  ? 'Magi-2.5 特价'
+                  : id,
       resolutions: isKlingEco
         ? ['480p', '1080p']
-        : isHappyWanEco
+        : isHappyWanEco || isHappyWanPrimeEco || isSeedance26FlashEco
           ? ['480p', '720p', '1080p']
-          : isMagi25Eco
-            ? ['1080p']
-            : ['480p', '720p', '1080p', '4k'],
+          : isSeedance26Eco
+            ? ['720p', '1080p', '4k']
+            : isMagi25Eco
+              ? ['1080p']
+              : ['480p', '720p', '1080p', '4k'],
+      ...(isSeedance26Eco || isSeedance26FlashEco ? { output_duration_only_billing: true } : {}),
       ...(isEco ? { supports_per_request_billing: true } : {})
     })
   }
@@ -1760,16 +1779,34 @@ function handleAddVideoModel() {
             '720p': { without_video_ref: 0.3, with_video_ref: 0.3 },
             '1080p': { without_video_ref: 0.5, with_video_ref: 0.5 }
           }
-        : isMagi25Eco
+        : isHappyWanPrimeEco
           ? {
-              '1080p': { without_video_ref: 0.6, with_video_ref: 0.6 }
+              '480p': { without_video_ref: 0.12, with_video_ref: 0.12 },
+              '720p': { without_video_ref: 0.24, with_video_ref: 0.24 },
+              '1080p': { without_video_ref: 0.42, with_video_ref: 0.42 }
             }
-          : {
-              '480p': { without_video_ref: 0.7, with_video_ref: 0.5 },
-              '720p': { without_video_ref: 1.0, with_video_ref: 0.7 },
-              '1080p': { without_video_ref: 1.8, with_video_ref: 1.2 },
-              '4k': { without_video_ref: 3.2, with_video_ref: 2.2 }
-            }
+          : isSeedance26Eco
+            ? {
+                '720p': { without_video_ref: 0.2, with_video_ref: 0.3 },
+                '1080p': { without_video_ref: 0.7, with_video_ref: 1.4 },
+                '4k': { without_video_ref: 1.2, with_video_ref: 2.4 }
+              }
+            : isSeedance26FlashEco
+              ? {
+                  '480p': { without_video_ref: 0.04, with_video_ref: 0.08 },
+                  '720p': { without_video_ref: 0.06, with_video_ref: 0.12 },
+                  '1080p': { without_video_ref: 0.25, with_video_ref: 0.5 }
+                }
+              : isMagi25Eco
+                ? {
+                    '1080p': { without_video_ref: 0.6, with_video_ref: 0.6 }
+                  }
+                : {
+                    '480p': { without_video_ref: 0.7, with_video_ref: 0.5 },
+                    '720p': { without_video_ref: 1.0, with_video_ref: 0.7 },
+                    '1080p': { without_video_ref: 1.8, with_video_ref: 1.2 },
+                    '4k': { without_video_ref: 3.2, with_video_ref: 2.2 }
+                  }
   }
   newVideoModelId.value = ''
   dirty.value = true

@@ -109,7 +109,7 @@ export default {
       },
       vipprompt: {
         name: 'VipPrompt',
-        description: 'LangFrame unified video protocol (/v1/videos) supporting Kling 4.5 Preview Eco (default upstream Lz-kling-4.5-条, customizable; text & first/last frames only, no references or draft upgrade)',
+        description: 'LangFrame unified video protocol (/v1/videos) supporting Kling 4.5 Preview Eco, HappyWan Eco, HappyWan Prime Eco, Seedance 2.6 Eco, and Seedance 2.6 Flash Eco, all with customizable upstream model IDs',
       },
       maitoken: {
         name: 'MaiToken',
@@ -236,7 +236,7 @@ export default {
       expandOptional: 'Expand (Optional)',
       upstreamModelPlaceholder: 'Custom upstream model ID (blank = pass through)',
       nskevenMappingHint: 'NSKeven routing: leave blank or keep kling-4.5-preview for kling-4.5-preview-eco to auto-route 480p to kling-4.5-preview and 1080p to kling-4.5-preview-1080p (480p-to-1080p draft upgrade is not supported); happywan-eco defaults to happywan-nn and magi-2.5-eco defaults to magi-2.5, both supporting any custom upstream model ID in Advanced Settings (via /v1/video/generations and authenticated /v1/videos/:task_id/content download).',
-      vippromptMappingHint: 'VipPrompt (LangFrame) routing: kling-4.5-preview-eco defaults to upstream model Lz-kling-4.5-条 (customizable in Advanced Settings), submits via POST /v1/videos (uppercase 480P/1080P resolution, integer duration, X-LF-Task-ID header) and polls GET /v1/videos/tasks/{id}; supports text and first/last frames only (no references or draft upgrade), and can failover with NSKeven accounts by priority.',
+      vippromptMappingHint: 'VipPrompt (LangFrame) routing: supports Kling 4.5 Preview Eco (default Lz-kling-4.5-条, text & first/last frames only), HappyWan Eco (default happywan-官key), HappyWan Prime Eco (default happywan-prime-官key), Seedance 2.6 Eco (default Lz-sd-2.6), and Seedance 2.6 Flash Eco (default Lz-sd-2.6-flash); all upstream model IDs are customizable in Advanced Settings. Submits via POST /v1/videos (uppercase 480P/720P/1080P/4K resolution, integer duration, X-LF-Task-ID header) and polls GET /v1/videos/tasks/{id}, with priority failover alongside NSKeven accounts.',
       seedream3kRoutingHint: 'Seedream 5.5 3K routing: Official channel auto-converts 3K by aspect ratio into exact ≤8.29M px WxH (e.g. 3840x2160 / 2880x2880; supports layer decomposition and 14 ratios); Eco channel submits resolution 3K with aspect-ratio size via doubao-seedream-5.5 (8 ratios, up to 16.77M px, up to 10 ref images). Pair with account priority for Eco-first routing and automatic failover to Official.',
       sections: {
         adapter: 'Upstream Protocol Adapter',

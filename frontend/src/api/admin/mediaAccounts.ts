@@ -354,15 +354,35 @@ export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
     modality: 'video',
     name: 'VipPrompt',
     description:
-      '狼帧统一视频协议（/v1/videos & /v1/videos/tasks/{id}），支持 Kling 4.5 Preview 特价（默认上游模型 Lz-kling-4.5-条，可自定义；仅文生与首/首尾帧，不支持参考模式与样片转正）',
+      '狼帧统一视频协议（/v1/videos & /v1/videos/tasks/{id}），支持 Kling 4.5 Preview 特价、HappyWan 特价、HappyWan Prime 特价、Seedance 2.6 特价与 Seedance 2.6 Flash 特价，均可在高级设置中自由修改上游模型 ID',
     default_base_url: 'https://vipprompt.cn',
-    default_models: ['kling-4.5-preview-eco'],
-    recommended_models: ['kling-4.5-preview-eco'],
+    default_models: [
+      'kling-4.5-preview-eco',
+      'happywan-eco',
+      'happywan-prime-eco',
+      'seedance-2.6-eco',
+      'seedance-2.6-flash-eco'
+    ],
+    recommended_models: [
+      'kling-4.5-preview-eco',
+      'happywan-eco',
+      'happywan-prime-eco',
+      'seedance-2.6-eco',
+      'seedance-2.6-flash-eco'
+    ],
     default_upstream_models: {
-      'kling-4.5-preview-eco': 'Lz-kling-4.5-条'
+      'kling-4.5-preview-eco': 'Lz-kling-4.5-条',
+      'happywan-eco': 'happywan-官key',
+      'happywan-prime-eco': 'happywan-prime-官key',
+      'seedance-2.6-eco': 'Lz-sd-2.6',
+      'seedance-2.6-flash-eco': 'Lz-sd-2.6-flash'
     },
     default_model_resolutions: {
-      'kling-4.5-preview-eco': ['480p', '1080p']
+      'kling-4.5-preview-eco': ['480p', '1080p'],
+      'happywan-eco': ['480p', '720p', '1080p'],
+      'happywan-prime-eco': ['480p', '720p', '1080p'],
+      'seedance-2.6-eco': ['720p', '1080p', '4k'],
+      'seedance-2.6-flash-eco': ['480p', '720p', '1080p']
     }
   },
   {
@@ -605,6 +625,40 @@ export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
     supported_adapters: ['maitoken_sdj']
   },
   {
+    id: 'seedance-2.6-eco',
+    label: 'Seedance 2.6 特价',
+    modality: 'video',
+    family: 'seedance',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 30,
+    resolutions: ['720p', '1080p', '4k'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    supports_retake: true,
+    supports_audio: true,
+    supports_draft_mode: false,
+    pricing_summary: '720p: ¥0.20/0.30/秒 · 1080p: ¥0.70/1.40/秒 · 4K: ¥1.20/2.40/秒（支持按次计费）',
+    supported_adapters: ['vipprompt']
+  },
+  {
+    id: 'seedance-2.6-flash-eco',
+    label: 'Seedance 2.6 Flash 特价',
+    modality: 'video',
+    family: 'seedance',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 30,
+    resolutions: ['480p', '720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    supports_retake: true,
+    supports_audio: true,
+    supports_draft_mode: false,
+    pricing_summary: '480p: ¥0.04/0.08/秒 · 720p: ¥0.06/0.12/秒 · 1080p: ¥0.25/0.50/秒（支持按次计费）',
+    supported_adapters: ['vipprompt']
+  },
+  {
     id: 'happywan',
     label: 'HappyWan',
     modality: 'video',
@@ -651,7 +705,24 @@ export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
     supports_audio: true,
     supports_draft_mode: false,
     pricing_summary: '480p: 0.15元/秒 · 720p: 0.30元/秒 · 1080p: 0.50元/秒（支持按次计费）',
-    supported_adapters: ['nskeven']
+    supported_adapters: ['nskeven', 'vipprompt']
+  },
+  {
+    id: 'happywan-prime-eco',
+    label: 'HappyWan Prime 特价',
+    modality: 'video',
+    family: 'happywan',
+    billing_mode: 'per_second',
+    currency: 'CNY',
+    min_duration: 4,
+    max_duration: 45,
+    resolutions: ['480p', '720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'],
+    supports_retake: true,
+    supports_audio: true,
+    supports_draft_mode: false,
+    pricing_summary: '480p: 0.12元/秒 · 720p: 0.24元/秒 · 1080p: 0.42元/秒（支持按次计费）',
+    supported_adapters: ['vipprompt']
   },
   {
     id: 'magi-2.5-eco',

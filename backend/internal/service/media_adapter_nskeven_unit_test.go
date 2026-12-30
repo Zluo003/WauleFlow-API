@@ -621,7 +621,7 @@ func TestNSKevenHappyWanEco_Spec_SubmitLayouts_And_PerRequestBilling(t *testing.
 	require.Equal(t, official.MaxRefAudios, eco.MaxRefAudios)
 	require.True(t, eco.SupportsPerRequestBilling)
 	require.False(t, eco.SupportsDraftMode)
-	require.Equal(t, []string{VideoAdapterNSKeven}, eco.SupportedAdapters)
+	require.Equal(t, []string{VideoAdapterNSKeven, VideoAdapterVipPrompt}, eco.SupportedAdapters)
 
 	for _, alias := range []string{"happywan_eco", "happy-wan-eco", "happywan-lite", "happywan-special", "HAPPYWAN-ECO"} {
 		resolved, found := GetBuiltinVideoModelSpec(alias)
