@@ -226,6 +226,24 @@ var (
 			},
 		},
 		{
+			Type:           VideoAdapterVipPrompt,
+			Name:           "VipPrompt",
+			Description:    "狼帧统一视频协议（/v1/videos & /v1/videos/tasks/{id}），支持 Kling 4.5 Preview 特价（默认上游模型 Lz-kling-4.5-条，可自定义；仅文生与首/首尾帧，不支持参考模式与样片转正）",
+			DefaultBaseURL: defaultVipPromptBaseURL,
+			DefaultModels: []string{
+				VideoModelKling45PreviewEco,
+			},
+			RecommendedModels: []string{
+				VideoModelKling45PreviewEco,
+			},
+			DefaultUpstreamModels: map[string]string{
+				VideoModelKling45PreviewEco: vippromptUpstreamModelKling45Eco,
+			},
+			DefaultModelResolutions: map[string][]string{
+				VideoModelKling45PreviewEco: {"480p", "1080p"},
+			},
+		},
+		{
 			Type:           VideoAdapterMaiToken,
 			Name:           "MaiToken",
 			Description:    "MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan、HappyWan Prime 与 Muse Video 2.0 按秒计费",
@@ -674,7 +692,7 @@ var (
 				"1080p": 0.75,
 			},
 			PricingSummary:    "480p: 0.25元/秒 · 1080p: 0.75元/秒（支持按次计费）",
-			SupportedAdapters: []string{VideoAdapterNSKeven},
+			SupportedAdapters: []string{VideoAdapterNSKeven, VideoAdapterVipPrompt},
 		},
 		{
 			ID:                        VideoModelMuseVideo20,
@@ -1098,6 +1116,7 @@ func CalculateBuiltinVideoQuote(
 	}
 	return &MediaQuoteResponse{
 		Currency:      spec.Currency,
+		BillingMode:   spec.BillingMode,
 		EstimatedCost: estimated,
 		HoldAmount:    hold,
 		PricingRule:   rule,

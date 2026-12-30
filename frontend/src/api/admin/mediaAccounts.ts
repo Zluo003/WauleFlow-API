@@ -11,6 +11,7 @@ export type MediaAdapterType =
   | 'maitoken_sdj'
   | 'maitoken_kling'
   | 'nskeven'
+  | 'vipprompt'
   | 'maitoken'
   | 'maitoken_seedream_eco'
   | 'oairegbox'
@@ -346,6 +347,22 @@ export const DEFAULT_MEDIA_ADAPTERS: MediaAdapterMeta[] = [
       'kling-4.5-preview-eco': ['480p', '1080p'],
       'happywan-eco': ['480p', '720p', '1080p'],
       'magi-2.5-eco': ['1080p']
+    }
+  },
+  {
+    type: 'vipprompt',
+    modality: 'video',
+    name: 'VipPrompt',
+    description:
+      '狼帧统一视频协议（/v1/videos & /v1/videos/tasks/{id}），支持 Kling 4.5 Preview 特价（默认上游模型 Lz-kling-4.5-条，可自定义；仅文生与首/首尾帧，不支持参考模式与样片转正）',
+    default_base_url: 'https://vipprompt.cn',
+    default_models: ['kling-4.5-preview-eco'],
+    recommended_models: ['kling-4.5-preview-eco'],
+    default_upstream_models: {
+      'kling-4.5-preview-eco': 'Lz-kling-4.5-条'
+    },
+    default_model_resolutions: {
+      'kling-4.5-preview-eco': ['480p', '1080p']
     }
   },
   {
@@ -685,7 +702,7 @@ export const DEFAULT_VIDEO_MODELS: MediaAdminModelCatalogItem[] = [
     supports_audio: true,
     supports_draft_mode: false,
     pricing_summary: '480p: 0.25元/秒 · 1080p: 0.75元/秒',
-    supported_adapters: ['nskeven']
+    supported_adapters: ['nskeven', 'vipprompt']
   },
   {
     id: 'muse-video-2.0',

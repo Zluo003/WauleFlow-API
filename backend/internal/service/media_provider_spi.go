@@ -121,6 +121,7 @@ type MediaQuoteRequest struct {
 // MediaQuoteResponse 是 POST /v1/media/quote 响应。
 type MediaQuoteResponse struct {
 	Currency      string  `json:"currency"`
+	BillingMode   string  `json:"billing_mode,omitempty"`
 	EstimatedCost float64 `json:"estimated_cost"`
 	HoldAmount    float64 `json:"hold_amount"`
 	PricingRule   string  `json:"pricing_rule"`

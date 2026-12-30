@@ -47,7 +47,7 @@ func TestNSKevenKling45PreviewEco_Catalog_Aliases_And_Pricing(t *testing.T) {
 	require.False(t, spec.SupportsReferenceOrder)
 	require.False(t, spec.SupportsRetake)
 	require.False(t, spec.SupportsDraftMode)
-	require.Equal(t, []string{VideoAdapterNSKeven}, spec.SupportedAdapters)
+	require.Equal(t, []string{VideoAdapterNSKeven, VideoAdapterVipPrompt}, spec.SupportedAdapters)
 	require.InDelta(t, 0.25, spec.PricePerSecond["480p"], 1e-6)
 	require.InDelta(t, 0.75, spec.PricePerSecond["1080p"], 1e-6)
 
@@ -1030,7 +1030,12 @@ func TestNSKevenMagi25Eco_Spec_Submit_And_PerRequestBilling(t *testing.T) {
 	q30, _ := pricingSvc.QuoteVideo(ctx, YingzoTierDefault, VideoModelMagi25Eco, "1080p", 30, false, nil)
 	require.InDelta(t, 4.50, q5.EstimatedCost, 1e-6)
 	require.InDelta(t, 4.50, q30.EstimatedCost, 1e-6)
+	require.Equal(t, VideoBillingModePerRequest, q5.BillingMode)
 	require.Equal(t, VideoBillingModePerRequest, u5.BillingMode)
 	qRef, _ := pricingSvc.QuoteVideo(ctx, YingzoTierDefault, VideoModelMagi25Eco, "1080p", 20, true, []float64{8})
 	require.InDelta(t, 6.00, qRef.EstimatedCost, 1e-6)
+	require.Equal(t, VideoBillingModePerRequest, qRef.BillingMode)
+	summary := pricingSvc.BuildVideoPricingSummary(ctx, YingzoTierDefault, VideoModelMagi25Eco, []string{"1080p"})
+	require.Contains(t, summary, "/次")
+	require.NotContains(t, summary, "/秒")
 }

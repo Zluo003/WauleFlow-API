@@ -1324,6 +1324,9 @@ function adapterBadgeClass(type: MediaAdapterType): string {
   if (type === 'nskeven') {
     return 'bg-cyan-50 text-cyan-700 ring-1 ring-inset ring-cyan-200 dark:bg-cyan-900/30 dark:text-cyan-300 dark:ring-cyan-800/60'
   }
+  if (type === 'vipprompt') {
+    return 'bg-fuchsia-50 text-fuchsia-700 ring-1 ring-inset ring-fuchsia-200 dark:bg-fuchsia-900/30 dark:text-fuchsia-300 dark:ring-fuchsia-800/60'
+  }
   if (type === 'maitoken') {
     return 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:ring-emerald-800/60'
   }
@@ -1347,6 +1350,7 @@ function adapterDotClass(type: MediaAdapterType): string {
   if (type === 'maitoken_sdj') return 'bg-sky-500'
   if (type === 'maitoken_kling') return 'bg-violet-500'
   if (type === 'nskeven') return 'bg-cyan-500'
+  if (type === 'vipprompt') return 'bg-fuchsia-500'
   if (type === 'maitoken') return 'bg-emerald-500'
   if (type === 'maitoken_seedream_eco') return 'bg-orange-500'
   if (type === 'oairegbox') return 'bg-teal-500'

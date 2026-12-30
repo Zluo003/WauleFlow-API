@@ -82,7 +82,7 @@ func NewMediaAccountService(repo MediaAccountRepository, encryptor SecretEncrypt
 		repo:          repo,
 		encryptor:     encryptor,
 		httpClient:    client,
-		adapters:      make(map[string]VideoUpstreamAdapter, 7),
+		adapters:      make(map[string]VideoUpstreamAdapter, 8),
 		imageAdapters: make(map[string]ImageUpstreamAdapter, 5),
 		audioAdapters: make(map[string]AudioUpstreamAdapter, 2),
 	}
@@ -97,6 +97,7 @@ func (s *MediaAccountService) registerDefaultAdapters(client *http.Client) {
 	s.adapters[VideoAdapterMaiTokenSDJ] = NewMaiTokenSDJVideoAdapter(client)
 	s.adapters[VideoAdapterMaiTokenKling] = NewMaiTokenKlingVideoAdapter(client)
 	s.adapters[VideoAdapterNSKeven] = NewNSKevenVideoAdapter(client)
+	s.adapters[VideoAdapterVipPrompt] = NewVipPromptVideoAdapter(client)
 	s.adapters[VideoAdapterMaiToken] = NewMaiTokenVideoAdapter(client)
 	s.adapters[VideoAdapterOairegbox] = NewOairegboxVideoAdapter(client)
 	s.adapters[VideoAdapterXingAPI] = NewXingAPIVideoAdapter(client)
@@ -871,7 +872,7 @@ func (s *MediaAccountService) TestDraft(ctx context.Context, input TestMediaAcco
 
 	adapter := s.GetAdapter(adapterType)
 	if adapter == nil {
-		return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken_kling, nskeven, maitoken, oairegbox, or xingapi")
+		return nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken_kling, nskeven, vipprompt, maitoken, oairegbox, or xingapi")
 	}
 	if baseURL == "" {
 		if meta, ok := GetVideoAdapterCatalogItem(adapterType); ok {
@@ -1565,7 +1566,7 @@ func resolveAdapterDefaults(modality, adapterType string) (string, []string, err
 	default:
 		meta, ok := GetVideoAdapterCatalogItem(adapterType)
 		if !ok {
-			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken_kling, nskeven, maitoken, oairegbox, or xingapi")
+			return "", nil, infraerrors.BadRequest("INVALID_ADAPTER_TYPE", "adapter_type must be seedance_official, maitoken_sdj, maitoken_kling, nskeven, vipprompt, maitoken, oairegbox, or xingapi")
 		}
 		return meta.DefaultBaseURL, meta.DefaultModels, nil
 	}
@@ -1588,11 +1589,9 @@ func resolveDefaultUpstreamModelForAdapter(modality, adapterType, logicalModel s
 				return mapped
 			}
 		}
-		if strings.EqualFold(strings.TrimSpace(adapterType), VideoAdapterNSKeven) {
-			if meta, ok := GetVideoAdapterCatalogItem(VideoAdapterNSKeven); ok {
-				if mapped, ok := meta.DefaultUpstreamModels[normLogical]; ok && mapped != "" {
-					return mapped
-				}
+		if meta, ok := GetVideoAdapterCatalogItem(adapterType); ok {
+			if mapped, ok := meta.DefaultUpstreamModels[normLogical]; ok && mapped != "" {
+				return mapped
 			}
 		}
 	}

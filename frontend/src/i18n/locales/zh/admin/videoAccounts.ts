@@ -107,6 +107,10 @@ export default {
         name: 'NSKeven',
         description: 'NSKeven 视频协议（/v1/video/generations），支持 Kling 4.5 Preview 特价（480p/1080p 双上游自动路由，不支持样片转正）、HappyWan 特价（默认上游 happywan-nn）与 Magi-2.5 特价（默认上游 magi-2.5），均支持自定义上游模型名',
       },
+      vipprompt: {
+        name: 'VipPrompt',
+        description: '狼帧统一视频协议（/v1/videos），支持 Kling 4.5 Preview 特价（默认上游 Lz-kling-4.5-条，可自定义；仅文生与首/首尾帧，不支持参考模式与样片转正）',
+      },
       maitoken: {
         name: 'MaiToken',
         description: 'MaiToken 全能视频协议（/v1/videos），原生支持 HappyWan、HappyWan Prime 与 Muse Video 2.0 按秒计费',
@@ -198,6 +202,7 @@ export default {
     placeholders: {
       name: '例如：MaiToken-HappyWan 主力',
       nskevenName: '例如：NSKeven-Kling 4.5 特价主力',
+      vippromptName: '例如：VipPrompt-Kling 4.5 特价主力',
       imageName: '例如：MaiToken-Seedream 5.5 主力',
       seedreamEcoName: '例如：MaiToken-Seedream 特价主力',
       midjourneyName: '例如：MJ-Discord 主号 01',
@@ -231,6 +236,7 @@ export default {
       expandOptional: '展开（可选）',
       upstreamModelPlaceholder: '自定义上游模型名（留空同名透传）',
       nskevenMappingHint: 'NSKeven 映射说明：kling-4.5-preview-eco 留空或保持 kling-4.5-preview 时，480p 自动路由至 kling-4.5-preview、1080p 自动路由至 kling-4.5-preview-1080p（不支持 480p 样片转 1080p 正片）；happywan-eco 默认路由至 happywan-nn、magi-2.5-eco 默认路由至 magi-2.5，均可在下方高级设置中自由修改上游模型名（经 /v1/video/generations 创建、/v1/videos/:task_id/content 鉴权下载）。',
+      vippromptMappingHint: 'VipPrompt（狼帧）映射说明：kling-4.5-preview-eco 默认路由至上游模型 Lz-kling-4.5-条（可在下方高级设置中修改），经 POST /v1/videos 提交（大写分辨率 480P/1080P、整数 duration、X-LF-Task-ID 幂等头）与 GET /v1/videos/tasks/{id} 轮询；仅支持文生与首/首尾帧，不支持参考模式与样片转正，可与 NSKeven 账号通过优先级自动故障切换。',
       seedream3kRoutingHint: 'Seedream 5.5 3K 路由说明：官方渠道 3K 自动按画幅换算为 ≤8.29M px 精确 WxH 提交（如 3840x2160 / 2880x2880，支持透明图层拆解与 14 种画幅），特价渠道 3K 直接向上游提交 resolution 3K 与画幅 size（默认模型 doubao-seedream-5.5，支持 8 种画幅、最高 16.77M px 与最多 10 张参考图）；可搭配账号优先级实现默认优先特价、故障或不兼容时自动切换官方渠道。',
       sections: {
         adapter: '选择上游协议适配器',

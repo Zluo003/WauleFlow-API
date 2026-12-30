@@ -323,7 +323,14 @@ describe('NSKeven video adapter & Kling 4.5 Preview Eco admin frontend integrati
     expect(model?.supports_audio).toBe(true)
     expect(model?.supports_retake).toBe(false)
     expect(model?.supports_draft_mode).toBe(false)
-    expect(model?.supported_adapters).toEqual(['nskeven'])
+    expect(model?.supported_adapters).toEqual(['nskeven', 'vipprompt'])
+
+    const vippromptAdapter = DEFAULT_MEDIA_ADAPTERS.find((a) => a.type === 'vipprompt')
+    expect(vippromptAdapter).toBeTruthy()
+    expect(vippromptAdapter?.default_base_url).toBe('https://vipprompt.cn')
+    expect(vippromptAdapter?.default_models).toEqual(['kling-4.5-preview-eco'])
+    expect(vippromptAdapter?.default_upstream_models?.['kling-4.5-preview-eco']).toBe('Lz-kling-4.5-条')
+    expect(vippromptAdapter?.default_model_resolutions?.['kling-4.5-preview-eco']).toEqual(['480p', '1080p'])
 
     const happyWanEco = DEFAULT_VIDEO_MODELS.find((m) => m.id === 'happywan-eco')
     expect(happyWanEco).toBeTruthy()

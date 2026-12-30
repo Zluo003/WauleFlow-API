@@ -1748,6 +1748,7 @@ func (s *YingzoPricingService) QuoteVideo(
 		}
 		return &MediaQuoteResponse{
 			Currency:      "CNY",
+			BillingMode:   VideoBillingModePerRequest,
 			EstimatedCost: estimated,
 			HoldAmount:    estimated,
 			PricingRule:   rule,
@@ -1790,6 +1791,7 @@ func (s *YingzoPricingService) QuoteVideo(
 	}
 	return &MediaQuoteResponse{
 		Currency:      "CNY",
+		BillingMode:   VideoBillingModePerSecond,
 		EstimatedCost: estimated,
 		HoldAmount:    estimated,
 		PricingRule:   rule,
@@ -2116,7 +2118,7 @@ func (s *YingzoPricingService) BuildImagePricingSummary(ctx context.Context, tie
 	return strings.Join(parts, " · ")
 }
 
-// BuildVideoPricingSummary 生成供客户端模型列表展示的人民币视频按秒计费摘要。
+// BuildVideoPricingSummary 生成供客户端模型列表展示的人民币视频计费摘要（按秒或特价按次）。
 func (s *YingzoPricingService) BuildVideoPricingSummary(ctx context.Context, tier, modelID string, resolutions []string) string {
 	cfg := s.GetConfig(ctx)
 	resList := resolutions
@@ -2127,6 +2129,10 @@ func (s *YingzoPricingService) BuildVideoPricingSummary(ctx context.Context, tie
 			resList = []string{"720p"}
 		}
 	}
+	unitSuffix := "/秒"
+	if s.resolveVideoBillingMode(cfg, tier, modelID) == VideoBillingModePerRequest {
+		unitSuffix = "/次"
+	}
 	parts := make([]string, 0, len(resList))
 	for _, r := range resList {
 		nr := NormalizeVideoResolution(r, "")
@@ -2136,9 +2142,9 @@ func (s *YingzoPricingService) BuildVideoPricingSummary(ctx context.Context, tie
 		p := s.resolveVideoResolutionPrice(cfg, tier, modelID, nr)
 		label := formatVideoResolutionLabel(nr)
 		if math.Abs(p.WithoutVideoRef-p.WithVideoRef) < 0.0001 {
-			parts = append(parts, fmt.Sprintf("%s: ¥%s/秒", label, formatVideoUnitPrice(p.WithoutVideoRef)))
+			parts = append(parts, fmt.Sprintf("%s: ¥%s%s", label, formatVideoUnitPrice(p.WithoutVideoRef), unitSuffix))
 		} else {
-			parts = append(parts, fmt.Sprintf("%s: 无参考¥%s/秒 / 有参考¥%s/秒", label, formatVideoUnitPrice(p.WithoutVideoRef), formatVideoUnitPrice(p.WithVideoRef)))
+			parts = append(parts, fmt.Sprintf("%s: 无参考¥%s%s / 有参考¥%s%s", label, formatVideoUnitPrice(p.WithoutVideoRef), unitSuffix, formatVideoUnitPrice(p.WithVideoRef), unitSuffix))
 		}
 	}
 	return strings.Join(parts, " · ")
