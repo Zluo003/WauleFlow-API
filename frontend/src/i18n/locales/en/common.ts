@@ -220,6 +220,7 @@ export default {
     contentModeration: 'Content Moderation',
     promptAudit: 'Prompt Audit',
     auditLogs: 'Audit Logs',
+    ipBans: 'IP Bans',
     ossStorage: 'OSS Storage',
     clientReleases: 'Client Releases',
     officialSkills: 'Official Skills',

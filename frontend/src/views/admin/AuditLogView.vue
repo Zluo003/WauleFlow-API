@@ -232,11 +232,80 @@
           </div>
 
           <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-900">
-            <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
-              {{ t('admin.audit.columns.clientIp') }}
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
+                {{ t('admin.audit.columns.clientIp') }}
+              </div>
+              <span
+                v-if="ipBanStatus?.banned"
+                class="inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700 dark:bg-red-900/40 dark:text-red-300"
+              >
+                {{ t('admin.audit.detail.ipBan.bannedBadge') }}
+              </span>
+              <span
+                v-else-if="ipBanStatus?.is_self"
+                class="inline-flex items-center rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+              >
+                {{ t('admin.audit.detail.ipBan.selfBadge') }}
+              </span>
+              <span
+                v-else-if="ipBanStatus?.is_protected"
+                class="inline-flex items-center rounded-full bg-gray-200 px-2 py-0.5 text-[11px] font-semibold text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+              >
+                {{ t('admin.audit.detail.ipBan.protectedBadge') }}
+              </span>
             </div>
             <div class="mt-1 break-all font-mono text-sm font-medium text-gray-900 dark:text-white">
               {{ detail.client_ip || '—' }}
+            </div>
+            <div v-if="detail.client_ip" class="mt-2.5 flex flex-wrap items-center gap-2">
+              <span v-if="ipBanStatusLoading" class="text-xs text-gray-400">
+                {{ t('common.loading') }}
+              </span>
+              <span
+                v-else-if="ipBanStatus?.is_self"
+                class="text-xs text-gray-400 dark:text-gray-500"
+              >
+                {{ t('admin.audit.detail.ipBan.selfHint') }}
+              </span>
+              <span
+                v-else-if="ipBanStatus?.is_protected"
+                class="text-xs text-gray-400 dark:text-gray-500"
+              >
+                {{ t('admin.audit.detail.ipBan.protectedHint') }}
+              </span>
+              <template v-else-if="ipBanStatus?.banned">
+                <span
+                  v-if="ipBanStatus.matched_rule && ipBanStatus.matched_rule !== ipBanStatus.ip"
+                  class="w-full font-mono text-[11px] text-red-500 dark:text-red-400"
+                >
+                  {{ t('admin.audit.detail.ipBan.matchedRule', { rule: ipBanStatus.matched_rule }) }}
+                </span>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-700/60 dark:bg-emerald-900/30 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                  @click="openDetailUnbanConfirm"
+                >
+                  <Icon name="checkCircle" size="xs" />
+                  {{ t('admin.audit.detail.ipBan.unbanButton') }}
+                </button>
+                <router-link
+                  to="/admin/ip-bans"
+                  class="inline-flex items-center gap-1 text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
+                  @click="detailVisible = false"
+                >
+                  {{ t('admin.audit.detail.ipBan.viewList') }}
+                </router-link>
+              </template>
+              <button
+                v-else
+                type="button"
+                class="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 dark:border-red-700/60 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-900/50"
+                @click="openBanIpDialog"
+              >
+                <Icon name="xCircle" size="xs" />
+                {{ t('admin.audit.detail.ipBan.banButton') }}
+              </button>
             </div>
           </div>
         </div>
@@ -313,6 +382,72 @@
       @cancel="clearConfirmVisible = false"
     />
 
+    <!-- Ban Client IP dialog (from detail) -->
+    <BaseDialog
+      :show="banDialogVisible"
+      :title="t('admin.audit.detail.ipBan.dialogTitle')"
+      width="narrow"
+      :z-index="60"
+      @close="closeBanIpDialog"
+    >
+      <div class="space-y-4 py-2">
+        <p class="text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+          {{ t('admin.audit.detail.ipBan.dialogHint') }}
+        </p>
+
+        <div>
+          <label class="input-label">{{ t('admin.ipBans.createDialog.ipLabel') }}</label>
+          <input
+            :value="banForm.ip_or_cidr"
+            type="text"
+            class="input font-mono opacity-80"
+            readonly
+          />
+        </div>
+
+        <div>
+          <label class="input-label">{{ t('admin.ipBans.createDialog.durationLabel') }}</label>
+          <Select v-model="banForm.duration_seconds" :options="banDurationOptions" />
+        </div>
+
+        <div>
+          <label class="input-label">{{ t('admin.ipBans.createDialog.reasonLabel') }}</label>
+          <textarea
+            v-model.trim="banForm.reason"
+            rows="3"
+            maxlength="500"
+            class="input"
+            :placeholder="t('admin.ipBans.createDialog.reasonPlaceholder')"
+          />
+        </div>
+      </div>
+
+      <template #footer>
+        <button type="button" class="btn btn-secondary" :disabled="banSubmitting" @click="closeBanIpDialog">
+          {{ t('common.cancel') }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-danger"
+          :disabled="banSubmitting || !banForm.ip_or_cidr"
+          @click="submitBanIp"
+        >
+          {{ banSubmitting ? t('admin.ipBans.createDialog.submitting') : t('admin.ipBans.createDialog.confirm') }}
+        </button>
+      </template>
+    </BaseDialog>
+
+    <!-- Unban Client IP confirmation (from detail) -->
+    <ConfirmDialog
+      :show="detailUnbanVisible"
+      :title="t('admin.ipBans.unbanConfirm.title')"
+      :message="t('admin.ipBans.unbanConfirm.message', { ip: detailUnbanTargetIp })"
+      :confirm-text="t('admin.ipBans.unbanConfirm.confirm')"
+      :cancel-text="t('common.cancel')"
+      @confirm="confirmDetailUnban"
+      @cancel="detailUnbanVisible = false"
+    />
+
     <!-- TOTP prompt for the clear operation -->
     <BaseDialog
       :show="clearTotpVisible"
@@ -354,7 +489,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adminAPI, type AuditLog } from '@/api/admin'
+import { adminAPI, type AuditLog, type IPBanCheckResponse } from '@/api/admin'
 import { totpAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
@@ -581,18 +716,126 @@ function onPageSizeChange(ps: number) {
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<AuditLog | null>(null)
+const ipBanStatus = ref<IPBanCheckResponse | null>(null)
+const ipBanStatusLoading = ref(false)
+
+async function fetchDetailIpBanStatus(clientIp: string) {
+  if (!clientIp) {
+    ipBanStatus.value = null
+    return
+  }
+  ipBanStatusLoading.value = true
+  try {
+    ipBanStatus.value = await adminAPI.ipBans.check(clientIp)
+  } catch {
+    ipBanStatus.value = null
+  } finally {
+    ipBanStatusLoading.value = false
+  }
+}
 
 async function openDetail(id: number) {
   detailVisible.value = true
   detailLoading.value = true
   detail.value = null
+  ipBanStatus.value = null
   try {
-    detail.value = await adminAPI.audit.get(id)
+    const item = await adminAPI.audit.get(id)
+    detail.value = item
+    if (item.client_ip) {
+      void fetchDetailIpBanStatus(item.client_ip)
+    }
   } catch (err: any) {
     appStore.showError(err?.message || t('admin.audit.loadFailed'))
     detailVisible.value = false
   } finally {
     detailLoading.value = false
+  }
+}
+
+// Ban / Unban from audit detail
+const banDialogVisible = ref(false)
+const banSubmitting = ref(false)
+const banForm = reactive({
+  ip_or_cidr: '',
+  duration_seconds: 0,
+  reason: ''
+})
+
+const banDurationOptions = computed(() => [
+  { value: 0, label: t('admin.ipBans.duration.permanent') },
+  { value: 3600, label: t('admin.ipBans.duration.1h') },
+  { value: 86400, label: t('admin.ipBans.duration.24h') },
+  { value: 7 * 86400, label: t('admin.ipBans.duration.7d') },
+  { value: 30 * 86400, label: t('admin.ipBans.duration.30d') }
+])
+
+function openBanIpDialog() {
+  if (!detail.value?.client_ip) return
+  banForm.ip_or_cidr = detail.value.client_ip
+  banForm.duration_seconds = 0
+  banForm.reason = t('admin.audit.detail.ipBan.defaultReason', {
+    id: detail.value.id,
+    action: detail.value.action
+  })
+  banDialogVisible.value = true
+}
+
+function closeBanIpDialog() {
+  if (banSubmitting.value) return
+  banDialogVisible.value = false
+}
+
+async function submitBanIp() {
+  if (!detail.value || !banForm.ip_or_cidr || banSubmitting.value) return
+  banSubmitting.value = true
+  try {
+    const saved = await adminAPI.ipBans.create({
+      ip_or_cidr: banForm.ip_or_cidr,
+      duration_seconds: Number(banForm.duration_seconds) || 0,
+      reason: banForm.reason,
+      source: 'audit_log',
+      source_audit_log_id: detail.value.id
+    })
+    banDialogVisible.value = false
+    appStore.showSuccess(t('admin.ipBans.createDialog.success', { ip: saved.ip_or_cidr }))
+    await fetchDetailIpBanStatus(detail.value.client_ip)
+  } catch (err: any) {
+    appStore.showError(err?.message || t('admin.ipBans.createDialog.failed'))
+  } finally {
+    banSubmitting.value = false
+  }
+}
+
+const detailUnbanVisible = ref(false)
+const detailUnbanning = ref(false)
+const detailUnbanTargetIp = computed(
+  () => ipBanStatus.value?.matched_rule || ipBanStatus.value?.ban?.ip_or_cidr || detail.value?.client_ip || ''
+)
+
+function openDetailUnbanConfirm() {
+  if (!detailUnbanTargetIp.value) return
+  detailUnbanVisible.value = true
+}
+
+async function confirmDetailUnban() {
+  if (!detail.value || detailUnbanning.value) return
+  const target = detailUnbanTargetIp.value
+  if (!target) return
+  detailUnbanning.value = true
+  try {
+    if (ipBanStatus.value?.ban?.id) {
+      await adminAPI.ipBans.remove(ipBanStatus.value.ban.id)
+    } else {
+      await adminAPI.ipBans.unbanByIp(target)
+    }
+    detailUnbanVisible.value = false
+    appStore.showSuccess(t('admin.ipBans.unbanConfirm.success', { ip: target }))
+    await fetchDetailIpBanStatus(detail.value.client_ip)
+  } catch (err: any) {
+    appStore.showError(err?.message || t('admin.ipBans.unbanConfirm.failed'))
+  } finally {
+    detailUnbanning.value = false
   }
 }
 

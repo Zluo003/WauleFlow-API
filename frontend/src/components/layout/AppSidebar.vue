@@ -634,6 +634,21 @@ const PriceTagIcon = {
     )
 }
 
+const BanIcon = {
+  render: () =>
+    h(
+      'svg',
+      { fill: 'none', viewBox: '0 0 24 24', stroke: 'currentColor', 'stroke-width': '1.5' },
+      [
+        h('path', {
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+          d: 'M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636'
+        })
+      ]
+    )
+}
+
 const ChevronDownIcon = {
   render: () =>
     h(
@@ -734,7 +749,8 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/storage/oss', label: t('nav.ossStorage'), icon: CloudStorageIcon },
     { path: '/admin/client-releases', label: t('nav.clientReleases'), icon: ClientReleaseIcon },
     { path: '/admin/official-skills', label: t('nav.officialSkills'), icon: OfficialSkillsIcon },
-    { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true }
+    { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true },
+    { path: '/admin/ip-bans', label: t('nav.ipBans'), icon: BanIcon, hideInSimpleMode: true }
   ]
 
   const visible = applyFeatureFlags(baseItems)

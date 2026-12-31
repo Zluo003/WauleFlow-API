@@ -5,6 +5,7 @@ import resources from './resources'
 import ops from './ops'
 import settings from './settings'
 import audit from './audit'
+import ipBans from './ipBans'
 import promptAudit from './promptAudit'
 import plugins from './plugins'
 import teams from './teams'
@@ -20,6 +21,7 @@ export default {
   ...ops,
   ...settings,
   ...audit,
+  ...ipBans,
   ...promptAudit,
   ...plugins,
   ...teams,

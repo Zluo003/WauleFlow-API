@@ -21,6 +21,7 @@ const (
 	IngressRejectInvalidAPIKey          IngressRejectReason = "invalid_api_key"
 	IngressRejectAPIKeyDisabled         IngressRejectReason = "api_key_disabled"
 	IngressRejectIPRestricted           IngressRejectReason = "ip_restricted"
+	IngressRejectIPBanned               IngressRejectReason = "ip_banned"
 	IngressRejectUserInactive           IngressRejectReason = "user_inactive"
 	IngressRejectGroupDeleted           IngressRejectReason = "group_deleted"
 	IngressRejectGroupDisabled          IngressRejectReason = "group_disabled"

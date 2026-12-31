@@ -575,6 +575,18 @@ const routes: RouteRecordRaw[] = [
       descriptionKey: 'admin.officialSkills.description'
     }
   },
+  {
+    path: '/admin/ip-bans',
+    name: 'AdminIPBans',
+    component: () => import('@/views/admin/IPBansView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'IP Bans',
+      titleKey: 'nav.ipBans',
+      descriptionKey: 'admin.ipBans.description'
+    }
+  },
 
   // ==================== 404 Not Found ====================
   {

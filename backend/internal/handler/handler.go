@@ -43,6 +43,7 @@ type AdminHandlers struct {
 	Affiliate              *admin.AffiliateHandler
 	Compliance             *admin.ComplianceHandler
 	AuditLog               *admin.AuditLogHandler
+	IPBan                  *admin.IPBanHandler
 	Team                   *admin.TeamHandler
 	OSSStorage             *admin.OSSStorageHandler
 	ClientRelease          *admin.ClientReleaseAdminHandler

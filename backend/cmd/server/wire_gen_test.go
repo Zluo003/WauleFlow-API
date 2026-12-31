@@ -107,6 +107,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // ossStorage
 		nil, // mediaTaskSvc
 		nil, // collabSvc
+		nil, // ipBanSvc
 	)
 
 	require.NotPanics(t, func() {

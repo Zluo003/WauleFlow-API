@@ -133,6 +133,9 @@ func RegisterAdminRoutes(
 		// 操作审计日志
 		registerAuditLogRoutes(admin, h, stepUpAuth)
 
+		// HTTP/HTTPS (80/443) 入口 IP 封禁管理
+		registerAdminIPBanRoutes(admin, h)
+
 		// 团队与主账号申请管理
 		registerAdminTeamRoutes(admin, h)
 
@@ -150,6 +153,20 @@ func RegisterAdminRoutes(
 
 		// 官方技能库托管与热更新分发
 		registerAdminOfficialSkillRoutes(admin, h)
+	}
+}
+
+func registerAdminIPBanRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	if h == nil || h.Admin == nil || h.Admin.IPBan == nil {
+		return
+	}
+	ib := admin.Group("/ip-bans")
+	{
+		ib.GET("", h.Admin.IPBan.List)
+		ib.GET("/check", h.Admin.IPBan.Check)
+		ib.POST("", h.Admin.IPBan.Create)
+		ib.POST("/unban", h.Admin.IPBan.UnbanByIP)
+		ib.DELETE("/:id", h.Admin.IPBan.Delete)
 	}
 }
 

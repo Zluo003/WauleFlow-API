@@ -38,7 +38,21 @@ export default {
       credential: 'Credential (masked)',
       userAgent: 'User-Agent',
       requestBody: 'Request Body (redacted)',
-      extra: 'Extra'
+      extra: 'Extra',
+      ipBan: {
+        banButton: 'Ban IP',
+        unbanButton: 'Unban',
+        viewList: 'View Ban List',
+        bannedBadge: 'Banned',
+        selfBadge: 'Current IP',
+        protectedBadge: 'Protected',
+        selfHint: 'Your current admin IP is protected and cannot be banned',
+        protectedHint: 'Loopback / local protected address cannot be banned',
+        matchedRule: 'Matched rule: {rule}',
+        dialogTitle: 'Ban Client IP',
+        dialogHint: 'Once banned, this IP will immediately lose access to all HTTP/HTTPS (80 / 443) pages and APIs on this server.',
+        defaultReason: 'From audit log #{id} ({action})'
+      }
     },
     clearConfirm: {
       title: 'Clear All Audit Logs',

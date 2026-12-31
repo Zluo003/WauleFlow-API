@@ -35,6 +35,7 @@ import affiliatesAPI from './affiliates'
 import riskControlAPI from './riskControl'
 import adminComplianceAPI from './compliance'
 import auditAPI from './audit'
+import ipBansAPI from './ipBans'
 import pluginsAPI from './plugins'
 import teamsAPI from './teams'
 import storageAPI from './storage'
@@ -79,6 +80,7 @@ export const adminAPI = {
   riskControl: riskControlAPI,
   compliance: adminComplianceAPI,
   audit: auditAPI,
+  ipBans: ipBansAPI,
   plugins: pluginsAPI,
   teams: teamsAPI,
   storage: storageAPI,
@@ -121,6 +123,7 @@ export {
   riskControlAPI,
   adminComplianceAPI,
   auditAPI,
+  ipBansAPI,
   pluginsAPI,
   teamsAPI,
   storageAPI,
@@ -134,6 +137,14 @@ export default adminAPI
 
 // Re-export types used by components
 export type { AuditLog, AuditLogQuery, AuditLogListResponse } from './audit'
+export type {
+  IPBanSource,
+  IPBanRecord,
+  IPBanListQuery,
+  IPBanListResponse,
+  IPBanCheckResponse,
+  CreateIPBanRequest
+} from './ipBans'
 export type {
   AffiliateWithdrawRequestStatus,
   AffiliateWithdrawRequestRecord,

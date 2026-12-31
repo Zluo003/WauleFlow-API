@@ -220,6 +220,7 @@ export default {
     contentModeration: '内容审计',
     promptAudit: '提示词审计',
     auditLogs: '操作日志',
+    ipBans: 'IP 封禁',
     ossStorage: 'OSS 加速存储',
     clientReleases: '客户端下载与升级',
     officialSkills: '官方技能库',

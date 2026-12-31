@@ -38,7 +38,21 @@ export default {
       credential: '凭证（掩码）',
       userAgent: 'User-Agent',
       requestBody: '请求体（已脱敏）',
-      extra: '附加信息'
+      extra: '附加信息',
+      ipBan: {
+        banButton: '封禁 IP',
+        unbanButton: '取消封禁',
+        viewList: '查看封禁列表',
+        bannedBadge: '已封禁',
+        selfBadge: '当前 IP',
+        protectedBadge: '本地保护',
+        selfHint: '当前管理员操作 IP，受保护不可封禁',
+        protectedHint: '回环/本地保护地址不可封禁',
+        matchedRule: '命中规则：{rule}',
+        dialogTitle: '封禁客户端 IP',
+        dialogHint: '封禁后，该 IP 将立即无法访问本服务器 HTTP/HTTPS（80 / 443）全部页面与接口。',
+        defaultReason: '来源操作日志 #{id}（{action}）'
+      }
     },
     clearConfirm: {
       title: '清理全部操作日志',

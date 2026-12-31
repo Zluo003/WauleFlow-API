@@ -137,6 +137,7 @@ func provideCleanup(
 	ossStorage *service.OSSStorageService,
 	mediaTaskSvc *service.MediaTaskService,
 	collabSvc *service.CollabService,
+	ipBanSvc *service.IPBanService,
 ) func() {
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -182,6 +183,12 @@ func provideCleanup(
 			{"CollabService", func() error {
 				if collabSvc != nil {
 					collabSvc.Stop()
+				}
+				return nil
+			}},
+			{"IPBanService", func() error {
+				if ipBanSvc != nil {
+					ipBanSvc.Stop()
 				}
 				return nil
 			}},
