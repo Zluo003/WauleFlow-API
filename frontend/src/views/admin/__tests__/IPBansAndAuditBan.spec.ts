@@ -168,9 +168,19 @@ describe('Admin IP Ban management & AuditLogView quick ban integration', () => {
           expires_at: null,
           created_at: '2026-12-31T03:00:00Z',
           updated_at: '2026-12-31T03:00:00Z'
+        },
+        {
+          id: 902,
+          ip_or_cidr: '203.0.113.99',
+          reason: '网页登录非管理员账号失败 3 次自动封禁',
+          source: 'auto_login_guard',
+          banned_by_email: 'system',
+          expires_at: null,
+          created_at: '2026-12-31T03:05:00Z',
+          updated_at: '2026-12-31T03:05:00Z'
         }
       ],
-      total: 1,
+      total: 2,
       page: 1,
       page_size: 20
     })
@@ -303,6 +313,8 @@ describe('Admin IP Ban management & AuditLogView quick ban integration', () => {
 
     expect(wrapper.text()).toContain('203.0.113.88')
     expect(wrapper.text()).toContain('异常扫描')
+    expect(wrapper.text()).toContain(locale === 'zh' ? '登录风控自动封禁' : 'Auto Login Guard')
+    expect(wrapper.text()).toContain(locale === 'zh' ? '系统自动' : 'System')
 
     const unbanLabel = locale === 'zh' ? '取消封禁' : 'Unban'
     const unbanBtn = wrapper.findAll('button').find((b) => b.text().includes(unbanLabel))

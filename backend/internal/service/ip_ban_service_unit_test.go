@@ -179,7 +179,7 @@ func TestNormalizeAndValidateBanTarget(t *testing.T) {
 func TestIPBanService_Ban_Check_CIDR_Expiry_And_Unban(t *testing.T) {
 	ctx := context.Background()
 	repo := newMemIPBanRepo()
-	svc := NewIPBanService(repo, nil)
+	svc := NewIPBanService(repo, nil, nil)
 	defer svc.Stop()
 
 	auditID := int64(8801)
@@ -268,4 +268,63 @@ func TestIPBanService_Ban_Check_CIDR_Expiry_And_Unban(t *testing.T) {
 	// 重复解封返回 404
 	_, err = svc.UnbanByID(ctx, banned.ID)
 	require.ErrorIs(t, err, ErrIPBanNotFound)
+}
+
+func TestIPBanService_NonAdminWebLoginAutoBan_3Failures_And_Reset(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemIPBanRepo()
+	svc := NewIPBanService(repo, nil, nil)
+	defer svc.Stop()
+
+	// 1. 回环地址豁免，失败多少次都不会封禁
+	for i := 0; i < 5; i++ {
+		banned, _, err := svc.RecordNonAdminWebLoginFailure(ctx, "127.0.0.1", "hacker@example.com", "admin_login_failed")
+		require.NoError(t, err)
+		require.False(t, banned)
+	}
+	require.False(t, svc.IsIPBanned("127.0.0.1"))
+
+	// 2. 同一公网 IP 连续失败 2 次仍放行，第 3 次触发自动永久封禁
+	banned1, cnt1, err := svc.RecordNonAdminWebLoginFailure(ctx, "203.0.113.77", "fake1@example.com", "admin_login_failed")
+	require.NoError(t, err)
+	require.False(t, banned1)
+	require.Equal(t, int64(1), cnt1)
+	require.False(t, svc.IsIPBanned("203.0.113.77"))
+
+	banned2, cnt2, err := svc.RecordNonAdminWebLoginFailure(ctx, "203.0.113.77", "fake2@example.com", "admin_login_failed")
+	require.NoError(t, err)
+	require.False(t, banned2)
+	require.Equal(t, int64(2), cnt2)
+	require.False(t, svc.IsIPBanned("203.0.113.77"))
+
+	banned3, cnt3, err := svc.RecordNonAdminWebLoginFailure(ctx, "203.0.113.77", "user@example.com", "admin_login_non_admin")
+	require.NoError(t, err)
+	require.True(t, banned3)
+	require.Equal(t, int64(3), cnt3)
+	require.True(t, svc.IsIPBanned("203.0.113.77"))
+
+	st, err := svc.CheckStatus(ctx, "203.0.113.77", "198.51.100.1")
+	require.NoError(t, err)
+	require.True(t, st.Banned)
+	require.NotNil(t, st.Ban)
+	require.Equal(t, IPBanSourceAutoLoginGuard, st.Ban.Source)
+	require.Equal(t, "system", st.Ban.BannedByEmail)
+	require.Nil(t, st.Ban.ExpiresAt)
+	require.Contains(t, st.Ban.Reason, "user@example.com")
+
+	// 3. 人工解封后计数自动重置，再次失败 1 次不会立刻重封
+	_, err = svc.UnbanByID(ctx, st.Ban.ID)
+	require.NoError(t, err)
+	require.False(t, svc.IsIPBanned("203.0.113.77"))
+
+	bannedAfterUnban, cntAfterUnban, err := svc.RecordNonAdminWebLoginFailure(ctx, "203.0.113.77", "again@example.com", "admin_login_failed")
+	require.NoError(t, err)
+	require.False(t, bannedAfterUnban)
+	require.Equal(t, int64(1), cntAfterUnban)
+
+	// 4. 管理员登录成功清零同 IP 计数
+	svc.ClearNonAdminWebLoginFailures(ctx, "203.0.113.77")
+	_, cntAfterClear, err := svc.RecordNonAdminWebLoginFailure(ctx, "203.0.113.77", "after-clear@example.com", "admin_login_failed")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), cntAfterClear)
 }

@@ -91,7 +91,7 @@ func TestIPBanGuard_BlocksHTTPAndAPIAndReleasesAfterUnban(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	repo := newStubIPBanRepo()
-	ipBanSvc := service.NewIPBanService(repo, nil)
+	ipBanSvc := service.NewIPBanService(repo, nil, nil)
 	defer ipBanSvc.Stop()
 
 	banned, err := ipBanSvc.Ban(context.Background(), service.BanIPInput{

@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -29,6 +31,7 @@ type AuthHandler struct {
 	userAttributeService   *service.UserAttributeService
 	teamService            *service.TeamService
 	apiKeyService          *service.APIKeyService
+	ipBanService           *service.IPBanService
 	clientAttestationCache service.ClientAttestationCache
 
 	dingTalkClientInstance *DingTalkClient
@@ -54,6 +57,53 @@ func (h *AuthHandler) SetAPIKeyService(apiKeyService *service.APIKeyService) {
 		return
 	}
 	h.apiKeyService = apiKeyService
+}
+
+func (h *AuthHandler) SetIPBanService(ipBanService *service.IPBanService) {
+	if h == nil {
+		return
+	}
+	h.ipBanService = ipBanService
+}
+
+func (h *AuthHandler) recordNonAdminWebLoginFailure(c *gin.Context, attemptedEmail, scene string) {
+	if h == nil || h.ipBanService == nil || c == nil {
+		return
+	}
+	// 真实管理员账号输错密码不计入自动封禁，防止管理员手滑自锁。
+	if h.authService != nil && h.authService.IsAdminEmail(c.Request.Context(), attemptedEmail) {
+		return
+	}
+	if _, _, err := h.ipBanService.RecordNonAdminWebLoginFailure(
+		c.Request.Context(),
+		middleware2.SecurityClientIP(c),
+		attemptedEmail,
+		scene,
+	); err != nil {
+		slog.Warn("auth: failed to record non-admin web login failure", "error", err, "scene", scene)
+	}
+}
+
+func (h *AuthHandler) clearNonAdminWebLoginFailures(c *gin.Context) {
+	if h == nil || h.ipBanService == nil || c == nil {
+		return
+	}
+	h.ipBanService.ClearNonAdminWebLoginFailures(c.Request.Context(), middleware2.SecurityClientIP(c))
+}
+
+// RecordBlockedWebLoginAttempt 记录被客户端守卫拦截的网页/未签名登录试探，
+// 同一 IP 若尝试非管理员账号累计失败满 3 次自动加入 IP 封禁列表。
+func (h *AuthHandler) RecordBlockedWebLoginAttempt(c *gin.Context, rawBody []byte) {
+	if h == nil || h.ipBanService == nil || c == nil {
+		return
+	}
+	var payload struct {
+		Email string `json:"email"`
+	}
+	if len(rawBody) > 0 {
+		_ = json.Unmarshal(rawBody, &payload)
+	}
+	h.recordNonAdminWebLoginFailure(c, payload.Email, "web_login_blocked")
 }
 
 // NewAuthHandler creates a new AuthHandler
@@ -353,21 +403,39 @@ func (h *AuthHandler) loginWithAdminFlag(c *gin.Context, adminOnly bool) {
 		return
 	}
 
+	_, hasVerifiedClient := service.VerifiedClientIdentityFromContext(c.Request.Context())
+	isWebOrUnsigned := adminOnly || !hasVerifiedClient
+
 	token, user, err := h.authService.Login(c.Request.Context(), req.Email, req.Password)
 	if err != nil {
+		if isWebOrUnsigned && !errors.Is(err, service.ErrServiceUnavailable) {
+			scene := "web_login_failed"
+			if adminOnly {
+				scene = "admin_login_failed"
+			}
+			h.recordNonAdminWebLoginFailure(c, req.Email, scene)
+		}
 		response.ErrorFrom(c, err)
 		return
 	}
 	_ = token // token 由 authService.Login 返回但此处由 respondWithTokenPair 重新生成
 
 	if adminOnly && !user.IsAdmin() {
+		h.recordNonAdminWebLoginFailure(c, req.Email, "admin_login_non_admin")
 		response.ErrorFrom(c, infraerrors.Forbidden("ADMIN_LOGIN_REQUIRED", "仅限管理员账号登录管理后台"))
 		return
 	}
 
 	if err := h.ensureBackendModeAllowsUser(c.Request.Context(), user); err != nil {
+		if isWebOrUnsigned && !user.IsAdmin() {
+			h.recordNonAdminWebLoginFailure(c, req.Email, "backend_mode_non_admin")
+		}
 		response.ErrorFrom(c, err)
 		return
+	}
+
+	if user.IsAdmin() {
+		h.clearNonAdminWebLoginFailures(c)
 	}
 
 	// Check if TOTP 2FA is enabled for this user
@@ -431,6 +499,14 @@ func (h *AuthHandler) login2FAWithAdminFlag(c *gin.Context, adminOnly bool) {
 	// Get the login session
 	session, err := h.totpService.GetLoginSession(c.Request.Context(), req.TempToken)
 	if err != nil || session == nil {
+		if adminOnly && h.ipBanService != nil {
+			_, _, _ = h.ipBanService.RecordNonAdminWebLoginFailure(
+				c.Request.Context(),
+				middleware2.SecurityClientIP(c),
+				"",
+				"admin_login_2fa_invalid_token",
+			)
+		}
 		tokenPrefix := ""
 		if len(req.TempToken) >= 8 {
 			tokenPrefix = req.TempToken[:8]
@@ -466,6 +542,7 @@ func (h *AuthHandler) login2FAWithAdminFlag(c *gin.Context, adminOnly bool) {
 		return
 	}
 	if adminOnly && !user.IsAdmin() {
+		h.recordNonAdminWebLoginFailure(c, user.Email, "admin_login_2fa_non_admin")
 		response.ErrorFrom(c, infraerrors.Forbidden("ADMIN_LOGIN_REQUIRED", "仅限管理员账号登录管理后台"))
 		return
 	}
@@ -473,6 +550,10 @@ func (h *AuthHandler) login2FAWithAdminFlag(c *gin.Context, adminOnly bool) {
 	if err := h.ensureBackendModeAllowsUser(c.Request.Context(), user); err != nil {
 		response.ErrorFrom(c, err)
 		return
+	}
+
+	if user.IsAdmin() {
+		h.clearNonAdminWebLoginFailures(c)
 	}
 
 	if session.PendingOAuthBind != nil {

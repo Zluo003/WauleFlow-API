@@ -12,7 +12,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const ipBanPubSubChannel = "sub2api:ip_bans:changed"
+const (
+	ipBanPubSubChannel    = "sub2api:ip_bans:changed"
+	ipBanFailureKeyPrefix = "sub2api:ip_bans:fail:"
+)
 
 type redisIPBanBroadcaster struct {
 	rdb *redis.Client
@@ -24,6 +27,40 @@ func NewIPBanChangeBroadcaster(rdb *redis.Client) service.IPBanChangeBroadcaster
 		return nil
 	}
 	return &redisIPBanBroadcaster{rdb: rdb}
+}
+
+type redisIPBanFailureCounter struct {
+	rdb *redis.Client
+}
+
+// NewIPBanFailureCounter 创建基于 Redis 的登录失败计数器（支持多实例共享计数）。
+func NewIPBanFailureCounter(rdb *redis.Client) service.IPBanFailureCounter {
+	if rdb == nil {
+		return nil
+	}
+	return &redisIPBanFailureCounter{rdb: rdb}
+}
+
+func (c *redisIPBanFailureCounter) Increment(ctx context.Context, key string, window time.Duration) (int64, error) {
+	if c == nil || c.rdb == nil {
+		return 0, errors.New("redis client not initialized")
+	}
+	fullKey := ipBanFailureKeyPrefix + key
+	count, err := c.rdb.Incr(ctx, fullKey).Result()
+	if err != nil {
+		return 0, err
+	}
+	if count == 1 && window > 0 {
+		_ = c.rdb.Expire(ctx, fullKey, window).Err()
+	}
+	return count, nil
+}
+
+func (c *redisIPBanFailureCounter) Reset(ctx context.Context, key string) error {
+	if c == nil || c.rdb == nil {
+		return nil
+	}
+	return c.rdb.Del(ctx, ipBanFailureKeyPrefix+key).Err()
 }
 
 func (b *redisIPBanBroadcaster) Publish(ctx context.Context) error {

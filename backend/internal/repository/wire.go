@@ -93,6 +93,7 @@ var ProviderSet = wire.NewSet(
 	NewAuditLogRepository,
 	NewIPBanRepository,
 	NewIPBanChangeBroadcaster,
+	NewIPBanFailureCounter,
 	NewPasskeyRepository,
 	NewPasskeySessionStore,
 	NewUserSubscriptionRepository,

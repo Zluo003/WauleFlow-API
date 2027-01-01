@@ -78,18 +78,14 @@
           <template #cell-source="{ row }">
             <span
               class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
-              :class="
-                row.source === 'audit_log'
-                  ? 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300'
-                  : 'bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-gray-300'
-              "
+              :class="sourceBadgeClass(row)"
             >
               {{ sourceLabel(row) }}
             </span>
           </template>
 
           <template #cell-banned_by_email="{ value }">
-            <span class="text-sm text-gray-600 dark:text-gray-300">{{ value || '—' }}</span>
+            <span class="text-sm text-gray-600 dark:text-gray-300">{{ operatorLabel(value) }}</span>
           </template>
 
           <template #cell-created_at="{ value }">
@@ -373,7 +369,20 @@ function statusDotClass(row: IPBanRecord): string {
   return 'bg-red-500'
 }
 
+function sourceBadgeClass(row: IPBanRecord): string {
+  if (row.source === 'auto_login_guard') {
+    return 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300'
+  }
+  if (row.source === 'audit_log') {
+    return 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300'
+  }
+  return 'bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-gray-300'
+}
+
 function sourceLabel(row: IPBanRecord): string {
+  if (row.source === 'auto_login_guard') {
+    return t('admin.ipBans.source.autoLoginGuard')
+  }
   if (row.source === 'audit_log') {
     if (row.source_audit_log_id) {
       return t('admin.ipBans.source.auditLogWithId', { id: row.source_audit_log_id })
@@ -381,6 +390,12 @@ function sourceLabel(row: IPBanRecord): string {
     return t('admin.ipBans.source.auditLog')
   }
   return t('admin.ipBans.source.manual')
+}
+
+function operatorLabel(email: string): string {
+  if (!email) return '—'
+  if (email === 'system') return t('admin.ipBans.operator.system')
+  return email
 }
 
 function formatTime(iso: string): string {

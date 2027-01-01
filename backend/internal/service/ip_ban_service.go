@@ -16,8 +16,13 @@ import (
 )
 
 const (
-	IPBanSourceManual   = "manual"
-	IPBanSourceAuditLog = "audit_log"
+	IPBanSourceManual         = "manual"
+	IPBanSourceAuditLog       = "audit_log"
+	IPBanSourceAutoLoginGuard = "auto_login_guard"
+
+	// NonAdminWebLoginMaxFailures 同一 IP 在网页登录入口使用非管理员账号连续失败达到该次数后自动封禁。
+	NonAdminWebLoginMaxFailures   = 3
+	nonAdminWebLoginFailureWindow = 24 * time.Hour
 
 	ipBanMaxReasonRunes    = 500
 	ipBanMinIPv4PrefixBits = 16
@@ -95,6 +100,12 @@ type IPBanChangeBroadcaster interface {
 	Subscribe(ctx context.Context, onChange func())
 }
 
+// IPBanFailureCounter 定义跨实例登录失败计数器（由 repository 层基于 Redis 实现；未配置时自动降级本地内存）。
+type IPBanFailureCounter interface {
+	Increment(ctx context.Context, key string, window time.Duration) (int64, error)
+	Reset(ctx context.Context, key string) error
+}
+
 // IPBanRepository 定义 IP 封禁持久化接口。
 type IPBanRepository interface {
 	List(ctx context.Context, filter IPBanListFilter) ([]IPBanRecord, int64, error)
@@ -122,11 +133,20 @@ type ipBanSnapshot struct {
 	cidrs []ipBanCIDREntry
 }
 
+type localFailureBucket struct {
+	count     int64
+	expiresAt time.Time
+}
+
 // IPBanService 管理 80/443 HTTP/HTTPS 入口 IP/CIDR 封禁规则与进程内高速缓存。
 type IPBanService struct {
-	repo        IPBanRepository
-	broadcaster IPBanChangeBroadcaster
-	snapshot    atomic.Pointer[ipBanSnapshot]
+	repo           IPBanRepository
+	broadcaster    IPBanChangeBroadcaster
+	failureCounter IPBanFailureCounter
+	snapshot       atomic.Pointer[ipBanSnapshot]
+
+	localFailMu sync.Mutex
+	localFails  map[string]localFailureBucket
 
 	cancel   context.CancelFunc
 	wg       sync.WaitGroup
@@ -134,10 +154,12 @@ type IPBanService struct {
 }
 
 // NewIPBanService 创建 IP 封禁服务，并在启动时立即加载生效规则、监听跨实例变更。
-func NewIPBanService(repo IPBanRepository, broadcaster IPBanChangeBroadcaster) *IPBanService {
+func NewIPBanService(repo IPBanRepository, broadcaster IPBanChangeBroadcaster, failureCounter IPBanFailureCounter) *IPBanService {
 	svc := &IPBanService{
-		repo:        repo,
-		broadcaster: broadcaster,
+		repo:           repo,
+		broadcaster:    broadcaster,
+		failureCounter: failureCounter,
+		localFails:     make(map[string]localFailureBucket),
 	}
 	svc.snapshot.Store(&ipBanSnapshot{
 		exact: make(map[netip.Addr]ipBanEntry),
@@ -421,7 +443,9 @@ func (s *IPBanService) Ban(ctx context.Context, input BanIPInput) (*IPBanRecord,
 	}
 
 	source := strings.TrimSpace(input.Source)
-	if source != IPBanSourceAuditLog {
+	switch source {
+	case IPBanSourceAuditLog, IPBanSourceAutoLoginGuard:
+	default:
 		source = IPBanSourceManual
 	}
 	reason := strings.TrimSpace(input.Reason)
@@ -474,6 +498,7 @@ func (s *IPBanService) UnbanByID(ctx context.Context, id int64) (*IPBanRecord, e
 	if reloadErr := s.Reload(ctx); reloadErr != nil {
 		slog.Warn("ip_ban: reload after unban failed", "error", reloadErr)
 	}
+	s.ClearNonAdminWebLoginFailures(ctx, deleted.IPOrCIDR)
 	s.publishChange(ctx)
 	return deleted, nil
 }
@@ -511,6 +536,7 @@ func (s *IPBanService) UnbanByIP(ctx context.Context, rawTarget string) (*IPBanR
 	if reloadErr := s.Reload(ctx); reloadErr != nil {
 		slog.Warn("ip_ban: reload after unban by ip failed", "error", reloadErr)
 	}
+	s.ClearNonAdminWebLoginFailures(ctx, deleted.IPOrCIDR)
 	s.publishChange(ctx)
 	return deleted, nil
 }
@@ -591,4 +617,112 @@ func (s *IPBanService) CheckStatus(ctx context.Context, rawTarget, operatorIP st
 		}
 	}
 	return res, nil
+}
+
+func nonAdminWebLoginFailureKey(normalizedIP string) string {
+	return "web_login_non_admin_fail:" + normalizedIP
+}
+
+func (s *IPBanService) incrementFailureCount(ctx context.Context, key string) int64 {
+	if s.failureCounter != nil {
+		if count, err := s.failureCounter.Increment(ctx, key, nonAdminWebLoginFailureWindow); err == nil && count > 0 {
+			return count
+		}
+	}
+	now := time.Now().UTC()
+	s.localFailMu.Lock()
+	defer s.localFailMu.Unlock()
+	if s.localFails == nil {
+		s.localFails = make(map[string]localFailureBucket)
+	}
+	// 顺带清理过期条目防止本地回退映射无限增长
+	if len(s.localFails) > 1024 {
+		for k, v := range s.localFails {
+			if !now.Before(v.expiresAt) {
+				delete(s.localFails, k)
+			}
+		}
+	}
+	bucket, ok := s.localFails[key]
+	if !ok || !now.Before(bucket.expiresAt) {
+		bucket = localFailureBucket{
+			count:     1,
+			expiresAt: now.Add(nonAdminWebLoginFailureWindow),
+		}
+	} else {
+		bucket.count++
+	}
+	s.localFails[key] = bucket
+	return bucket.count
+}
+
+func (s *IPBanService) resetFailureCount(ctx context.Context, key string) {
+	if s.failureCounter != nil {
+		_ = s.failureCounter.Reset(ctx, key)
+	}
+	s.localFailMu.Lock()
+	delete(s.localFails, key)
+	s.localFailMu.Unlock()
+}
+
+// RecordNonAdminWebLoginFailure 记录同一 IP 在网页登录入口使用非管理员账号失败的次数。
+// 24 小时内累计达到 NonAdminWebLoginMaxFailures（3 次）时自动永久封禁该 IP（80/443 全量拦截）。
+// 本地回环、链路本地及未指定地址始终豁免。
+func (s *IPBanService) RecordNonAdminWebLoginFailure(ctx context.Context, clientIP, attemptedEmail, scene string) (bool, int64, error) {
+	if s == nil || s.repo == nil {
+		return false, 0, nil
+	}
+	addr, ok := parseNormalizedAddr(clientIP)
+	if !ok || isProtectedAddr(addr) {
+		return false, 0, nil
+	}
+	normalizedIP := addr.String()
+	if s.IsIPBanned(normalizedIP) {
+		return true, NonAdminWebLoginMaxFailures, nil
+	}
+
+	key := nonAdminWebLoginFailureKey(normalizedIP)
+	count := s.incrementFailureCount(ctx, key)
+	if count < NonAdminWebLoginMaxFailures {
+		return false, count, nil
+	}
+
+	emailSummary := strings.TrimSpace(attemptedEmail)
+	if utf8.RuneCountInString(emailSummary) > 80 {
+		emailSummary = string([]rune(emailSummary)[:80])
+	}
+	reason := fmt.Sprintf("网页登录非管理员账号失败 %d 次自动封禁", count)
+	if emailSummary != "" {
+		reason = fmt.Sprintf("%s（最近尝试：%s）", reason, emailSummary)
+	}
+
+	_, err := s.Ban(ctx, BanIPInput{
+		IPOrCIDR:        normalizedIP,
+		Reason:          reason,
+		Source:          IPBanSourceAutoLoginGuard,
+		DurationSeconds: 0,
+		OperatorEmail:   "system",
+	})
+	if err != nil {
+		return false, count, err
+	}
+	s.resetFailureCount(ctx, key)
+	slog.Warn("ip_ban: auto-banned IP after repeated non-admin web login failures",
+		"ip", normalizedIP,
+		"failures", count,
+		"scene", strings.TrimSpace(scene),
+	)
+	return true, count, nil
+}
+
+// ClearNonAdminWebLoginFailures 清除指定 IP 的网页非管理员登录失败计数（管理员成功登录或人工解封后调用）。
+func (s *IPBanService) ClearNonAdminWebLoginFailures(ctx context.Context, clientIP string) {
+	if s == nil {
+		return
+	}
+	addr, ok := parseNormalizedAddr(clientIP)
+	if !ok {
+		return
+	}
+	s.resetFailureCount(ctx, nonAdminWebLoginFailureKey(addr.String()))
 }

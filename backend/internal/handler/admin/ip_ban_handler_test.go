@@ -125,7 +125,7 @@ func TestIPBanHandler_CRUD_Check_And_SelfProtection(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	repo := newStubAdminIPBanRepo()
-	svc := service.NewIPBanService(repo, nil)
+	svc := service.NewIPBanService(repo, nil, nil)
 	defer svc.Stop()
 
 	h := NewIPBanHandler(svc)

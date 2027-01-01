@@ -29,7 +29,11 @@ func RegisterAuthRoutes(
 		h.Auth.SetClientAttestationCache(attestationCache)
 	}
 	clientRegisterGuard := servermiddleware.ClientAuthGuard(settingService, attestationCache, servermiddleware.ClientAuthScopeRegister)
-	clientLoginResetGuard := servermiddleware.ClientAuthGuard(settingService, attestationCache, servermiddleware.ClientAuthScopeLoginReset)
+	var loginBlockedHook func(c *gin.Context, rawBody []byte)
+	if h != nil && h.Auth != nil {
+		loginBlockedHook = h.Auth.RecordBlockedWebLoginAttempt
+	}
+	clientLoginResetGuard := servermiddleware.ClientAuthGuard(settingService, attestationCache, servermiddleware.ClientAuthScopeLoginReset, loginBlockedHook)
 	clientVerifyCodeGuard := servermiddleware.ClientAuthGuard(settingService, attestationCache, servermiddleware.ClientAuthScopeDynamicVerifyCode)
 
 	// 公开接口

@@ -2,7 +2,7 @@ export default {
   ipBans: {
     title: 'IP 封禁',
     description: '管理已封禁的客户端 IP / CIDR。封禁后该 IP 将立即无法访问服务器 HTTP/HTTPS（80 / 443）全部页面与接口。',
-    scopeNotice: '当前封禁作用于本服务 80 / 443 全部 HTTP/HTTPS 入口流量（实时生效，支持多实例同步）；系统已自动保护当前操作管理员自身 IP 与本地回环地址，防止误封自锁。',
+    scopeNotice: '当前封禁作用于本服务 80 / 443 全部 HTTP/HTTPS 入口流量（实时生效，支持多实例同步）；同一 IP 通过网页端使用非管理员账号登录失败累计 3 次将自动加入本封禁列表；真实管理员账号、当前管理员自身 IP 与本地回环地址均受保护，防止误封自锁。',
     addBan: '添加封禁 IP',
     empty: '暂无已封禁的 IP',
     loadFailed: '加载已封禁 IP 列表失败',
@@ -27,7 +27,11 @@ export default {
     source: {
       manual: '手动添加',
       auditLog: '操作日志',
-      auditLogWithId: '操作日志 #{id}'
+      auditLogWithId: '操作日志 #{id}',
+      autoLoginGuard: '登录风控自动封禁'
+    },
+    operator: {
+      system: '系统自动'
     },
     duration: {
       permanent: '永久封禁',

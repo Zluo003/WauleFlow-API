@@ -235,6 +235,7 @@ func ProvideHandlers(
 	officialSkillPublicHandler *OfficialSkillPublicHandler,
 	teamService *service.TeamService,
 	apiKeyService *service.APIKeyService,
+	ipBanService *service.IPBanService,
 	yingzoPricingSvc *service.YingzoPricingService,
 	settingService *service.SettingService,
 	teamRepo service.TeamRepository,
@@ -245,6 +246,7 @@ func ProvideHandlers(
 	apiKeyService.SetYingzoPricingService(yingzoPricingSvc)
 	authHandler.SetTeamService(teamService)
 	authHandler.SetAPIKeyService(apiKeyService)
+	authHandler.SetIPBanService(ipBanService)
 	userHandler.SetTeamService(teamService)
 	userHandler.SetAPIKeyService(apiKeyService)
 	paymentHandler.SetCheckoutPolicyDeps(settingService, teamRepo)

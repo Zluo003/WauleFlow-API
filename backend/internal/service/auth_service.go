@@ -606,6 +606,23 @@ func (s *AuthService) IsEmailVerifyEnabled(ctx context.Context) bool {
 	return s.settingService.IsEmailVerifyEnabled(ctx)
 }
 
+// IsAdminEmail 判断指定邮箱是否对应系统内已存在的管理员账号。
+// 若数据库临时不可用则保守返回 true，避免因基础设施抖动误封管理员 IP。
+func (s *AuthService) IsAdminEmail(ctx context.Context, email string) bool {
+	trimmed := strings.TrimSpace(email)
+	if trimmed == "" {
+		return false
+	}
+	if s == nil || s.userRepo == nil {
+		return true
+	}
+	user, err := s.userRepo.GetByEmail(ctx, trimmed)
+	if err != nil {
+		return !errors.Is(err, ErrUserNotFound)
+	}
+	return user != nil && user.IsAdmin()
+}
+
 // Login 用户登录，返回JWT token
 func (s *AuthService) Login(ctx context.Context, email, password string) (string, *User, error) {
 	// 查找用户
