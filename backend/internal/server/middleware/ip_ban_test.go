@@ -87,7 +87,7 @@ func (r *stubIPBanRepo) DeleteByIPOrCIDR(_ context.Context, ipOrCIDR string) (*s
 	return &cp, nil
 }
 
-func TestIPBanGuard_BlocksHTTPAndAPIAndReleasesAfterUnban(t *testing.T) {
+func TestIPBanGuard_BlocksProtectedAuthAndAdminOnlyAndReleasesAfterUnban(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	repo := newStubIPBanRepo()
@@ -105,48 +105,90 @@ func TestIPBanGuard_BlocksHTTPAndAPIAndReleasesAfterUnban(t *testing.T) {
 	r := gin.New()
 	r.Use(SessionBindingContext(cfg))
 	r.Use(IPBanGuard(ipBanSvc))
+	r.GET("/", func(c *gin.Context) { c.String(http.StatusOK, "home") })
+	r.GET("/assets/app.js", func(c *gin.Context) { c.String(http.StatusOK, "js") })
 	r.GET("/health", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
 	r.GET("/v1/models", func(c *gin.Context) { c.String(http.StatusOK, "models") })
+	r.GET("/api/v1/settings/public", func(c *gin.Context) { c.String(http.StatusOK, "public") })
+	r.GET("/api/v1/client-releases/latest", func(c *gin.Context) { c.String(http.StatusOK, "latest") })
+	r.POST("/api/v1/payment/webhook/alipay", func(c *gin.Context) { c.String(http.StatusOK, "webhook") })
+	r.GET("/api/v1/admin/users", func(c *gin.Context) { c.String(http.StatusOK, "admin-users") })
+	r.POST("/api/v1/auth/admin/login", func(c *gin.Context) { c.String(http.StatusOK, "admin-login") })
+	r.POST("/api/v1/auth/login", func(c *gin.Context) { c.String(http.StatusOK, "login") })
+	r.POST("/api/v1/mcp/oauth/token", func(c *gin.Context) { c.String(http.StatusOK, "mcp-token") })
+	r.GET("/api/v1/plugin-ui/tok/index.html", func(c *gin.Context) { c.String(http.StatusOK, "plugin-ui") })
 
-	// 1. 被封禁 IP 通过 X-Forwarded-For 访问直接 403 且带 Connection: close
-	req1 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
-	req1.RemoteAddr = "10.0.0.2:12345"
-	req1.Header.Set("X-Forwarded-For", "203.0.113.88")
-	w1 := httptest.NewRecorder()
-	r.ServeHTTP(w1, req1)
-	require.Equal(t, http.StatusForbidden, w1.Code)
-	require.Equal(t, "close", w1.Header().Get("Connection"))
-	require.Contains(t, w1.Body.String(), "IP_BANNED")
+	// 1. 被封禁 IP 访问受保护的管理/认证/MCP/插件接口直接 403 且带 Connection: close
+	blockedCases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/admin/users"},
+		{http.MethodPost, "/api/v1/auth/admin/login"},
+		{http.MethodPost, "/api/v1/auth/login"},
+		{http.MethodPost, "/api/v1/mcp/oauth/token"},
+		{http.MethodGet, "/api/v1/plugin-ui/tok/index.html"},
+		// 路径归一化防绕过：双斜杠、路径穿越、大小写变体
+		{http.MethodGet, "//api/v1/admin/users"},
+		{http.MethodPost, "/api/v1/public/../auth/admin/login"},
+		{http.MethodGet, "/API/V1/ADMIN/users"},
+	}
+	for _, tc := range blockedCases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.RemoteAddr = "10.0.0.2:12345"
+		req.Header.Set("X-Forwarded-For", "203.0.113.88")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code, "expected 403 for %s %s", tc.method, tc.path)
+		require.Equal(t, "close", w.Header().Get("Connection"), "expected Connection: close for %s", tc.path)
+		require.Contains(t, w.Body.String(), "IP_BANNED", "expected IP_BANNED for %s", tc.path)
+	}
 
-	// 2. 被封禁直连 IP 即使伪造 X-Forwarded-For 也照样被拦截
-	req2 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
-	req2.RemoteAddr = "203.0.113.88:54321"
-	req2.Header.Set("X-Forwarded-For", "198.51.100.77")
-	w2 := httptest.NewRecorder()
-	r.ServeHTTP(w2, req2)
-	require.Equal(t, http.StatusForbidden, w2.Code)
+	// 2. 被封禁直连 IP 即使伪造 X-Forwarded-For 访问管理/认证接口也照样被拦截
+	reqSpoof := httptest.NewRequest(http.MethodPost, "/api/v1/auth/admin/login", nil)
+	reqSpoof.RemoteAddr = "203.0.113.88:54321"
+	reqSpoof.Header.Set("X-Forwarded-For", "198.51.100.77")
+	wSpoof := httptest.NewRecorder()
+	r.ServeHTTP(wSpoof, reqSpoof)
+	require.Equal(t, http.StatusForbidden, wSpoof.Code)
 
-	// 3. 正常 IP 与本地回环健康检查放行
-	req3 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
-	req3.RemoteAddr = "10.0.0.2:12345"
-	req3.Header.Set("X-Forwarded-For", "198.51.100.77")
-	w3 := httptest.NewRecorder()
-	r.ServeHTTP(w3, req3)
-	require.Equal(t, http.StatusOK, w3.Code)
+	// 3. 被封禁 IP 访问网站页面、公开配置、客户端下载、支付回调与模型代理接口均放行
+	allowedCases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/"},
+		{http.MethodGet, "/assets/app.js"},
+		{http.MethodGet, "/health"},
+		{http.MethodGet, "/v1/models"},
+		{http.MethodGet, "/api/v1/settings/public"},
+		{http.MethodGet, "/api/v1/client-releases/latest"},
+		{http.MethodPost, "/api/v1/payment/webhook/alipay"},
+	}
+	for _, tc := range allowedCases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.RemoteAddr = "203.0.113.88:54321"
+		req.Header.Set("X-Forwarded-For", "203.0.113.88")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, "expected 200 for allowed path %s %s", tc.method, tc.path)
+	}
 
-	reqHealth := httptest.NewRequest(http.MethodGet, "/health", nil)
-	reqHealth.RemoteAddr = "127.0.0.1:44444"
-	wHealth := httptest.NewRecorder()
-	r.ServeHTTP(wHealth, reqHealth)
-	require.Equal(t, http.StatusOK, wHealth.Code)
+	// 4. 正常 IP 访问管理与认证接口放行
+	reqNormal := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
+	reqNormal.RemoteAddr = "10.0.0.2:12345"
+	reqNormal.Header.Set("X-Forwarded-For", "198.51.100.77")
+	wNormal := httptest.NewRecorder()
+	r.ServeHTTP(wNormal, reqNormal)
+	require.Equal(t, http.StatusOK, wNormal.Code)
 
-	// 4. 取消封禁后立即放行
+	// 5. 取消封禁后受保护接口立即恢复放行
 	_, err = ipBanSvc.UnbanByID(context.Background(), banned.ID)
 	require.NoError(t, err)
 
-	req4 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
-	req4.RemoteAddr = "203.0.113.88:54321"
-	w4 := httptest.NewRecorder()
-	r.ServeHTTP(w4, req4)
-	require.Equal(t, http.StatusOK, w4.Code)
+	reqAfterUnban := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
+	reqAfterUnban.RemoteAddr = "203.0.113.88:54321"
+	wAfterUnban := httptest.NewRecorder()
+	r.ServeHTTP(wAfterUnban, reqAfterUnban)
+	require.Equal(t, http.StatusOK, wAfterUnban.Code)
 }

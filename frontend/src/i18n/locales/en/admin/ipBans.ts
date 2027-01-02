@@ -1,8 +1,8 @@
 export default {
   ipBans: {
     title: 'IP Bans',
-    description: 'Manage banned client IPs and CIDRs. Banned IPs are immediately blocked from all HTTP/HTTPS (80 / 443) pages and APIs on this server.',
-    scopeNotice: 'Bans take effect immediately across all HTTP/HTTPS (80 / 443) traffic on this gateway (synced across instances). Any IP failing web login with a non-admin account 3 times is automatically banned. Desktop client logins, real admin accounts, your current admin IP, and loopback addresses are protected.',
+    description: 'Manage banned client IPs and CIDRs. Banned IPs are immediately blocked from admin APIs (/api/v1/admin/*) and auth/login APIs (/api/v1/auth/*, /api/v1/mcp/*) without blocking website pages or normal gateway traffic.',
+    scopeNotice: 'Bans apply only to admin APIs (/api/v1/admin/*, /api/v1/plugin-ui/*), auth/login APIs (/api/v1/auth/*), and management MCP APIs (/api/v1/mcp/*) with real-time multi-instance sync. Website pages, client downloads/updates, and normal model proxy calls remain accessible. Any IP failing web login with a non-admin account 3 times is automatically banned. Desktop client logins, real admin accounts, your current admin IP, and loopback addresses are protected.',
     addBan: 'Ban IP',
     empty: 'No banned IPs yet',
     loadFailed: 'Failed to load banned IPs',

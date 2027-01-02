@@ -50,7 +50,7 @@ export default {
         protectedHint: '回环/本地保护地址不可封禁',
         matchedRule: '命中规则：{rule}',
         dialogTitle: '封禁客户端 IP',
-        dialogHint: '封禁后，该 IP 将立即无法访问本服务器 HTTP/HTTPS（80 / 443）全部页面与接口。',
+        dialogHint: '封禁后，该 IP 将立即无法访问管理后台接口（/api/v1/admin/*）与认证登录接口（/api/v1/auth/*、/api/v1/mcp/*），不影响网站页面浏览。',
         defaultReason: '来源操作日志 #{id}（{action}）'
       }
     },

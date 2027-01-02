@@ -1,8 +1,8 @@
 export default {
   ipBans: {
     title: 'IP 封禁',
-    description: '管理已封禁的客户端 IP / CIDR。封禁后该 IP 将立即无法访问服务器 HTTP/HTTPS（80 / 443）全部页面与接口。',
-    scopeNotice: '当前封禁作用于本服务 80 / 443 全部 HTTP/HTTPS 入口流量（实时生效，支持多实例同步）；同一 IP 通过网页端使用非管理员账号登录失败累计 3 次将自动加入本封禁列表；客户端登录、真实管理员账号、当前管理员自身 IP 与本地回环地址均受保护，防止误封。',
+    description: '管理已封禁的客户端 IP / CIDR。封禁后该 IP 将立即无法访问管理后台接口（/api/v1/admin/*）与认证登录接口（/api/v1/auth/*、/api/v1/mcp/*），不影响网站页面浏览与正常业务。',
+    scopeNotice: '当前封禁仅拦截管理后台接口（/api/v1/admin/*、/api/v1/plugin-ui/*）、认证登录接口（/api/v1/auth/*）及管理 MCP 接口（/api/v1/mcp/*），实时生效并支持多实例同步，不会阻断网站页面、客户端下载更新与正常模型代理；同一 IP 通过网页端使用非管理员账号登录失败累计 3 次将自动加入本封禁列表；客户端登录、真实管理员账号、当前管理员自身 IP 与本地回环地址均受保护，防止误封。',
     addBan: '添加封禁 IP',
     empty: '暂无已封禁的 IP',
     loadFailed: '加载已封禁 IP 列表失败',

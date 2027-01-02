@@ -50,7 +50,7 @@ export default {
         protectedHint: 'Loopback / local protected address cannot be banned',
         matchedRule: 'Matched rule: {rule}',
         dialogTitle: 'Ban Client IP',
-        dialogHint: 'Once banned, this IP will immediately lose access to all HTTP/HTTPS (80 / 443) pages and APIs on this server.',
+        dialogHint: 'Once banned, this IP will immediately be blocked from admin APIs (/api/v1/admin/*) and auth/login APIs (/api/v1/auth/*, /api/v1/mcp/*), without affecting website browsing.',
         defaultReason: 'From audit log #{id} ({action})'
       }
     },

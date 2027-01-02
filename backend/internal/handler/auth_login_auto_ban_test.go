@@ -221,6 +221,8 @@ func TestWebLoginNonAdminAutoBanIPAfterThreeFailures(t *testing.T) {
 	r := gin.New()
 	r.Use(middleware2.SessionBindingContext(cfg))
 	r.Use(middleware2.IPBanGuard(ipBanSvc))
+	r.GET("/", func(c *gin.Context) { c.String(http.StatusOK, "home") })
+	r.GET("/api/v1/admin/users", func(c *gin.Context) { c.String(http.StatusOK, "admin-users") })
 	r.POST("/api/v1/auth/admin/login", authHandler.AdminLogin)
 	r.POST(
 		"/api/v1/auth/login",
@@ -260,12 +262,25 @@ func TestWebLoginNonAdminAutoBanIPAfterThreeFailures(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, w3.Code)
 	require.True(t, ipBanSvc.IsIPBanned("203.0.113.200"))
 
-	// 第 4 次访问直接被入口 IPBanGuard 拦截
+	// 第 4 次访问管理登录与管理接口直接被入口 IPBanGuard 拦截，但网站首页仍正常放行
 	w4 := postJSON("/api/v1/auth/admin/login", "203.0.113.200", "https://flow.waule.ai", map[string]string{
 		"email": "admin@example.com", "password": "AdminPass123!",
 	})
 	require.Equal(t, http.StatusForbidden, w4.Code)
 	require.Contains(t, w4.Body.String(), "IP_BANNED")
+
+	reqAdmin := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
+	reqAdmin.Header.Set("X-Forwarded-For", "203.0.113.200")
+	wAdminAPI := httptest.NewRecorder()
+	r.ServeHTTP(wAdminAPI, reqAdmin)
+	require.Equal(t, http.StatusForbidden, wAdminAPI.Code)
+	require.Contains(t, wAdminAPI.Body.String(), "IP_BANNED")
+
+	reqHome := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqHome.Header.Set("X-Forwarded-For", "203.0.113.200")
+	wHome := httptest.NewRecorder()
+	r.ServeHTTP(wHome, reqHome)
+	require.Equal(t, http.StatusOK, wHome.Code)
 
 	// 2. 真实管理员输错 5 次密码也不会被自动封禁
 	for i := 0; i < 5; i++ {

@@ -666,7 +666,7 @@ func (s *IPBanService) resetFailureCount(ctx context.Context, key string) {
 }
 
 // RecordNonAdminWebLoginFailure 记录同一 IP 在网页登录入口使用非管理员账号失败的次数。
-// 24 小时内累计达到 NonAdminWebLoginMaxFailures（3 次）时自动永久封禁该 IP（80/443 全量拦截）。
+// 24 小时内累计达到 NonAdminWebLoginMaxFailures（3 次）时自动永久封禁该 IP（拦截管理与认证登录接口）。
 // 本地回环、链路本地及未指定地址始终豁免。
 func (s *IPBanService) RecordNonAdminWebLoginFailure(ctx context.Context, clientIP, attemptedEmail, scene string) (bool, int64, error) {
 	if s == nil || s.repo == nil {
