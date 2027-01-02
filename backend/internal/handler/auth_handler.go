@@ -403,17 +403,11 @@ func (h *AuthHandler) loginWithAdminFlag(c *gin.Context, adminOnly bool) {
 		return
 	}
 
-	_, hasVerifiedClient := service.VerifiedClientIdentityFromContext(c.Request.Context())
-	isWebOrUnsigned := adminOnly || !hasVerifiedClient
-
 	token, user, err := h.authService.Login(c.Request.Context(), req.Email, req.Password)
 	if err != nil {
-		if isWebOrUnsigned && !errors.Is(err, service.ErrServiceUnavailable) {
-			scene := "web_login_failed"
-			if adminOnly {
-				scene = "admin_login_failed"
-			}
-			h.recordNonAdminWebLoginFailure(c, req.Email, scene)
+		// 仅管理后台网页登录入口计入非管理员自动封禁；客户端登录（含旧版客户端）失败绝不封 IP。
+		if adminOnly && !errors.Is(err, service.ErrServiceUnavailable) {
+			h.recordNonAdminWebLoginFailure(c, req.Email, "admin_login_failed")
 		}
 		response.ErrorFrom(c, err)
 		return
@@ -427,7 +421,7 @@ func (h *AuthHandler) loginWithAdminFlag(c *gin.Context, adminOnly bool) {
 	}
 
 	if err := h.ensureBackendModeAllowsUser(c.Request.Context(), user); err != nil {
-		if isWebOrUnsigned && !user.IsAdmin() {
+		if adminOnly && !user.IsAdmin() {
 			h.recordNonAdminWebLoginFailure(c, req.Email, "backend_mode_non_admin")
 		}
 		response.ErrorFrom(c, err)

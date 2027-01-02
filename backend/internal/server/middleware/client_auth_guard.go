@@ -103,9 +103,7 @@ func ClientAuthGuard(settingService *service.SettingService, cache service.Clien
 				return
 			}
 			if settingService.IsClientAuthRequireForLoginReset(c.Request.Context()) {
-				if loginBlockedHook != nil && isLoginEndpointPath(c.Request.URL.Path) {
-					loginBlockedHook(c, rawBody)
-				}
+				// 无浏览器头的请求可能来自尚未升级的旧版客户端，仅拒绝提示升级，不触发自动封禁 IP。
 				response.ErrorFrom(c, service.ErrClientAuthRequired)
 				c.Abort()
 				return

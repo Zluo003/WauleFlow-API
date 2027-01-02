@@ -276,7 +276,7 @@ func TestWebLoginNonAdminAutoBanIPAfterThreeFailures(t *testing.T) {
 		require.False(t, ipBanSvc.IsIPBanned("198.51.100.88"))
 	}
 
-	// 3. 攻击者通过网页直调 /api/v1/auth/login（被 ClientAuthGuard 拦截）连续 3 次同样自动封禁
+	// 3. 攻击者通过网页直调 /api/v1/auth/login（带浏览器 Origin 被 ClientAuthGuard 拦截）连续 3 次同样自动封禁
 	for i := 0; i < 3; i++ {
 		wWeb := postJSON("/api/v1/auth/login", "203.0.113.201", "https://flow.waule.ai", map[string]string{
 			"email": "normal@example.com", "password": "bad",
@@ -289,4 +289,13 @@ func TestWebLoginNonAdminAutoBanIPAfterThreeFailures(t *testing.T) {
 	})
 	require.Equal(t, http.StatusForbidden, wWebBlocked.Code)
 	require.Contains(t, wWebBlocked.Body.String(), "IP_BANNED")
+
+	// 4. 通过客户端（含尚未带签名头的旧版客户端，无浏览器 Origin 头）登录失败 5 次绝不封禁 IP
+	for i := 0; i < 5; i++ {
+		wClient := postJSON("/api/v1/auth/login", "198.51.100.99", "", map[string]string{
+			"email": "normal@example.com", "password": "wrong-password",
+		})
+		require.Equal(t, http.StatusUnauthorized, wClient.Code)
+		require.False(t, ipBanSvc.IsIPBanned("198.51.100.99"))
+	}
 }
